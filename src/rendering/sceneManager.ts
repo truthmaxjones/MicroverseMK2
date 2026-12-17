@@ -3,6 +3,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { SimulationEngine } from '../simulation/engine';
 import { MaterialId, getMaterial } from '../simulation/materials';
+import type { SavedViewpoint } from '../simulation/persistence';
 import { createVoxelMaterials } from './textures';
 import { buildChunkGeometry } from './chunkMesher';
 import {
@@ -10,6 +11,32 @@ import {
   createInhabitantRig,
   updateInhabitantRig,
 } from './inhabitantRenderer';
+
+export type CameraMode = 'orbit' | 'freefly' | 'overview';
+
+export interface RenderTelemetrySnapshot {
+  fps: number;
+  frameTimeMsP50: number;
+  frameTimeMsP95: number;
+  frameTimeMsP99: number;
+  lastChunkMeshMs: number;
+  visibleChunks: number;
+  culledChunks: number;
+  heapUsedMb: number | null;
+}
+
+export interface OverviewClanMarker {
+  clanId: string;
+  name: string;
+  regionName: string;
+  primaryHex: string;
+  livingCount: number;
+  discoveredCount: number;
+  totalOtherClans: number;
+  screenX: number;
+  screenY: number;
+  visible: boolean;
+}
 
 export interface SelectedBlockInfo {
   x: number;
@@ -23,12 +50,26 @@ export interface SceneCallbacks {
   onSelectInhabitant: (id: string | null) => void;
   onSelectBlock: (block: SelectedBlockInfo | null) => void;
   onFpsUpdate: (fps: number) => void;
+  onTelemetryUpdate?: (telemetry: RenderTelemetrySnapshot) => void;
+  onCameraModeChange?: (mode: CameraMode) => void;
+  onOverviewMarkersUpdate?: (markers: OverviewClanMarker[]) => void;
+  onFreeFlyLookChange?: (active: boolean) => void;
   onContextLost?: () => void;
 }
 
 interface ChunkMeshPair {
+  cx: number;
+  cz: number;
   solid?: THREE.Mesh;
   water?: THREE.Mesh;
+}
+
+interface StoredCameraPose {
+  mode: CameraMode;
+  position: [number, number, number];
+  target: [number, number, number];
+  yaw: number;
+  pitch: number;
 }
 
 const _vec3A = new THREE.Vector3();
@@ -108,17 +149,32 @@ export class MicroverseSceneManager {
   private lastHoverTime = 0;
 
   // Player observer camera state
+  public cameraMode: CameraMode = 'orbit';
+  public freeFlyLookActive = false;
   public selectedInhabitantId: string | null = null;
   public followSelected = false;
   private cameraTargetOverride: THREE.Vector3 | null = null;
   private keysPressed = new Set<string>();
+  private flyVelocity = new THREE.Vector3();
+  private flyYaw = 0;
+  private flyPitch = -0.4;
+  private isDraggingFreeLook = false;
+  private lastLookPointer = { x: 0, y: 0 };
+  private virtualMove = { forward: 0, right: 0, up: 0 };
+  private previousViewpoints: StoredCameraPose[] = [];
 
-  // Loop & FPS tracking
+  // Loop, FPS & real frame-time percentile telemetry
   private frameId = 0;
   private disposed = false;
   private lastFrameMs = performance.now();
   private fpsFrames = 0;
   private lastFpsMs = performance.now();
+  private frameTimesMs: number[] = [];
+  private lastChunkMeshMs = 0;
+  private visibleChunks = 0;
+  private culledChunks = 0;
+  private lastFpsValue = 60;
+  private lastOverviewEmitMs = 0;
 
   constructor(
     container: HTMLElement,
@@ -155,11 +211,11 @@ export class MicroverseSceneManager {
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     pmrem.dispose();
 
-    // Camera
+    // Camera (centers on Region 0 / Clan 1 in six-clan worlds, or (0,0) in legacy worlds)
     const aspect = (container.clientWidth || window.innerWidth) / Math.max(1, container.clientHeight || window.innerHeight);
     this.camera = new THREE.PerspectiveCamera(50, aspect, 0.25, 240);
-    const campY = engine.world.getSurfaceY(0, 0);
-    this.camera.position.set(16, campY + 15, 20);
+    const camp = this.getPrimaryCampTarget();
+    this.camera.position.set(camp.x + 16, camp.y + 15, camp.z + 20);
 
     // Smooth OrbitControls (damping disabled on software WebGL per skill guideline)
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
@@ -168,7 +224,7 @@ export class MicroverseSceneManager {
     this.controls.maxPolarAngle = Math.PI * 0.485;
     this.controls.minDistance = 5;
     this.controls.maxDistance = 85;
-    this.controls.target.set(0, campY + 1, 0);
+    this.controls.target.set(camp.x, camp.y + 1, camp.z);
     this.controls.update();
 
     // Cancel camera follow or scripted focus immediately if user takes manual control
@@ -338,28 +394,399 @@ export class MicroverseSceneManager {
     for (const chunk of this.engine.world.chunks.values()) {
       chunk.dirty = true;
     }
-    this.syncDirtyChunks(64);
+    this.syncDirtyChunks(96);
     this.lastBlueprintHash = '';
     this.lastTerritoryHash = '';
     this.syncBlueprintVisuals();
     this.syncTerritoryOverlays();
   }
 
+  private getPrimaryCampTarget(): { x: number; y: number; z: number } {
+    const firstClan = this.engine.society.clans[0];
+    if (firstClan) {
+      const x = firstClan.territoryCenter.x;
+      const z = firstClan.territoryCenter.z;
+      return { x, y: this.engine.world.getSurfaceY(x, z), z };
+    }
+    const firstStockpile = this.engine.stockpiles[0];
+    if (firstStockpile) {
+      const x = firstStockpile.position.x;
+      const z = firstStockpile.position.z;
+      return { x, y: this.engine.world.getSurfaceY(x, z), z };
+    }
+    return { x: 0, y: this.engine.world.getSurfaceY(0, 0), z: 0 };
+  }
+
+  private pushPreviousViewpoint(): void {
+    const pose: StoredCameraPose = {
+      mode: this.cameraMode,
+      position: [
+        Number(this.camera.position.x.toFixed(2)),
+        Number(this.camera.position.y.toFixed(2)),
+        Number(this.camera.position.z.toFixed(2)),
+      ],
+      target: [
+        Number(this.controls.target.x.toFixed(2)),
+        Number(this.controls.target.y.toFixed(2)),
+        Number(this.controls.target.z.toFixed(2)),
+      ],
+      yaw: this.flyYaw,
+      pitch: this.flyPitch,
+    };
+    this.previousViewpoints.push(pose);
+    if (this.previousViewpoints.length > 16) {
+      this.previousViewpoints.shift();
+    }
+  }
+
+  public hasPreviousViewpoint(): boolean {
+    return this.previousViewpoints.length > 0;
+  }
+
+  public setFreeFlyLookActive(active: boolean): void {
+    const next = this.cameraMode === 'freefly' ? active : false;
+    if (this.freeFlyLookActive === next) return;
+    this.freeFlyLookActive = next;
+    this.renderer.domElement.style.cursor = next ? 'crosshair' : '';
+    this.callbacks.onFreeFlyLookChange?.(next);
+  }
+
+  public setVirtualMoveInput(forward: number, right: number, up: number): void {
+    this.virtualMove.forward = THREE.MathUtils.clamp(forward, -1, 1);
+    this.virtualMove.right = THREE.MathUtils.clamp(right, -1, 1);
+    this.virtualMove.up = THREE.MathUtils.clamp(up, -1, 1);
+  }
+
+  public applyVirtualLookDelta(dx: number, dy: number): void {
+    if (this.cameraMode === 'freefly') {
+      this.flyYaw -= dx * 0.0045;
+      this.flyPitch = THREE.MathUtils.clamp(this.flyPitch - dy * 0.0045, -1.42, 1.42);
+      this.applyFreeFlyOrientation();
+    } else {
+      // Smooth orbit azimuth/polar nudge from mobile look pad
+      _vec3A.subVectors(this.camera.position, this.controls.target);
+      const spherical = new THREE.Spherical().setFromVector3(_vec3A);
+      spherical.theta -= dx * 0.0055;
+      spherical.phi = THREE.MathUtils.clamp(spherical.phi - dy * 0.0045, 0.18, Math.PI * 0.48);
+      _vec3A.setFromSpherical(spherical);
+      this.camera.position.copy(this.controls.target).add(_vec3A);
+      this.controls.update();
+    }
+  }
+
+  private syncYawPitchFromCamera(): void {
+    this.camera.getWorldDirection(_vec3A);
+    this.flyYaw = Math.atan2(-_vec3A.x, -_vec3A.z);
+    this.flyPitch = Math.asin(THREE.MathUtils.clamp(_vec3A.y, -0.99, 0.99));
+  }
+
+  private applyFreeFlyOrientation(): void {
+    this.camera.rotation.order = 'YXZ';
+    this.camera.rotation.y = this.flyYaw;
+    this.camera.rotation.x = this.flyPitch;
+    this.camera.rotation.z = 0;
+  }
+
+  public setCameraMode(mode: CameraMode, recordPrevious = true): void {
+    if (this.cameraMode === mode) return;
+    if (recordPrevious) {
+      this.pushPreviousViewpoint();
+    }
+
+    const prevMode = this.cameraMode;
+    this.cameraMode = mode;
+    this.flyVelocity.set(0, 0, 0);
+    this.isDraggingFreeLook = false;
+
+    if (mode === 'freefly') {
+      this.followSelected = false;
+      this.cameraTargetOverride = null;
+      this.controls.enabled = false;
+      this.camera.far = 320;
+      this.camera.updateProjectionMatrix();
+      this.fog.density = 0.0095;
+      this.syncYawPitchFromCamera();
+      this.applyFreeFlyOrientation();
+    } else if (mode === 'overview') {
+      this.setFreeFlyLookActive(false);
+      this.followSelected = false;
+      this.cameraTargetOverride = null;
+      this.controls.enabled = true;
+      this.controls.maxDistance = 360;
+      this.controls.minDistance = 40;
+      this.camera.far = 760;
+      this.camera.updateProjectionMatrix();
+      this.fog.density = 0.0018;
+
+      // Center panoramic view across all founding territories
+      const clans = this.engine.society.clans;
+      let cx = 0;
+      let cz = 0;
+      let maxR = 40;
+      if (clans.length > 0) {
+        for (const c of clans) {
+          cx += c.territoryCenter.x;
+          cz += c.territoryCenter.z;
+        }
+        cx /= clans.length;
+        cz /= clans.length;
+        for (const c of clans) {
+          maxR = Math.max(maxR, Math.hypot(c.territoryCenter.x - cx, c.territoryCenter.z - cz));
+        }
+      }
+      const elev = Math.max(115, Math.min(240, maxR * 1.38));
+      const zOffset = Math.max(85, Math.min(200, maxR * 1.15));
+      this.controls.target.set(cx, 16, cz);
+      this.camera.position.set(cx, elev, cz + zOffset);
+      this.controls.update();
+      this.lastTerritoryHash = '';
+      this.syncTerritoryOverlays();
+      this.emitOverviewMarkers();
+    } else {
+      // Orbit / Focus mode
+      this.setFreeFlyLookActive(false);
+      this.controls.enabled = true;
+      this.controls.maxDistance = 85;
+      this.controls.minDistance = 5;
+      this.camera.far = 240;
+      this.camera.updateProjectionMatrix();
+      this.fog.density = 0.0115;
+
+      if (prevMode === 'freefly') {
+        // Place orbit target cleanly in front of current free-fly gaze so transition never jumps
+        this.camera.getWorldDirection(_vec3A);
+        const dist = 20;
+        const tx = this.camera.position.x + _vec3A.x * dist;
+        const tz = this.camera.position.z + _vec3A.z * dist;
+        const groundY = this.engine.world.getSurfaceY(tx, tz);
+        const ty = THREE.MathUtils.clamp(this.camera.position.y + _vec3A.y * dist, groundY + 0.5, groundY + 24);
+        this.controls.target.set(tx, ty, tz);
+      }
+      this.controls.update();
+      this.lastTerritoryHash = '';
+      this.syncTerritoryOverlays();
+    }
+
+    this.callbacks.onCameraModeChange?.(mode);
+  }
+
+  public captureCurrentViewpoint(name: string): SavedViewpoint {
+    const cleanName = name.trim() || `Viewpoint ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+    if (this.cameraMode === 'freefly') {
+      this.camera.getWorldDirection(_vec3A);
+      this.controls.target.set(
+        this.camera.position.x + _vec3A.x * 18,
+        this.camera.position.y + _vec3A.y * 18,
+        this.camera.position.z + _vec3A.z * 18
+      );
+    }
+    return {
+      id: `vp_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+      name: cleanName,
+      mode: this.cameraMode,
+      position: [
+        Number(this.camera.position.x.toFixed(2)),
+        Number(this.camera.position.y.toFixed(2)),
+        Number(this.camera.position.z.toFixed(2)),
+      ],
+      target: [
+        Number(this.controls.target.x.toFixed(2)),
+        Number(this.controls.target.y.toFixed(2)),
+        Number(this.controls.target.z.toFixed(2)),
+      ],
+      yaw: Number(this.flyYaw.toFixed(4)),
+      pitch: Number(this.flyPitch.toFixed(4)),
+      createdAtIso: new Date().toISOString(),
+    };
+  }
+
+  public jumpToViewpoint(vp: SavedViewpoint): void {
+    this.pushPreviousViewpoint();
+    this.followSelected = false;
+    this.cameraTargetOverride = null;
+
+    // Stream chunks around destination immediately
+    const focusX = vp.mode === 'freefly' ? vp.position[0] : vp.target[0];
+    const focusZ = vp.mode === 'freefly' ? vp.position[2] : vp.target[2];
+    this.engine.setCameraFocus(focusX, focusZ);
+    this.engine.world.syncChunksAround(
+      [{ x: focusX, z: focusZ, radius: this.engine.settings.renderRadius }],
+      this.engine.tick,
+      24
+    );
+
+    this.setCameraMode(vp.mode, false);
+    this.camera.position.set(vp.position[0], vp.position[1], vp.position[2]);
+    this.controls.target.set(vp.target[0], vp.target[1], vp.target[2]);
+
+    if (vp.mode === 'freefly') {
+      if (typeof vp.yaw === 'number' && typeof vp.pitch === 'number') {
+        this.flyYaw = vp.yaw;
+        this.flyPitch = vp.pitch;
+        this.applyFreeFlyOrientation();
+      } else {
+        this.camera.lookAt(this.controls.target);
+        this.syncYawPitchFromCamera();
+      }
+    } else {
+      this.controls.update();
+    }
+
+    this.syncDirtyChunks(18);
+    this.syncTerritoryOverlays();
+    if (vp.mode === 'overview') {
+      this.emitOverviewMarkers();
+    }
+  }
+
+  public returnToPreviousViewpoint(): boolean {
+    const prev = this.previousViewpoints.pop();
+    if (!prev) return false;
+    this.followSelected = false;
+    this.cameraTargetOverride = null;
+
+    const focusX = prev.mode === 'freefly' ? prev.position[0] : prev.target[0];
+    const focusZ = prev.mode === 'freefly' ? prev.position[2] : prev.target[2];
+    this.engine.setCameraFocus(focusX, focusZ);
+    this.engine.world.syncChunksAround(
+      [{ x: focusX, z: focusZ, radius: this.engine.settings.renderRadius }],
+      this.engine.tick,
+      20
+    );
+
+    this.setCameraMode(prev.mode, false);
+    this.camera.position.set(prev.position[0], prev.position[1], prev.position[2]);
+    this.controls.target.set(prev.target[0], prev.target[1], prev.target[2]);
+    if (prev.mode === 'freefly') {
+      this.flyYaw = prev.yaw;
+      this.flyPitch = prev.pitch;
+      this.applyFreeFlyOrientation();
+    } else {
+      this.controls.update();
+    }
+    this.syncDirtyChunks(16);
+    this.syncTerritoryOverlays();
+    return true;
+  }
+
+  public getOverviewMarkers(): OverviewClanMarker[] {
+    const clans = this.engine.society.clans;
+    const totalOtherClans = Math.max(0, clans.length - 1);
+    const width = this.container.clientWidth || window.innerWidth;
+    const height = Math.max(1, this.container.clientHeight || window.innerHeight);
+
+    return clans.map((clan) => {
+      const sy = this.engine.world.getSurfaceY(clan.territoryCenter.x, clan.territoryCenter.z);
+      _vec3A.set(clan.territoryCenter.x, sy + 5, clan.territoryCenter.z);
+      _vec3A.project(this.camera);
+      const visible = _vec3A.z >= -1 && _vec3A.z <= 1;
+      const screenX = (_vec3A.x * 0.5 + 0.5) * width;
+      const screenY = (-_vec3A.y * 0.5 + 0.5) * height;
+      const livingCount = this.engine.inhabitants.filter((a) => a.alive && a.clanId === clan.id).length;
+
+      return {
+        clanId: clan.id,
+        name: clan.name,
+        regionName: clan.regionName ?? 'Territory',
+        primaryHex: clan.primaryHex,
+        livingCount,
+        discoveredCount: clan.discoveredClanIds?.length ?? 0,
+        totalOtherClans,
+        screenX: Math.round(screenX),
+        screenY: Math.round(screenY),
+        visible: visible && screenX >= -40 && screenX <= width + 40 && screenY >= -40 && screenY <= height + 40,
+      };
+    });
+  }
+
+  private emitOverviewMarkers(): void {
+    if (this.cameraMode !== 'overview' || !this.callbacks.onOverviewMarkersUpdate) return;
+    this.callbacks.onOverviewMarkersUpdate(this.getOverviewMarkers());
+  }
+
+  public getRenderTelemetry(): RenderTelemetrySnapshot {
+    const sorted = [...this.frameTimesMs].sort((a, b) => a - b);
+    const pick = (p: number) => {
+      if (sorted.length === 0) return 16.7;
+      const idx = Math.min(sorted.length - 1, Math.floor(sorted.length * p));
+      return Number(sorted[idx].toFixed(1));
+    };
+    const perfMem = (performance as unknown as { memory?: { usedJSHeapSize?: number } }).memory;
+    const heapUsedMb =
+      perfMem && typeof perfMem.usedJSHeapSize === 'number'
+        ? Math.round(perfMem.usedJSHeapSize / (1024 * 1024))
+        : null;
+
+    return {
+      fps: this.lastFpsValue,
+      frameTimeMsP50: pick(0.5),
+      frameTimeMsP95: pick(0.95),
+      frameTimeMsP99: pick(0.99),
+      lastChunkMeshMs: Number(this.lastChunkMeshMs.toFixed(1)),
+      visibleChunks: this.visibleChunks,
+      culledChunks: this.culledChunks,
+      heapUsedMb,
+    };
+  }
+
+  private jumpCameraIfDistant(x: number, y: number, z: number): boolean {
+    const dist = Math.hypot(x - this.controls.target.x, z - this.controls.target.z);
+    if (dist <= 55 && this.cameraMode === 'orbit') return false;
+
+    // Immediately stream local chunks around the destination so distant biomes appear crisp on arrival
+    this.engine.setCameraFocus(x, z);
+    this.engine.world.syncChunksAround(
+      [{ x, z, radius: this.engine.settings.renderRadius }],
+      this.engine.tick,
+      24
+    );
+    const groundY = this.engine.world.getSurfaceY(x, z);
+    const targetY = Number.isFinite(y) ? Math.max(groundY + 0.5, y) : groundY + 1;
+
+    _vec3A.subVectors(this.camera.position, this.controls.target);
+    const offsetLen = _vec3A.length();
+    if (offsetLen < 8 || offsetLen > 65) {
+      _vec3A.set(16, 14, 20);
+    }
+    this.controls.target.set(x, targetY, z);
+    this.camera.position.set(x + _vec3A.x, targetY + _vec3A.y, z + _vec3A.z);
+    this.controls.update();
+    this.syncDirtyChunks(18);
+    this.syncTerritoryOverlays();
+    return true;
+  }
+
   public setShowTerritories(show: boolean): void {
     this.showTerritories = show;
-    this.territoryGroup.visible = show;
+    this.territoryGroup.visible = show || this.cameraMode === 'overview';
   }
 
   public focusOnWorldPoint(x: number, y: number, z: number): void {
+    this.pushPreviousViewpoint();
+    if (this.cameraMode !== 'orbit') {
+      this.setCameraMode('orbit', false);
+    }
     this.followSelected = false;
+    if (this.jumpCameraIfDistant(x, y, z)) {
+      this.cameraTargetOverride = null;
+      return;
+    }
     this.cameraTargetOverride = new THREE.Vector3(x, y, z);
   }
 
   public focusOnInhabitant(id: string, follow = true): void {
     const agent = this.engine.inhabitants.find((a) => a.id === id);
     if (!agent) return;
+    this.pushPreviousViewpoint();
+    if (this.cameraMode !== 'orbit') {
+      this.setCameraMode('orbit', false);
+    }
     this.selectedInhabitantId = id;
     this.followSelected = follow && agent.alive;
+    if (this.jumpCameraIfDistant(agent.x, agent.y + 1.0, agent.z)) {
+      this.cameraTargetOverride = null;
+      return;
+    }
     this.cameraTargetOverride = new THREE.Vector3(agent.x, agent.y + 1.0, agent.z);
   }
 
@@ -383,12 +810,13 @@ export class MicroverseSceneManager {
   }
 
   public resetCameraToCamp(): void {
-    const sy = this.engine.world.getSurfaceY(0, 0);
+    const camp = this.getPrimaryCampTarget();
     this.followSelected = false;
-    this.cameraTargetOverride = new THREE.Vector3(0, sy + 1, 0);
+    this.focusOnWorldPoint(camp.x, camp.y + 1, camp.z);
   }
 
   private syncDirtyChunks(maxPerFrame = 4): void {
+    const meshStartMs = performance.now();
     // First remove unloaded chunk meshes
     for (const [key, pair] of this.chunkMeshes.entries()) {
       if (!this.engine.world.chunks.has(key)) {
@@ -404,11 +832,32 @@ export class MicroverseSceneManager {
       }
     }
 
-    const enableShadows = !this.isSoftwareGl && this.engine.settings.shadowsEnabled;
-    let built = 0;
+    // Collect dirty chunks and prioritize those closest to the active camera focus
+    const dirtyEntries: Array<[string, typeof this.engine.world.chunks extends Map<string, infer V> ? V : never, number]> = [];
+    const camX = this.cameraMode === 'freefly' ? this.camera.position.x : (this.controls?.target.x ?? 0);
+    const camZ = this.cameraMode === 'freefly' ? this.camera.position.z : (this.controls?.target.z ?? 0);
+    const maxBuildDistSq = this.cameraMode === 'overview' ? 380 * 380 : 155 * 155;
 
     for (const [key, chunk] of this.engine.world.chunks.entries()) {
       if (!chunk.dirty) continue;
+      const centerX = chunk.cx * 16 + 8;
+      const centerZ = chunk.cz * 16 + 8;
+      const dx = centerX - camX;
+      const dz = centerZ - camZ;
+      const distSq = dx * dx + dz * dz;
+      // Skip rebuilding distant non-visible chunks while keeping distant simulation active
+      if (distSq > maxBuildDistSq && this.chunkMeshes.has(key)) continue;
+      dirtyEntries.push([key, chunk, distSq]);
+    }
+
+    if (dirtyEntries.length > 1) {
+      dirtyEntries.sort((a, b) => a[2] - b[2]);
+    }
+
+    const enableShadows = !this.isSoftwareGl && this.engine.settings.shadowsEnabled && this.cameraMode !== 'overview';
+    let built = 0;
+
+    for (const [key, chunk, distSq] of dirtyEntries) {
       if (built >= maxPerFrame) break;
 
       const prev = this.chunkMeshes.get(key);
@@ -424,11 +873,11 @@ export class MicroverseSceneManager {
       }
 
       const geos = buildChunkGeometry(this.engine.world, chunk);
-      const pair: ChunkMeshPair = {};
+      const pair: ChunkMeshPair = { cx: chunk.cx, cz: chunk.cz };
 
       if (geos.solid) {
         const mesh = new THREE.Mesh(geos.solid, this.terrainMaterial);
-        mesh.castShadow = enableShadows;
+        mesh.castShadow = enableShadows && distSq <= 58 * 58;
         mesh.receiveShadow = enableShadows;
         mesh.userData.chunkKey = key;
         this.scene.add(mesh);
@@ -449,11 +898,53 @@ export class MicroverseSceneManager {
     }
 
     if (built > 0) {
+      this.lastChunkMeshMs = performance.now() - meshStartMs;
       this.chunkSolidList = [];
       for (const pair of this.chunkMeshes.values()) {
         if (pair.solid) this.chunkSolidList.push(pair.solid);
       }
     }
+
+    this.updateChunkVisibilityAndCulling();
+  }
+
+  /**
+   * Distance-tiered visibility & shadow culling across separated clan regions.
+   * Distant clans continue full CPU simulation while off-range GPU draw calls & shadow casters are culled.
+   */
+  private updateChunkVisibilityAndCulling(): void {
+    const camX = this.cameraMode === 'freefly' ? this.camera.position.x : this.controls.target.x;
+    const camZ = this.cameraMode === 'freefly' ? this.camera.position.z : this.controls.target.z;
+    const isOverview = this.cameraMode === 'overview';
+    const cullDist = isOverview ? 380 : Math.max(96, (this.engine.settings.renderRadius + 2.5) * 16);
+    const cullDistSq = cullDist * cullDist;
+    const shadowDistSq = 58 * 58;
+    const enableShadows = !this.isSoftwareGl && this.engine.settings.shadowsEnabled && !isOverview;
+
+    let visible = 0;
+    let culled = 0;
+
+    for (const pair of this.chunkMeshes.values()) {
+      const centerX = pair.cx * 16 + 8;
+      const centerZ = pair.cz * 16 + 8;
+      const dx = centerX - camX;
+      const dz = centerZ - camZ;
+      const distSq = dx * dx + dz * dz;
+      const isVisible = distSq <= cullDistSq;
+
+      if (pair.solid) {
+        pair.solid.visible = isVisible;
+        pair.solid.castShadow = enableShadows && isVisible && distSq <= shadowDistSq;
+      }
+      if (pair.water) {
+        pair.water.visible = isVisible;
+      }
+      if (isVisible) visible++;
+      else culled++;
+    }
+
+    this.visibleChunks = visible;
+    this.culledChunks = culled;
   }
 
   private syncBlueprintVisuals(): void {
@@ -485,13 +976,17 @@ export class MicroverseSceneManager {
   }
 
   private syncTerritoryOverlays(): void {
-    this.territoryGroup.visible = this.showTerritories;
-    if (!this.showTerritories) return;
+    const visible = this.showTerritories || this.cameraMode === 'overview';
+    this.territoryGroup.visible = visible;
+    if (!visible) return;
 
+    const isOverview = this.cameraMode === 'overview';
     const clans = this.engine.society.clans;
-    const hash = clans
-      .map((c) => `${c.id}:${Math.round(c.territoryCenter.x)},${Math.round(c.territoryCenter.z)}:${Math.round(c.territoryRadius)}`)
-      .join('|');
+    const hash =
+      (isOverview ? 'OV|' : 'OR|') +
+      clans
+        .map((c) => `${c.id}:${Math.round(c.territoryCenter.x)},${Math.round(c.territoryCenter.z)}:${Math.round(c.territoryRadius)}`)
+        .join('|');
     if (hash === this.lastTerritoryHash) return;
     this.lastTerritoryHash = hash;
 
@@ -505,17 +1000,18 @@ export class MicroverseSceneManager {
     for (const clan of clans) {
       const sy = this.engine.world.getSurfaceY(clan.territoryCenter.x, clan.territoryCenter.z);
       const r = Math.max(8, clan.territoryRadius);
-      const ringGeo = new THREE.RingGeometry(r - 0.42, r, 48);
+      const ringWidth = isOverview ? 2.2 : 0.45;
+      const ringGeo = new THREE.RingGeometry(Math.max(1, r - ringWidth), r, 48);
       const ringMat = new THREE.MeshBasicMaterial({
         color: clan.primaryHex,
         side: THREE.DoubleSide,
         transparent: true,
-        opacity: 0.45,
+        opacity: isOverview ? 0.78 : 0.45,
         depthWrite: false,
       });
       const ring = new THREE.Mesh(ringGeo, ringMat);
       ring.rotation.x = -Math.PI / 2;
-      ring.position.set(clan.territoryCenter.x, sy + 0.25, clan.territoryCenter.z);
+      ring.position.set(clan.territoryCenter.x, sy + (isOverview ? 0.9 : 0.25), clan.territoryCenter.z);
       this.territoryGroup.add(ring);
     }
   }
@@ -637,19 +1133,75 @@ export class MicroverseSceneManager {
     this.cloudMesh.instanceMatrix.needsUpdate = true;
   }
 
-  private updateCameraControls(dt: number): void {
-    // WASD / Arrow keyboard panning relative to camera facing direction
-    const panSpeed = 18 * this.engine.settings.cameraPanSpeed * dt;
-    if (
-      this.keysPressed.has('KeyW') ||
-      this.keysPressed.has('ArrowUp') ||
-      this.keysPressed.has('KeyS') ||
-      this.keysPressed.has('ArrowDown') ||
-      this.keysPressed.has('KeyA') ||
-      this.keysPressed.has('ArrowLeft') ||
-      this.keysPressed.has('KeyD') ||
-      this.keysPressed.has('ArrowRight')
-    ) {
+  private updateCameraControls(rawDt: number): void {
+    // Decoupled strictly from simulation speed: uses clamped real frame delta
+    const dt = Math.min(0.05, Math.max(0.001, rawDt));
+    const speedBoost = this.keysPressed.has('ShiftLeft') || this.keysPressed.has('ShiftRight') ? 2.6 : 1.0;
+
+    if (this.cameraMode === 'freefly') {
+      // True 3D free-flight camera with smooth exponential acceleration & deceleration
+      this.camera.getWorldDirection(_vec3A);
+      _vec3B.crossVectors(_vec3A, THREE.Object3D.DEFAULT_UP).normalize();
+
+      const fwdInput =
+        (this.keysPressed.has('KeyW') || this.keysPressed.has('ArrowUp') ? 1 : 0) -
+        (this.keysPressed.has('KeyS') || this.keysPressed.has('ArrowDown') ? 1 : 0) +
+        this.virtualMove.forward;
+      const rightInput =
+        (this.keysPressed.has('KeyD') || this.keysPressed.has('ArrowRight') ? 1 : 0) -
+        (this.keysPressed.has('KeyA') || this.keysPressed.has('ArrowLeft') ? 1 : 0) +
+        this.virtualMove.right;
+      const upInput =
+        (this.keysPressed.has('KeyE') || this.keysPressed.has('Space') ? 1 : 0) -
+        (this.keysPressed.has('KeyQ') || this.keysPressed.has('KeyC') ? 1 : 0) +
+        this.virtualMove.up;
+
+      _vec3C.set(0, 0, 0);
+      if (Math.abs(fwdInput) > 0.01) _vec3C.addScaledVector(_vec3A, fwdInput);
+      if (Math.abs(rightInput) > 0.01) _vec3C.addScaledVector(_vec3B, rightInput);
+      if (Math.abs(upInput) > 0.01) _vec3C.y += upInput;
+
+      const maxSpeed = 24 * this.engine.settings.cameraPanSpeed * speedBoost;
+      if (_vec3C.lengthSq() > 0.0001) {
+        if (_vec3C.lengthSq() > 1) _vec3C.normalize();
+        _vec3C.multiplyScalar(maxSpeed);
+        const accel = 1 - Math.exp(-9.5 * dt);
+        this.flyVelocity.lerp(_vec3C, accel);
+      } else {
+        const decel = Math.exp(-10.5 * dt);
+        this.flyVelocity.multiplyScalar(decel);
+        if (this.flyVelocity.lengthSq() < 0.002) this.flyVelocity.set(0, 0, 0);
+      }
+
+      if (this.flyVelocity.lengthSq() > 0) {
+        this.camera.position.addScaledVector(this.flyVelocity, dt);
+        const groundY = this.engine.world.getSurfaceY(this.camera.position.x, this.camera.position.z);
+        this.camera.position.y = THREE.MathUtils.clamp(this.camera.position.y, groundY + 1.5, 220);
+      }
+
+      this.applyFreeFlyOrientation();
+      this.engine.setCameraFocus(this.camera.position.x, this.camera.position.z);
+      return;
+    }
+
+    // Orbit or Strategic Overview mode: WASD / Arrow / Touch panning + Q/E vertical elevation
+    const panBase = this.cameraMode === 'overview' ? 58 : 18;
+    const panSpeed = panBase * this.engine.settings.cameraPanSpeed * speedBoost * dt;
+
+    const fwd =
+      (this.keysPressed.has('KeyW') || this.keysPressed.has('ArrowUp') ? 1 : 0) -
+      (this.keysPressed.has('KeyS') || this.keysPressed.has('ArrowDown') ? 1 : 0) +
+      this.virtualMove.forward;
+    const right =
+      (this.keysPressed.has('KeyD') || this.keysPressed.has('ArrowRight') ? 1 : 0) -
+      (this.keysPressed.has('KeyA') || this.keysPressed.has('ArrowLeft') ? 1 : 0) +
+      this.virtualMove.right;
+    const vert =
+      (this.keysPressed.has('KeyE') ? 1 : 0) -
+      (this.keysPressed.has('KeyQ') ? 1 : 0) +
+      this.virtualMove.up;
+
+    if (Math.abs(fwd) > 0.01 || Math.abs(right) > 0.01 || Math.abs(vert) > 0.01) {
       this.followSelected = false;
       this.cameraTargetOverride = null;
 
@@ -659,20 +1211,20 @@ export class MicroverseSceneManager {
       _vec3B.crossVectors(_vec3A, THREE.Object3D.DEFAULT_UP).normalize();
       _vec3C.set(0, 0, 0);
 
-      if (this.keysPressed.has('KeyW') || this.keysPressed.has('ArrowUp')) _vec3C.add(_vec3A);
-      if (this.keysPressed.has('KeyS') || this.keysPressed.has('ArrowDown')) _vec3C.sub(_vec3A);
-      if (this.keysPressed.has('KeyD') || this.keysPressed.has('ArrowRight')) _vec3C.add(_vec3B);
-      if (this.keysPressed.has('KeyA') || this.keysPressed.has('ArrowLeft')) _vec3C.sub(_vec3B);
+      if (Math.abs(fwd) > 0.01) _vec3C.addScaledVector(_vec3A, fwd);
+      if (Math.abs(right) > 0.01) _vec3C.addScaledVector(_vec3B, right);
+      if (_vec3C.lengthSq() > 1) _vec3C.normalize();
+      _vec3C.multiplyScalar(panSpeed);
+      _vec3C.y = vert * panSpeed * 0.7;
 
-      if (_vec3C.lengthSq() > 0) {
-        _vec3C.normalize().multiplyScalar(panSpeed);
-        this.camera.position.add(_vec3C);
-        this.controls.target.add(_vec3C);
-      }
+      this.camera.position.add(_vec3C);
+      this.controls.target.x += _vec3C.x;
+      this.controls.target.z += _vec3C.z;
+      this.camera.position.y = THREE.MathUtils.clamp(this.camera.position.y, 6, 260);
     }
 
     // Smooth camera follow if tracking selected inhabitant
-    if (this.followSelected && this.selectedInhabitantId) {
+    if (this.cameraMode === 'orbit' && this.followSelected && this.selectedInhabitantId) {
       const agent = this.engine.inhabitants.find((a) => a.id === this.selectedInhabitantId);
       if (agent) {
         const damp = 1 - Math.exp(-5.5 * dt);
@@ -681,7 +1233,7 @@ export class MicroverseSceneManager {
         this.controls.target.add(_vec3B);
         this.camera.position.add(_vec3B);
       }
-    } else if (this.cameraTargetOverride) {
+    } else if (this.cameraMode === 'orbit' && this.cameraTargetOverride) {
       const damp = 1 - Math.exp(-6.5 * dt);
       _vec3B.subVectors(this.cameraTargetOverride, this.controls.target);
       if (_vec3B.lengthSq() < 0.01) {
@@ -749,9 +1301,31 @@ export class MicroverseSceneManager {
   private handlePointerDown = (e: PointerEvent) => {
     this.pointerDownPos.x = e.clientX;
     this.pointerDownPos.y = e.clientY;
+    if (this.cameraMode === 'freefly') {
+      this.isDraggingFreeLook = true;
+      this.lastLookPointer.x = e.clientX;
+      this.lastLookPointer.y = e.clientY;
+    }
   };
 
   private handlePointerMove = (e: PointerEvent) => {
+    if (this.cameraMode === 'freefly' && (this.isDraggingFreeLook || this.freeFlyLookActive)) {
+      const dx = this.isDraggingFreeLook ? e.clientX - this.lastLookPointer.x : e.movementX;
+      const dy = this.isDraggingFreeLook ? e.clientY - this.lastLookPointer.y : e.movementY;
+      this.lastLookPointer.x = e.clientX;
+      this.lastLookPointer.y = e.clientY;
+      this.flyYaw -= dx * 0.0036;
+      this.flyPitch = THREE.MathUtils.clamp(this.flyPitch - dy * 0.0036, -1.44, 1.44);
+      this.applyFreeFlyOrientation();
+      this.hoverOutline.visible = false;
+      return;
+    }
+
+    if (this.cameraMode === 'overview') {
+      this.hoverOutline.visible = false;
+      return;
+    }
+
     const now = performance.now();
     if (now - this.lastHoverTime < 45) return;
     this.lastHoverTime = now;
@@ -767,7 +1341,10 @@ export class MicroverseSceneManager {
   };
 
   private handlePointerUp = (e: PointerEvent) => {
-    if (e.button !== 0) return;
+    if (this.cameraMode === 'freefly') {
+      this.isDraggingFreeLook = false;
+    }
+    if (e.button !== 0 || this.cameraMode === 'overview') return;
     // Ignore drag gestures (camera rotation/panning)
     const dist = Math.hypot(e.clientX - this.pointerDownPos.x, e.clientY - this.pointerDownPos.y);
     if (dist > 7) return;
@@ -791,8 +1368,17 @@ export class MicroverseSceneManager {
     this.callbacks.onSelectBlock({ x: b.x, y: b.y, z: b.z, materialId: mat, waterLevel: wVol });
   };
 
+  private handleContextMenu = (e: MouseEvent) => {
+    if (this.cameraMode === 'freefly') {
+      e.preventDefault();
+    }
+  };
+
   private handleKeyDown = (e: KeyboardEvent) => {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+    if (e.code === 'Escape' && this.freeFlyLookActive) {
+      this.setFreeFlyLookActive(false);
+    }
     this.keysPressed.add(e.code);
   };
 
@@ -814,15 +1400,27 @@ export class MicroverseSceneManager {
     this.callbacks.onContextLost?.();
   };
 
+  private handleViewportChange = () => {
+    this.handleResize();
+    window.setTimeout(() => {
+      if (!this.disposed) this.handleResize();
+    }, 120);
+  };
+
   private bindEvents(): void {
     const dom = this.renderer.domElement;
     dom.addEventListener('pointerdown', this.handlePointerDown);
     dom.addEventListener('pointermove', this.handlePointerMove);
     dom.addEventListener('pointerup', this.handlePointerUp);
+    dom.addEventListener('contextmenu', this.handleContextMenu);
     dom.addEventListener('webglcontextlost', this.handleContextLost);
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
     window.addEventListener('resize', this.handleResize);
+    window.addEventListener('orientationchange', this.handleViewportChange);
+    document.addEventListener('fullscreenchange', this.handleViewportChange);
+    document.addEventListener('webkitfullscreenchange', this.handleViewportChange);
+    screen.orientation?.addEventListener?.('change', this.handleViewportChange);
   }
 
   private afterDraw(cb: () => void): void {
@@ -851,20 +1449,27 @@ export class MicroverseSceneManager {
       if (this.disposed) return;
 
       const now = performance.now();
-      const realDt = Math.min(0.1, (now - this.lastFrameMs) / 1000);
+      const frameDeltaMs = Math.max(0.5, now - this.lastFrameMs);
+      const realDt = Math.min(0.1, frameDeltaMs / 1000);
       this.lastFrameMs = now;
 
-      // 1. Advance fixed-timestep simulation
+      this.frameTimesMs.push(frameDeltaMs);
+      if (this.frameTimesMs.length > 180) {
+        this.frameTimesMs.shift();
+      }
+
+      // 1. Advance fixed-timestep simulation (CPU-budgeted for 0.5x..256x)
       this.engine.advanceFrame(realDt);
 
       // 2. Sync dirty voxel chunks, blueprint frames, territories, dynamic objects, and inhabitant rigs
-      this.syncDirtyChunks(this.isSoftwareGl ? 3 : 5);
+      const highSpeed = this.engine.simSpeed >= 32;
+      this.syncDirtyChunks(this.isSoftwareGl ? 3 : highSpeed ? 3 : 5);
       this.syncBlueprintVisuals();
       this.syncTerritoryOverlays();
       this.syncDynamicObjects();
       this.syncInhabitantRigs(realDt);
 
-      // 3. Animate water shader, sky, lighting, clouds, and camera
+      // 3. Animate water shader, sky, lighting, clouds, and decoupled camera controls
       this.waterUniforms.uTime.value += realDt * (this.engine.paused ? 0.25 : 1.0);
       this.updateAtmosphereAndLighting(realDt);
       this.updateCameraControls(realDt);
@@ -872,11 +1477,19 @@ export class MicroverseSceneManager {
       // 4. Render frame
       this.renderer.render(this.scene, this.camera);
 
-      // 5. Measure FPS
+      // 4b. Project strategic overview markers at ~15Hz while overview is open
+      if (this.cameraMode === 'overview' && now - this.lastOverviewEmitMs >= 66) {
+        this.lastOverviewEmitMs = now;
+        this.emitOverviewMarkers();
+      }
+
+      // 5. Measure FPS & emit honest render telemetry
       this.fpsFrames++;
       if (now - this.lastFpsMs >= 500) {
         const fps = Math.round((this.fpsFrames * 1000) / (now - this.lastFpsMs));
+        this.lastFpsValue = fps;
         this.callbacks.onFpsUpdate(fps);
+        this.callbacks.onTelemetryUpdate?.(this.getRenderTelemetry());
         this.fpsFrames = 0;
         this.lastFpsMs = now;
       }
@@ -901,10 +1514,15 @@ export class MicroverseSceneManager {
     dom.removeEventListener('pointerdown', this.handlePointerDown);
     dom.removeEventListener('pointermove', this.handlePointerMove);
     dom.removeEventListener('pointerup', this.handlePointerUp);
+    dom.removeEventListener('contextmenu', this.handleContextMenu);
     dom.removeEventListener('webglcontextlost', this.handleContextLost);
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
     window.removeEventListener('resize', this.handleResize);
+    window.removeEventListener('orientationchange', this.handleViewportChange);
+    document.removeEventListener('fullscreenchange', this.handleViewportChange);
+    document.removeEventListener('webkitfullscreenchange', this.handleViewportChange);
+    screen.orientation?.removeEventListener?.('change', this.handleViewportChange);
 
     for (const pair of this.chunkMeshes.values()) {
       pair.solid?.geometry.dispose();

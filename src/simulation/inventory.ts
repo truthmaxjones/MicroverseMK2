@@ -18,6 +18,8 @@ export interface Stockpile {
   name: string;
   position: Vec3i;
   inventory: Inventory;
+  clanId?: string | null;
+  regionName?: string;
 }
 
 export interface ShelterBlueprintBlock {

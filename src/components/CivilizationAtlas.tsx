@@ -22,6 +22,7 @@ import { MaterialId, getMaterial } from '../simulation/materials';
 import { dayToYear, HistoryCategory } from '../simulation/history';
 import { getItemCount } from '../simulation/inventory';
 import type { ClanEmblemId } from '../simulation/society';
+import type { PopulationHistoryPoint } from '../simulation/persistence';
 
 export type AtlasTab =
   | 'population'
@@ -107,6 +108,60 @@ function PriceSparkline({ history }: { history: Array<{ day: number; price: numb
   );
 }
 
+function PopulationTrendChart({ history }: { history: PopulationHistoryPoint[] }) {
+  if (history.length < 2) {
+    return (
+      <div className="h-28 flex items-center justify-center text-[11px] text-slate-400 border border-white/8 rounded bg-black/20">
+        Trend data builds daily as the world advances (Day {history[0]?.day ?? 1} recorded).
+      </div>
+    );
+  }
+  const w = 520;
+  const h = 112;
+  const padX = 28;
+  const padY = 12;
+  const maxVal = Math.max(
+    24,
+    ...history.map((p) => Math.max(p.living, p.carryingCapacity))
+  );
+  const toX = (idx: number) =>
+    padX + (idx / Math.max(1, history.length - 1)) * (w - padX * 2);
+  const toY = (v: number) =>
+    h - padY - (v / maxVal) * (h - padY * 2);
+
+  const livingPts = history.map((p, i) => `${toX(i).toFixed(1)},${toY(p.living).toFixed(1)}`).join(' ');
+  const capPts = history.map((p, i) => `${toX(i).toFixed(1)},${toY(p.carryingCapacity).toFixed(1)}`).join(' ');
+  const firstDay = history[0].day;
+  const lastDay = history[history.length - 1].day;
+
+  return (
+    <div className="w-full overflow-x-auto">
+      <svg viewBox={`0 0 ${w} ${h + 16}`} className="w-full h-32 min-w-[300px]">
+        {[0, 0.5, 1].map((frac) => {
+          const val = Math.round(maxVal * frac);
+          const y = toY(val);
+          return (
+            <g key={frac}>
+              <line x1={padX} x2={w - padX} y1={y} y2={y} stroke="rgba(255,255,255,0.08)" strokeWidth="1" />
+              <text x={padX - 4} y={y + 3} textAnchor="end" fill="#94a3b8" fontSize="9" className="font-mono-num">
+                {val}
+              </text>
+            </g>
+          );
+        })}
+        <polyline fill="none" stroke="#38bdf8" strokeWidth="1.4" strokeDasharray="4 3" points={capPts} />
+        <polyline fill="none" stroke="#34d399" strokeWidth="2.2" points={livingPts} />
+        <text x={padX} y={h + 12} fill="#94a3b8" fontSize="9" className="font-mono-num">
+          Day {firstDay}
+        </text>
+        <text x={w - padX} y={h + 12} textAnchor="end" fill="#94a3b8" fontSize="9" className="font-mono-num">
+          Day {lastDay}
+        </text>
+      </svg>
+    </div>
+  );
+}
+
 export const CivilizationAtlas: React.FC<Props> = ({
   isOpen,
   initialTab,
@@ -138,6 +193,9 @@ export const CivilizationAtlas: React.FC<Props> = ({
   const [histCategory, setHistCategory] = useState<HistoryCategory | 'all'>('all');
   const [histClan, setHistClan] = useState<string>('all');
   const [histQuery, setHistQuery] = useState('');
+
+  // Population tab time-window selector
+  const [popWindow, setPopWindow] = useState<'1y' | '5y' | 'all'>('all');
 
   // Benefactor Care Package form state
   const [careTargetClanId, setCareTargetClanId] = useState<string>('settlement');
@@ -246,31 +304,59 @@ export const CivilizationAtlas: React.FC<Props> = ({
 
         {/* Main Scrollable Content */}
         <div className="flex-1 overflow-y-auto p-4 text-xs space-y-5">
-          {/* 1. POPULATION & WEALTH CLASSES */}
-          {tab === 'population' && (
+          {/* 1. POPULATION DASHBOARD & WEALTH CLASSES */}
+          {tab === 'population' && (() => {
+            const activeWindow =
+              popWindow === '1y'
+                ? data.birthDeathWindows.window1Yr
+                : popWindow === '5y'
+                ? data.birthDeathWindows.window5Yr
+                : data.birthDeathWindows.allTime;
+            const netWindow = activeWindow.births - activeWindow.deaths;
+            const cap = data.carryingCapacityBreakdown;
+            return (
             <>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div className="p-3 rounded bg-white/[0.03] border border-white/8">
-                  <div className="text-slate-400">Living Population</div>
-                  <div className="text-xl font-semibold font-mono-num text-white mt-0.5">{data.livingCount}</div>
+                  <div className="text-slate-400">Living / Carrying Cap</div>
+                  <div className="text-xl font-semibold font-mono-num text-white mt-0.5">
+                    {data.livingCount} <span className="text-sm text-sky-300 font-normal">/ {data.carryingCapacity}</span>
+                  </div>
                   <div className="text-[11px] text-slate-400 font-mono-num">
                     {data.deceasedCount} deceased · {data.generationsCount} gen
                   </div>
                 </div>
                 <div className="p-3 rounded bg-white/[0.03] border border-white/8">
-                  <div className="text-slate-400">Births / Deaths</div>
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-slate-400">Births / Deaths</span>
+                    <div className="flex items-center gap-0.5 text-[10px]">
+                      {(['1y', '5y', 'all'] as const).map((wKey) => (
+                        <button
+                          key={wKey}
+                          onClick={() => setPopWindow(wKey)}
+                          className={`px-1.5 py-0.5 rounded font-mono-num ${
+                            popWindow === wKey ? 'bg-emerald-600 text-white' : 'bg-white/8 text-slate-300 hover:bg-white/14'
+                          }`}
+                        >
+                          {wKey === '1y' ? '1Y' : wKey === '5y' ? '5Y' : 'All'}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                   <div className="text-xl font-semibold font-mono-num text-white mt-0.5">
-                    +{data.totalBirths} / -{data.totalDeaths}
+                    +{activeWindow.births} / -{activeWindow.deaths}
                   </div>
                   <div className="text-[11px] text-slate-400 font-mono-num">
-                    Net {data.totalBirths - data.totalDeaths >= 0 ? '+' : ''}{data.totalBirths - data.totalDeaths} since Day 1
+                    Net {netWindow >= 0 ? '+' : ''}{netWindow} · {data.pregnanciesCount} expecting
                   </div>
                 </div>
                 <div className="p-3 rounded bg-white/[0.03] border border-white/8">
-                  <div className="text-slate-400">Active Households</div>
-                  <div className="text-xl font-semibold font-mono-num text-white mt-0.5">{data.activeHouseholds.length}</div>
+                  <div className="text-slate-400">Average Age & Households</div>
+                  <div className="text-xl font-semibold font-mono-num text-white mt-0.5">
+                    {data.averageAgeYears} yrs
+                  </div>
                   <div className="text-[11px] text-slate-400 font-mono-num">
-                    Avg {(data.livingCount / Math.max(1, data.activeHouseholds.length)).toFixed(1)} per home
+                    {data.housingOccupancy.housedHouseholds}/{data.housingOccupancy.totalHouseholds} housed · {data.housingOccupancy.occupiedBeds}/{data.housingOccupancy.totalBeds} beds
                   </div>
                 </div>
                 <div className="p-3 rounded bg-white/[0.03] border border-white/8">
@@ -281,6 +367,75 @@ export const CivilizationAtlas: React.FC<Props> = ({
                   <div className="text-[11px] text-slate-400 font-mono-num">
                     Total {data.totalNetWorth.toFixed(1)}{sym}
                   </div>
+                </div>
+              </div>
+
+              {/* Population Trend Over Time & Dynamic Carrying Capacity Breakdown */}
+              <div className="p-3.5 rounded bg-white/[0.025] border border-white/8 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="font-semibold text-white">Population & Carrying Capacity Trend</h3>
+                    <div className="text-[11px] text-slate-400 font-mono-num">
+                      Food {cap.foodSupport} · Housing {cap.housingSupport} · Territory {cap.territorySupport} · Health ×{cap.healthFactor} · Water ×{cap.waterFactor} · Ceiling {cap.hardCeiling}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-3 text-[11px]">
+                    <span className="flex items-center gap-1.5 text-emerald-300">
+                      <span className="inline-block w-3 h-0.5 bg-emerald-400" /> Living
+                    </span>
+                    <span className="flex items-center gap-1.5 text-sky-300">
+                      <span className="inline-block w-3 h-0.5 border-t border-dashed border-sky-400" /> Capacity
+                    </span>
+                  </div>
+                </div>
+                <PopulationTrendChart history={data.populationHistory} />
+              </div>
+
+              {/* Clan Comparison Table */}
+              <div className="space-y-2">
+                <h3 className="font-semibold text-white">Clan Population Comparison ({data.clanStats.length})</h3>
+                <div className="overflow-x-auto border border-white/8 rounded">
+                  <table className="w-full text-left border-collapse">
+                    <thead className="bg-white/[0.04] text-slate-400">
+                      <tr>
+                        <th className="py-2 px-3 font-medium">Clan</th>
+                        <th className="py-2 px-3 font-medium">Region</th>
+                        <th className="py-2 px-3 font-medium">Living</th>
+                        <th className="py-2 px-3 font-medium">Expecting</th>
+                        <th className="py-2 px-3 font-medium">Households</th>
+                        <th className="py-2 px-3 font-medium">Max Gen</th>
+                        <th className="py-2 px-3 font-medium">Contacts</th>
+                        <th className="py-2 px-3 font-medium text-right">Focus</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/8 font-mono-num">
+                      {data.clanStats.map((cs) => (
+                        <tr key={cs.clanId} className="hover:bg-white/[0.03]">
+                          <td className="py-2 px-3 font-sans font-medium text-white">
+                            <span className="inline-block w-2 h-2 rounded-xs mr-2" style={{ backgroundColor: cs.primaryHex }} />
+                            {cs.name}
+                          </td>
+                          <td className="py-2 px-3 font-sans text-slate-300">{cs.regionName}</td>
+                          <td className="py-2 px-3 text-emerald-300">{cs.livingCount}</td>
+                          <td className="py-2 px-3 text-slate-300">{cs.pregnancies}</td>
+                          <td className="py-2 px-3 text-slate-300">{cs.households}</td>
+                          <td className="py-2 px-3 text-slate-300">G{cs.maxGeneration}</td>
+                          <td className="py-2 px-3 font-sans text-slate-300">
+                            {cs.discoveredCount === 0 ? 'Isolated' : `${cs.discoveredCount}/${cs.totalOtherClans}`}
+                          </td>
+                          <td className="py-2 px-3 text-right">
+                            <button
+                              onClick={() => onFocusClan(cs.clanId)}
+                              className="px-2 py-1 rounded bg-white/8 hover:bg-white/15 text-slate-200 font-sans inline-flex items-center gap-1"
+                            >
+                              <Crosshair className="w-3 h-3" />
+                              <span>View</span>
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
               </div>
 
@@ -328,6 +483,65 @@ export const CivilizationAtlas: React.FC<Props> = ({
                       </div>
                     ))}
                   </div>
+                </div>
+              </div>
+
+              {/* Recent Births & Deaths Linked to Individual Records */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="p-3.5 rounded bg-white/[0.025] border border-white/8 space-y-2">
+                  <h3 className="font-semibold text-white">Recent Births ({data.recentBirthEvents.length})</h3>
+                  {data.recentBirthEvents.length === 0 ? (
+                    <div className="text-[11px] text-slate-400">No births recorded yet.</div>
+                  ) : (
+                    <div className="divide-y divide-white/8">
+                      {data.recentBirthEvents.slice(0, 6).map((ev) => (
+                        <div key={ev.id} className="py-1.5 flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="text-slate-200 font-medium truncate">{ev.title}</div>
+                            <div className="text-[10px] text-slate-400 font-mono-num">
+                              Yr {dayToYear(ev.day)} · Day {ev.day}
+                            </div>
+                          </div>
+                          {ev.involvedAgentIds[0] && (
+                            <button
+                              onClick={() => onFocusInhabitant(ev.involvedAgentIds[0])}
+                              className="px-2 py-0.5 rounded bg-white/8 hover:bg-white/14 text-[11px] text-emerald-300 shrink-0"
+                            >
+                              Inspect
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="p-3.5 rounded bg-white/[0.025] border border-white/8 space-y-2">
+                  <h3 className="font-semibold text-white">Recent Deaths ({data.recentDeathEvents.length})</h3>
+                  {data.recentDeathEvents.length === 0 ? (
+                    <div className="text-[11px] text-slate-400">No deaths recorded yet.</div>
+                  ) : (
+                    <div className="divide-y divide-white/8">
+                      {data.recentDeathEvents.slice(0, 6).map((ev) => (
+                        <div key={ev.id} className="py-1.5 flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="text-slate-200 font-medium truncate">{ev.title}</div>
+                            <div className="text-[10px] text-slate-400 font-mono-num">
+                              Yr {dayToYear(ev.day)} · Day {ev.day}
+                            </div>
+                          </div>
+                          {ev.involvedAgentIds[0] && (
+                            <button
+                              onClick={() => onFocusInhabitant(ev.involvedAgentIds[0])}
+                              className="px-2 py-0.5 rounded bg-white/8 hover:bg-white/14 text-[11px] text-slate-300 shrink-0"
+                            >
+                              Record
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -385,7 +599,8 @@ export const CivilizationAtlas: React.FC<Props> = ({
                 </div>
               </div>
             </>
-          )}
+            );
+          })()}
 
           {/* 2. INTERACTIVE MULTI-GENERATION GENEALOGY TREE */}
           {tab === 'genealogy' && (
@@ -1061,7 +1276,7 @@ export const CivilizationAtlas: React.FC<Props> = ({
                       onChange={(e) => setCareTargetClanId(e.target.value)}
                       className="w-full px-2.5 py-1.5 rounded bg-[#151c24] border border-white/14 text-xs text-white"
                     >
-                      <option value="settlement">Founding Settlement Stockpile</option>
+                      <option value="settlement">Primary Settlement Stockpile</option>
                       {data.clans.map((c) => (
                         <option key={c.id} value={c.id}>{c.name} ({c.memberIds.length} members)</option>
                       ))}
@@ -1095,16 +1310,18 @@ export const CivilizationAtlas: React.FC<Props> = ({
                 </div>
               </div>
 
-              {/* Emergent Clans */}
+              {/* Founding & Emergent Clans */}
               {data.clans.length === 0 ? (
                 <div className="p-6 text-center border border-white/8 rounded text-slate-400">
-                  No clans have emerged yet. Clans form organically as families grow and neighboring households form lasting bonds—founders begin unassigned.
+                  No clans have formed yet in this legacy world. Clans emerge organically as families grow and form lasting bonds.
                 </div>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   {data.clans.map((c) => {
                     const leader = engine.inhabitants.find((a) => a.id === c.leaderId);
                     const livingMem = engine.inhabitants.filter((a) => a.alive && a.clanId === c.id);
+                    const otherClansCount = Math.max(0, data.clans.length - 1);
+                    const discoveredCount = c.discoveredClanIds?.length ?? 0;
                     return (
                       <div key={c.id} className="p-3.5 rounded bg-white/[0.03] border border-white/10 space-y-2">
                         <div className="flex items-start justify-between gap-2">
@@ -1115,6 +1332,12 @@ export const CivilizationAtlas: React.FC<Props> = ({
                               <div className="text-[11px] text-slate-400 font-mono-num">
                                 Founded Day {c.foundedDay} · {livingMem.length} living · {c.householdIds.length} households
                               </div>
+                              {c.regionName && (
+                                <div className="text-[11px] text-emerald-300/85">
+                                  {c.regionName}
+                                  {c.biome ? ` · ${c.biome.replace(/_/g, ' ')}` : ''}
+                                </div>
+                              )}
                             </div>
                           </div>
                           <button
@@ -1134,9 +1357,11 @@ export const CivilizationAtlas: React.FC<Props> = ({
                           <div className="font-mono-num">
                             Territory: ({c.territoryCenter.x}, {c.territoryCenter.z}) r={c.territoryRadius}m
                           </div>
-                          <div className="font-mono-num">Care Packages: {c.carePackagesReceived}</div>
+                          <div className="font-mono-num">
+                            Discovered: {discoveredCount}/{otherClansCount} · Aid: {c.carePackagesReceived}
+                          </div>
                         </div>
-                        {Object.keys(c.relations).length > 0 && (
+                        {Object.keys(c.relations).length > 0 ? (
                           <div className="pt-2 border-t border-white/8 space-y-1 text-[11px]">
                             <div className="text-slate-400">Inter-Clan Relations</div>
                             {Object.entries(c.relations).map(([otherId, rel]) => {
@@ -1151,6 +1376,10 @@ export const CivilizationAtlas: React.FC<Props> = ({
                                 </div>
                               );
                             })}
+                          </div>
+                        ) : (
+                          <div className="pt-2 border-t border-white/8 text-[11px] text-slate-400">
+                            Isolated — unaware of other clans until First Contact
                           </div>
                         )}
                       </div>

@@ -343,8 +343,16 @@ export class HousingSystem {
         const ox = Math.round(nearX + Math.cos(ang) * radius - width / 2);
         const oz = Math.round(nearZ + Math.sin(ang) * radius - depth / 2);
 
-        // Keep origin stockpile clear
-        if (Math.hypot(ox + width / 2, oz + depth / 2) < 5.5) continue;
+        // Keep founding camp stockpile centers clear
+        if (world.legacySingleValley && Math.hypot(ox + width / 2, oz + depth / 2) < 5.5) continue;
+        let blocksCampCenter = false;
+        for (const region of world.foundingRegions) {
+          if (Math.hypot(ox + width / 2 - region.x, oz + depth / 2 - region.z) < 4.8) {
+            blocksCampCenter = true;
+            break;
+          }
+        }
+        if (blocksCampCenter) continue;
 
         // Avoid overlap with existing properties (2m buffer)
         let overlaps = false;
@@ -664,14 +672,17 @@ export class HousingSystem {
       }
     }
 
-    // 3. Evaluate real estate purchases for homeless or overcrowded households
+    // 3. Evaluate real estate purchases for homeless or overcrowded households (local/discovered region only)
     const listings = this.properties.filter((p) => p.forSale && p.completed && p.type !== 'market_stall');
     for (const hh of activeHouseholds) {
       const status = this.getHouseholdHousingStatus(hh.id, inhabitants);
       if (status.hasHome && !status.overcrowded) continue;
+      const head = inhabitants.find((a) => a.id === hh.headId && a.alive) ??
+        inhabitants.find((a) => a.alive && a.householdId === hh.id);
 
       for (const listing of listings) {
         if (!listing.forSale || listing.ownerHouseholdId === hh.id) continue;
+        if (head && Math.hypot(listing.origin.x - head.x, listing.origin.z - head.z) > 64) continue;
         const cap = this.getPropertyCapacity(listing);
         if (status.hasHome && cap <= status.bedCapacity) continue;
 
@@ -695,7 +706,7 @@ export class HousingSystem {
 
     // 4. Commission new family homes for partnered/growing households without an active home build
     const activeBuilds = this.properties.filter((p) => !p.completed && p.type !== 'communal_shelter');
-    if (activeBuilds.length < 3) {
+    if (activeBuilds.length < 8) {
       for (const hh of activeHouseholds) {
         const status = this.getHouseholdHousingStatus(hh.id, inhabitants);
         const members = hh.memberIds
@@ -918,17 +929,24 @@ export class HousingSystem {
     };
   }
 
-  public importState(data: SerializedHousingState | null | undefined, starterShelter: ShelterBlueprint): void {
+  public importState(
+    data: SerializedHousingState | null | undefined,
+    starterShelter: ShelterBlueprint | null | undefined
+  ): void {
     if (!data) {
       this.properties = [];
       this.transactions = [];
-      this.adoptStarterShelter(starterShelter);
+      if (starterShelter) {
+        this.adoptStarterShelter(starterShelter);
+      }
       return;
     }
     this.properties = JSON.parse(JSON.stringify(data.properties ?? []));
     this.transactions = JSON.parse(JSON.stringify(data.transactions ?? []));
     this.nextPropSeq = Number(data.nextPropSeq ?? this.properties.length + 1);
     this.nextTxSeq = Number(data.nextTxSeq ?? this.transactions.length + 1);
-    this.adoptStarterShelter(starterShelter);
+    if (starterShelter) {
+      this.adoptStarterShelter(starterShelter);
+    }
   }
 }

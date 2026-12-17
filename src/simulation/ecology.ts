@@ -137,9 +137,10 @@ export interface SerializedEcologyState {
   rngState: number;
 }
 
-const MAX_INITIAL_INDEXED_PLANTS = 220;
-const MAX_TRACKED_PLANTS = 420;
-const MAX_DISPERSED_SEEDS = 160;
+const MAX_PLANTS_PER_CHUNK = 18;
+const MAX_INITIAL_INDEXED_PLANTS = 340;
+const MAX_TRACKED_PLANTS = 560;
+const MAX_DISPERSED_SEEDS = 220;
 
 export class EcologySystem {
   public plants: Map<string, PlantRecord> = new Map();
@@ -187,17 +188,17 @@ export class EcologySystem {
   public indexChunkPlants(world: VoxelWorld, cx: number, cz: number, day: number): void {
     const cKey = chunkKey(cx, cz);
     if (this.indexedChunks.has(cKey)) return;
-    if (Math.abs(cx) > 3 || Math.abs(cz) > 3) return; // Focus ecology indexing on settled valley region
     const chunk = world.getChunk(cx, cz, false);
     if (!chunk) return;
     this.indexedChunks.add(cKey);
 
     const x0 = cx * CHUNK_SIZE;
     const z0 = cz * CHUNK_SIZE;
+    let indexedInChunk = 0;
 
     for (let lz = 0; lz < CHUNK_SIZE; lz++) {
       for (let lx = 0; lx < CHUNK_SIZE; lx++) {
-        if (this.plants.size >= MAX_INITIAL_INDEXED_PLANTS) return;
+        if (this.plants.size >= MAX_INITIAL_INDEXED_PLANTS || indexedInChunk >= MAX_PLANTS_PER_CHUNK) return;
         const wx = x0 + lx;
         const wz = z0 + lz;
 
@@ -217,15 +218,19 @@ export class EcologySystem {
           if (mat === MaterialId.WOOD && world.getVoxel(wx, y + 1, wz) === MaterialId.WOOD) {
             // Mature tree trunk base
             this.registerExistingPlant('hardwood_oak', wx, y, wz, 'mature', day, cKey);
+            indexedInChunk++;
             break;
           } else if (mat === MaterialId.BERRY_BUSH) {
             this.registerExistingPlant('berry_shrub', wx, y, wz, 'mature', day, cKey);
+            indexedInChunk++;
             break;
           } else if (mat === MaterialId.WILD_PLANT) {
             this.registerExistingPlant('meadow_grain', wx, y, wz, 'mature', day, cKey);
+            indexedInChunk++;
             break;
           } else if (mat === MaterialId.SAPLING) {
             this.registerExistingPlant('hardwood_oak', wx, y, wz, 'sapling', day, cKey);
+            indexedInChunk++;
             break;
           }
         }
@@ -339,9 +344,14 @@ export class EcologySystem {
       }
     }
 
-    // Keep founding stockpile center clear
-    if (Math.hypot(wx, wz) < 3.5) {
+    // Keep founding camp stockpile centers clear
+    if (world.legacySingleValley && Math.hypot(wx, wz) < 3.5) {
       return { ok: false, reason: 'obstructed', moisture };
+    }
+    for (const region of world.foundingRegions) {
+      if (Math.hypot(wx - region.x, wz - region.z) < 3.5) {
+        return { ok: false, reason: 'obstructed', moisture };
+      }
     }
 
     return { ok: true, moisture };
@@ -417,10 +427,12 @@ export class EcologySystem {
   }): void {
     const { world, dayFloat, dayCount, tick, dtDays, history } = params;
 
-    // 1. Ensure loaded nearby chunks have been indexed once
+    // 1. Ensure loaded chunks across all active regions have been indexed once (bounded per-step)
+    let newlyIndexed = 0;
     for (const chunk of world.chunks.values()) {
-      if (!this.indexedChunks.has(chunk.key) && Math.abs(chunk.cx) <= 2 && Math.abs(chunk.cz) <= 2) {
+      if (!this.indexedChunks.has(chunk.key) && newlyIndexed < 6) {
         this.indexChunkPlants(world, chunk.cx, chunk.cz, dayCount);
+        newlyIndexed++;
       }
     }
 

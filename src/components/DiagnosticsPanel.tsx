@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
 import { X, Play } from 'lucide-react';
 import type { DiagnosticsSnapshot, SelfTestResult } from '../simulation/engine';
+import type { RenderTelemetrySnapshot } from '../rendering/sceneManager';
 import { CURRENCY_SYMBOL } from '../simulation/economy';
 
 interface Props {
   fps: number;
+  telemetry: RenderTelemetrySnapshot;
   isSoftwareGl: boolean;
   diagnostics: DiagnosticsSnapshot;
   onRunSelfTests: () => SelfTestResult[];
@@ -13,6 +15,7 @@ interface Props {
 
 export const DiagnosticsPanel: React.FC<Props> = ({
   fps,
+  telemetry,
   isSoftwareGl,
   diagnostics,
   onRunSelfTests,
@@ -24,8 +27,11 @@ export const DiagnosticsPanel: React.FC<Props> = ({
     setTestResults(onRunSelfTests());
   };
 
+  const speedShortfall =
+    diagnostics.requestedSpeed > 0 && diagnostics.achievedSpeed < diagnostics.requestedSpeed * 0.85;
+
   return (
-    <div className="w-[350px] max-w-[calc(100vw-24px)] max-h-[calc(100vh-170px)] flex flex-col bg-[#11161be8] border border-white/12 rounded-lg text-slate-100 shadow-2xl overflow-hidden">
+    <div className="w-[360px] max-w-[calc(100vw-24px)] max-h-[calc(100vh-170px)] flex flex-col bg-[#11161be8] border border-white/12 rounded-lg text-slate-100 shadow-2xl overflow-hidden">
       <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between">
         <div>
           <h2 className="text-sm font-semibold text-white">Simulation Diagnostics</h2>
@@ -53,13 +59,33 @@ export const DiagnosticsPanel: React.FC<Props> = ({
             <span className="text-slate-400 font-sans">Sim Rate</span>
             <span className="text-white">{diagnostics.simTps} TPS</span>
           </div>
-          <div className="flex justify-between">
-            <span className="text-slate-400 font-sans">Loaded Chunks</span>
-            <span>{diagnostics.loadedChunks}</span>
+          <div className="flex justify-between col-span-2">
+            <span className="text-slate-400 font-sans">Frame Time (p50/p95/p99)</span>
+            <span className="text-slate-200">
+              {telemetry.frameTimeMsP50} / {telemetry.frameTimeMsP95} / {telemetry.frameTimeMsP99} ms
+            </span>
+          </div>
+          <div className="flex justify-between col-span-2">
+            <span className="text-slate-400 font-sans">Speed (Req / Achieved)</span>
+            <span className={speedShortfall ? 'text-amber-300' : 'text-emerald-300'}>
+              {diagnostics.requestedSpeed}× / {diagnostics.achievedSpeed}× ({diagnostics.simDaysPerMin} d/m)
+            </span>
           </div>
           <div className="flex justify-between">
-            <span className="text-slate-400 font-sans">Active Chunks</span>
-            <span>{diagnostics.activeChunks}</span>
+            <span className="text-slate-400 font-sans">Chunks (Load/Act)</span>
+            <span>
+              {diagnostics.loadedChunks} / {diagnostics.activeChunks}
+            </span>
+          </div>
+          <div className="flex justify-between">
+            <span className="text-slate-400 font-sans">Vis / Culled</span>
+            <span>
+              {telemetry.visibleChunks} / {telemetry.culledChunks}
+            </span>
+          </div>
+          <div className="flex justify-between">
+            <span className="text-slate-400 font-sans">Last Mesh Build</span>
+            <span>{telemetry.lastChunkMeshMs} ms</span>
           </div>
           <div className="flex justify-between">
             <span className="text-slate-400 font-sans">Modified Chunks</span>
@@ -74,11 +100,21 @@ export const DiagnosticsPanel: React.FC<Props> = ({
             <span>{diagnostics.activePhysicsObjects}</span>
           </div>
           <div className="flex justify-between">
-            <span className="text-slate-400 font-sans">Population</span>
+            <span className="text-slate-400 font-sans">Living / Cap</span>
             <span>
-              {diagnostics.livingInhabitants}/{diagnostics.totalInhabitants}
+              {diagnostics.livingInhabitants} / {diagnostics.carryingCapacity}
             </span>
           </div>
+          <div className="flex justify-between">
+            <span className="text-slate-400 font-sans">Ever Lived</span>
+            <span>{diagnostics.totalInhabitants}</span>
+          </div>
+          {telemetry.heapUsedMb !== null && (
+            <div className="flex justify-between col-span-2">
+              <span className="text-slate-400 font-sans">JS Heap Used</span>
+              <span>{telemetry.heapUsedMb} MB</span>
+            </div>
+          )}
           <div className="flex justify-between col-span-2">
             <span className="text-slate-400 font-sans">AI Decisions (total / 1m)</span>
             <span>

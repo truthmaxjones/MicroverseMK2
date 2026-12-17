@@ -1,9 +1,12 @@
 import {
   MaterialId,
   getMaterial,
+  getMaterialFriction,
+  isClimbableMaterial,
   isEdibleMaterial,
   isFluidMaterial,
   isSolidMaterial,
+  isStepFriendlyMaterial,
 } from './materials';
 import {
   Inhabitant,
@@ -197,14 +200,15 @@ export function observeEnvironment(agent: Inhabitant, ctx: AIContext, radius = 1
 
 /**
  * Bounded 3D grid A* pathfinder across voxel terrain.
- * Supports stepping up/down 1 voxel elevation and avoids deep water & solid obstacles.
+ * Supports stepping up/down elevation, stairs, ladders, and bridges over water,
+ * rejects diagonal corner clipping, and returns null when a route is physically blocked.
  */
 export function findVoxelPath(
   world: VoxelWorld,
   start: Vec3i,
   goal: Vec3i,
   reachRadius = 1,
-  maxExpansions = 320
+  maxExpansions = 360
 ): Vec3i[] | null {
   const startNode: Vec3i = { x: start.x, y: start.y, z: start.z };
 
@@ -230,18 +234,38 @@ export function findVoxelPath(
   const h = (x: number, y: number, z: number) =>
     Math.abs(x - goal.x) + Math.abs(z - goal.z) + Math.abs(y - goal.y) * 1.3;
 
-  const open: Node[] = [{ ...startNode, g: 0, f: h(startNode.x, startNode.y, startNode.z), parent: null }];
+  const startH = h(startNode.x, startNode.y, startNode.z);
+  const rootNode: Node = { ...startNode, g: 0, f: startH, parent: null };
+  const open: Node[] = [rootNode];
   const gScores = new Map<string, number>();
   const closed = new Set<string>();
   gScores.set(posKey(startNode.x, startNode.y, startNode.z), 0);
 
-  let bestNode = open[0];
-  let bestH = h(startNode.x, startNode.y, startNode.z);
+  let bestNode = rootNode;
+  let bestH = startH;
 
   const dirs: Array<[number, number]> = [
     [1, 0], [-1, 0], [0, 1], [0, -1],
     [1, 1], [1, -1], [-1, 1], [-1, -1],
   ];
+
+  const pushNeighbor = (cur: Node, nx: number, ny: number, nz: number, stepCost: number) => {
+    const nKey = posKey(nx, ny, nz);
+    if (closed.has(nKey)) return;
+    const ng = cur.g + stepCost;
+    const prevG = gScores.get(nKey);
+    if (prevG === undefined || ng < prevG) {
+      gScores.set(nKey, ng);
+      open.push({
+        x: nx,
+        y: ny,
+        z: nz,
+        g: ng,
+        f: ng + h(nx, ny, nz),
+        parent: cur,
+      });
+    }
+  };
 
   let expansions = 0;
 
@@ -272,51 +296,83 @@ export function findVoxelPath(
       bestNode = cur;
     }
 
+    // Vertical ladder transitions (climb up or down climbable blocks)
+    const atFeet = world.getVoxel(cur.x, cur.y, cur.z);
+    const aboveFeet = world.getVoxel(cur.x, cur.y + 1, cur.z);
+    const belowFeet = world.getVoxel(cur.x, cur.y - 1, cur.z);
+
+    if (isClimbableMaterial(atFeet) || isClimbableMaterial(aboveFeet)) {
+      if (world.isStandable(cur.x, cur.y + 1, cur.z)) {
+        pushNeighbor(cur, cur.x, cur.y + 1, cur.z, 1.15);
+      }
+    }
+    if (isClimbableMaterial(atFeet) || isClimbableMaterial(belowFeet)) {
+      if (world.isStandable(cur.x, cur.y - 1, cur.z)) {
+        pushNeighbor(cur, cur.x, cur.y - 1, cur.z, 1.1);
+      }
+    }
+
     for (const [dx, dz] of dirs) {
       const nx = cur.x + dx;
       const nz = cur.z + dz;
+      const isDiag = dx !== 0 && dz !== 0;
 
-      // Prevent diagonal corner cutting through solid blocks
-      if (dx !== 0 && dz !== 0) {
+      // Prevent diagonal corner cutting through solid walls at current height
+      if (isDiag) {
         if (
           isSolidMaterial(world.getVoxel(cur.x + dx, cur.y, cur.z)) ||
-          isSolidMaterial(world.getVoxel(cur.x, cur.y, cur.z + dz))
+          isSolidMaterial(world.getVoxel(cur.x, cur.y, cur.z + dz)) ||
+          isSolidMaterial(world.getVoxel(cur.x + dx, cur.y + 1, cur.z)) ||
+          isSolidMaterial(world.getVoxel(cur.x, cur.y + 1, cur.z + dz))
         ) {
           continue;
         }
       }
 
-      // Try same level, step up +1, step down -1, drop -2
+      // Try same level, step up +1, step down -1, safe drop -2
       for (const dy of [0, 1, -1, -2]) {
         const ny = cur.y + dy;
         if (!world.isStandable(nx, ny, nz)) continue;
+
         // When stepping up, ensure headroom above current cell
         if (dy > 0 && isSolidMaterial(world.getVoxel(cur.x, cur.y + 2, cur.z))) continue;
 
-        const nKey = posKey(nx, ny, nz);
-        if (closed.has(nKey)) continue;
-
-        const stepCost = (dx !== 0 && dz !== 0 ? 1.414 : 1.0) + Math.abs(dy) * 0.45;
-        const ng = cur.g + stepCost;
-        const prevG = gScores.get(nKey);
-        if (prevG === undefined || ng < prevG) {
-          gScores.set(nKey, ng);
-          open.push({
-            x: nx,
-            y: ny,
-            z: nz,
-            g: ng,
-            f: ng + h(nx, ny, nz),
-            parent: cur,
-          });
+        // Also check diagonal corner clearance at target elevation when changing height
+        if (isDiag && dy !== 0) {
+          if (
+            isSolidMaterial(world.getVoxel(cur.x + dx, ny, cur.z)) ||
+            isSolidMaterial(world.getVoxel(cur.x, ny, cur.z + dz))
+          ) {
+            continue;
+          }
         }
+
+        // Prevent stepping into fluid cells (solid bridges sit at ny - 1 so atDest is AIR)
+        const atDest = world.getVoxel(nx, ny, nz);
+        if (isFluidMaterial(atDest)) continue;
+
+        const floorMat = world.getVoxel(nx, ny - 1, nz);
+        let terrainMultiplier = 1.0;
+        if (isStepFriendlyMaterial(floorMat) || isClimbableMaterial(atDest)) {
+          // Prefer stairs, bridges, and ladders
+          terrainMultiplier = 0.74;
+        } else if (floorMat === MaterialId.TIMBER_PLANK || floorMat === MaterialId.STONE_BRICK) {
+          terrainMultiplier = 0.85;
+        } else {
+          const fric = getMaterialFriction(floorMat);
+          if (fric < 0.65) terrainMultiplier = 1.12;
+        }
+
+        const stepCost = ((isDiag ? 1.414 : 1.0) + Math.abs(dy) * (isStepFriendlyMaterial(floorMat) ? 0.18 : 0.45)) * terrainMultiplier;
+        pushNeighbor(cur, nx, ny, nz, stepCost);
         break; // found valid elevation for (nx, nz)
       }
     }
   }
 
-  // If we made meaningful progress toward goal, return partial path
-  if (bestNode !== open[0] && bestH < h(startNode.x, startNode.y, startNode.z) - 1.5) {
+  // Only return a partial path if we hit the expansion ceiling on a long-range route.
+  // If open is empty, the target is genuinely unreachable behind a barrier — return null cleanly.
+  if (open.length > 0 && bestNode !== rootNode && bestH < startH - 1.5) {
     return reconstructPath(bestNode);
   }
   return null;
@@ -352,7 +408,24 @@ function findNearestKnown(
   return best;
 }
 
-function getPrimaryStockpile(ctx: AIContext): Stockpile | null {
+function getPrimaryStockpile(ctx: AIContext, agent?: Inhabitant): Stockpile | null {
+  if (ctx.stockpiles.length === 0) return null;
+  if (agent) {
+    if (agent.clanId) {
+      const clanStock = ctx.stockpiles.find((s) => s.clanId === agent.clanId);
+      if (clanStock) return clanStock;
+    }
+    let nearest: Stockpile | null = null;
+    let bestDist = Infinity;
+    for (const s of ctx.stockpiles) {
+      const d = Math.hypot(s.position.x - agent.x, s.position.z - agent.z);
+      if (d < bestDist) {
+        bestDist = d;
+        nearest = s;
+      }
+    }
+    if (nearest && bestDist <= 75) return nearest;
+  }
   return ctx.stockpiles[0] ?? null;
 }
 
@@ -378,7 +451,7 @@ export function selectGoalAndPlan(agent: Inhabitant, ctx: AIContext): void {
   ctx.onDecision?.();
 
   const { world, tick, timeOfDay, shelter } = ctx;
-  const stockpile = getPrimaryStockpile(ctx);
+  const stockpile = getPrimaryStockpile(ctx, agent);
   const isNight = timeOfDay < 5.5 || timeOfDay >= 20.5;
 
   const carriedFood = getTotalEdibleCount(agent.inventory);
@@ -416,6 +489,8 @@ export function selectGoalAndPlan(agent: Inhabitant, ctx: AIContext): void {
       ? { x: home.origin.x + 2, y: home.origin.y, z: home.origin.z + 2 }
       : mother
       ? { x: Math.floor(mother.x), y: Math.round(mother.y), z: Math.floor(mother.z) }
+      : stockpile
+      ? { x: stockpile.position.x + 1, y: stockpile.position.y, z: stockpile.position.z + 1 }
       : { x: shelter.origin.x + 2, y: shelter.origin.y, z: shelter.origin.z + 2 };
 
     const distAnchor = Math.hypot(agent.x - anchor.x, agent.z - anchor.z);
@@ -465,7 +540,12 @@ export function selectGoalAndPlan(agent: Inhabitant, ctx: AIContext): void {
     : undefined;
 
   const activeMarketBuild: Property | undefined = !isChild && ctx.housing
-    ? ctx.housing.properties.find((p) => !p.completed && p.type === 'market_stall')
+    ? ctx.housing.properties.find(
+        (p) =>
+          !p.completed &&
+          p.type === 'market_stall' &&
+          Math.hypot(p.origin.x - agent.x, p.origin.z - agent.z) <= 56
+      )
     : undefined;
 
   // Check trade opportunities (buying needed items or selling household surplus)
@@ -534,6 +614,7 @@ export function selectGoalAndPlan(agent: Inhabitant, ctx: AIContext): void {
     })(),
     BUILD_SHELTER: (() => {
       if (isChild) return 0;
+      if (Math.hypot(agent.x - shelter.origin.x, agent.z - shelter.origin.z) > 52) return 0;
       const nextBlock = findNextBuildableShelterBlock(shelter, world);
       if (!nextBlock) return 0;
       const neededMat = nextBlock.costMaterialId;
@@ -606,8 +687,8 @@ export function selectGoalAndPlan(agent: Inhabitant, ctx: AIContext): void {
     }
   }
 
-  // Safe fallback: short local exploration
-  const exploreDest = pickExplorationPoint(agent, world, tick);
+  // Safe fallback: short local exploration anchored to agent's own homeland
+  const exploreDest = pickExplorationPoint(agent, world, tick, ctx);
   agent.currentGoal = 'EXPLORE_TERRAIN';
   agent.goalReason = 'Exploring nearby terrain for new resources';
   agent.plan = [{ type: 'MOVE', targetPos: exploreDest }];
@@ -622,7 +703,7 @@ function buildPlanForGoal(
   ctx: AIContext
 ): { reason: string; steps: Inhabitant['plan'] } | null {
   const { world, tick, shelter } = ctx;
-  const stockpile = getPrimaryStockpile(ctx);
+  const stockpile = getPrimaryStockpile(ctx, agent);
 
   if (goal === 'SATISFY_HUNGER') {
     const edible = findFirstEdible(agent.inventory);
@@ -701,15 +782,22 @@ function buildPlanForGoal(
   }
 
   if (goal === 'REST_RECOVER') {
-    const restSpot = {
-      x: shelter.origin.x + 2,
-      y: shelter.origin.y,
-      z: shelter.origin.z + 2,
-    };
+    const homeProp =
+      agent.householdId && ctx.housing
+        ? ctx.housing.getHouseholdHousingStatus(agent.householdId, ctx.inhabitants).homeProperty
+        : null;
+    const shelterIsLocal = Math.hypot(agent.x - shelter.origin.x, agent.z - shelter.origin.z) <= 52;
+    const restSpot = homeProp
+      ? { x: homeProp.origin.x + 2, y: homeProp.origin.y, z: homeProp.origin.z + 2 }
+      : stockpile
+      ? { x: stockpile.position.x + 1, y: stockpile.position.y, z: stockpile.position.z + 1 }
+      : shelterIsLocal
+      ? { x: shelter.origin.x + 2, y: shelter.origin.y, z: shelter.origin.z + 2 }
+      : { x: Math.floor(agent.x), y: Math.round(agent.y), z: Math.floor(agent.z) };
     const distToCamp = Math.hypot(agent.x - restSpot.x, agent.z - restSpot.z);
-    if (distToCamp > 3.5 && world.isStandable(restSpot.x, restSpot.y, restSpot.z)) {
+    if (distToCamp > 3.5 && distToCamp <= 42 && world.isStandable(restSpot.x, restSpot.y, restSpot.z)) {
       return {
-        reason: 'Returning to shelter camp to rest and recover energy',
+        reason: 'Returning to camp shelter to rest and recover energy',
         steps: [
           { type: 'MOVE', targetPos: restSpot },
           { type: 'REST', durationSec: 6.0 },
@@ -875,7 +963,12 @@ function buildPlanForGoal(
     if (!ctx.housing) return null;
     const prop =
       goal === 'BUILD_MARKET'
-        ? ctx.housing.properties.find((p) => !p.completed && p.type === 'market_stall')
+        ? ctx.housing.properties.find(
+            (p) =>
+              !p.completed &&
+              p.type === 'market_stall' &&
+              Math.hypot(p.origin.x - agent.x, p.origin.z - agent.z) <= 56
+          )
         : ctx.housing.properties.find(
             (p) =>
               !p.completed &&
@@ -962,11 +1055,14 @@ function buildPlanForGoal(
 
   if (goal === 'TRADE_GOODS') {
     if (!ctx.economy || !ctx.society) return null;
+    const localMarket = ctx.economy.markets.find(
+      (m) => Math.hypot(m.center.x - agent.x, m.center.z - agent.z) <= 56
+    );
     const buyTarget = findAttractiveListingToBuy(agent, ctx);
     if (buyTarget) {
       const seller = ctx.inhabitants.find((a) => a.id === buyTarget.sellerAgentId && a.alive);
       if (seller) {
-        const meetPos = ctx.economy.markets[0]?.center ?? {
+        const meetPos = localMarket?.center ?? {
           x: Math.floor(seller.x),
           y: Math.round(seller.y),
           z: Math.floor(seller.z),
@@ -990,7 +1086,11 @@ function buildPlanForGoal(
     const hh = ctx.society.getHousehold(agent.householdId);
     const surplus = findSurplusToList(agent, hh);
     if (surplus) {
-      const tradeSpot = ctx.economy.markets[0]?.center ?? (stockpile ? stockpile.position : { x: Math.floor(agent.x), y: Math.round(agent.y), z: Math.floor(agent.z) });
+      const tradeSpot =
+        localMarket?.center ??
+        (stockpile
+          ? stockpile.position
+          : { x: Math.floor(agent.x), y: Math.round(agent.y), z: Math.floor(agent.z) });
       return {
         reason: `Offering surplus ${getMaterial(surplus.materialId).name} for trade`,
         steps: [
@@ -1007,7 +1107,7 @@ function buildPlanForGoal(
   }
 
   if (goal === 'EXPLORE_TERRAIN') {
-    const dest = pickExplorationPoint(agent, world, tick);
+    const dest = pickExplorationPoint(agent, world, tick, ctx);
     return {
       reason: `Scouting terrain toward (${dest.x}, ${dest.z})`,
       steps: [{ type: 'MOVE', targetPos: dest }],
@@ -1361,7 +1461,7 @@ function executeRestStep(agent: Inhabitant, step: Inhabitant['plan'][0], dt: num
 function executeDepositStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx: AIContext, dt: number): void {
   agent.vx = 0;
   agent.vz = 0;
-  const stockpile = getPrimaryStockpile(ctx);
+  const stockpile = getPrimaryStockpile(ctx, agent);
   if (!stockpile) {
     agent.plan.shift();
     return;
@@ -1400,7 +1500,7 @@ function executeDepositStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx:
 }
 
 function executeWithdrawStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx: AIContext): void {
-  const stockpile = getPrimaryStockpile(ctx);
+  const stockpile = getPrimaryStockpile(ctx, agent);
   if (!stockpile || !step.targetMaterialId) {
     agent.plan = [];
     return;
@@ -1520,7 +1620,7 @@ function executeBuildPropertyStep(agent: Inhabitant, step: Inhabitant['plan'][0]
   const duration = (step.durationSec ?? 1.6) / Math.max(0.5, agent.body.workOutputMultiplier);
   if (step.progressSec >= Math.max(0.5, duration)) {
     const hh = ctx.society?.getHousehold(agent.householdId);
-    const stockpile = getPrimaryStockpile(ctx);
+    const stockpile = getPrimaryStockpile(ctx, agent);
     const sources = [agent.inventory];
     if (hh) sources.push(hh.inventory);
     if (stockpile) sources.push(stockpile.inventory);
@@ -1693,10 +1793,20 @@ function findAttractiveListingToBuy(agent: Inhabitant, ctx: AIContext) {
   const needStone = getItemCount(agent.inventory, MaterialId.RAW_STONE) + (hh ? getItemCount(hh.inventory, MaterialId.RAW_STONE) : 0) < 3;
   const needSeeds = getItemCount(agent.inventory, MaterialId.SEEDS) === 0 && agent.skills.forestry >= 0.4;
 
+  const buyerClan = ctx.society.getClan(agent.clanId);
   for (const l of ctx.economy.listings) {
     if (l.sellerAgentId === agent.id) continue;
     if (agent.householdId && l.sellerHouseholdId === agent.householdId) continue;
     if (l.quantity <= 0 || l.unitPrice > liquid) continue;
+    // Only trade with reachable local sellers or members of same/organically-discovered clans
+    const seller = ctx.inhabitants.find((a) => a.id === l.sellerAgentId && a.alive);
+    if (!seller) continue;
+    const distToSeller = Math.hypot(seller.x - agent.x, seller.z - agent.z);
+    const sameClan = Boolean(agent.clanId && seller.clanId === agent.clanId);
+    const discoveredClan = Boolean(
+      buyerClan && seller.clanId && buyerClan.discoveredClanIds?.includes(seller.clanId)
+    );
+    if (distToSeller > 56 && !sameClan && !discoveredClan) continue;
     if (
       (needFood && isEdibleMaterial(l.materialId)) ||
       (needWood && l.materialId === MaterialId.WOOD) ||
@@ -1744,44 +1854,76 @@ function broadcastObservationalLearning(actor: Inhabitant, harvestedMat: Materia
   }
 }
 
-function applyCharacterGravityAndCollision(agent: Inhabitant, world: VoxelWorld, dt: number): void {
+export function applyCharacterGravityAndCollision(agent: Inhabitant, world: VoxelWorld, dt: number): void {
+  const clampedDt = Math.min(0.05, Math.max(0.001, dt));
   const GRAVITY = -18.0;
+  const TERMINAL_VEL = -24.0;
   const radius = 0.28;
 
-  // Horizontal movement with solid terrain collision
-  const nextX = agent.x + agent.vx * dt;
-  const nextZ = agent.z + agent.vz * dt;
+  // Anti-stuck / penetration recovery: if embedded in a solid block (e.g., newly built block or chunk edge),
+  // lift cleanly to the nearest standable open voxel above.
+  const curIX = Math.floor(agent.x);
+  const curIZ = Math.floor(agent.z);
+  const curIY = Math.floor(agent.y + 0.1);
+  if (isSolidMaterial(world.getVoxel(curIX, curIY, curIZ))) {
+    for (let dy = 1; dy <= 3; dy++) {
+      if (world.isStandable(curIX, curIY + dy, curIZ)) {
+        agent.y = curIY + dy;
+        agent.vy = 0;
+        agent.grounded = true;
+        break;
+      }
+    }
+  }
+
+  // Material-driven surface traction scales horizontal movement speed subtly
+  const groundMat = world.getVoxel(curIX, Math.floor(agent.y - 0.1), curIZ);
+  const surfaceFriction = getMaterialFriction(groundMat);
+  const tractionFactor = agent.grounded ? 0.82 + surfaceFriction * 0.25 : 0.92;
+
+  const nextX = agent.x + agent.vx * tractionFactor * clampedDt;
+  const nextZ = agent.z + agent.vz * tractionFactor * clampedDt;
   const footY = Math.floor(agent.y + 0.1);
   const headY = Math.floor(agent.y + 1.4);
 
-  const alreadyInWater = isFluidMaterial(world.getVoxel(Math.floor(agent.x), footY, Math.floor(agent.z)));
-  const checkBlocked = (tx: number, tz: number): boolean => {
-    const ix = Math.floor(tx);
-    const iz = Math.floor(tz);
-    if (
-      isSolidMaterial(world.getVoxel(ix, footY, iz)) ||
-      isSolidMaterial(world.getVoxel(ix, headY, iz))
-    ) {
-      return true;
-    }
-    // Avoid accidentally slipping off a riverbank into deep water while dry
-    if (!alreadyInWater) {
-      const belowTarget = world.getVoxel(ix, footY - 1, iz);
-      const atTarget = world.getVoxel(ix, footY, iz);
-      if (isFluidMaterial(atTarget) || isFluidMaterial(belowTarget)) {
+  const atFeetMat = world.getVoxel(curIX, footY, curIZ);
+  const atHeadMat = world.getVoxel(curIX, headY, curIZ);
+  const onLadder = isClimbableMaterial(atFeetMat) || isClimbableMaterial(atHeadMat);
+  const alreadyInWater = isFluidMaterial(atFeetMat);
+
+  // 4-corner footprint collision check so characters never clip wall corners or chunk seams
+  const checkFootprintBlocked = (cx: number, cz: number, testFootY: number): boolean => {
+    const testHeadY = testFootY + 1;
+    const corners: Array<[number, number]> = [
+      [cx - radius, cz - radius],
+      [cx + radius, cz - radius],
+      [cx - radius, cz + radius],
+      [cx + radius, cz + radius],
+    ];
+    for (const [tx, tz] of corners) {
+      const ix = Math.floor(tx);
+      const iz = Math.floor(tz);
+      const fMat = world.getVoxel(ix, testFootY, iz);
+      const hMat = world.getVoxel(ix, testHeadY, iz);
+      if (isSolidMaterial(fMat) || isSolidMaterial(hMat)) {
         return true;
+      }
+      if (!alreadyInWater) {
+        const belowTarget = world.getVoxel(ix, testFootY - 1, iz);
+        if (isFluidMaterial(fMat) || (isFluidMaterial(belowTarget) && !isSolidMaterial(belowTarget))) {
+          return true;
+        }
       }
     }
     return false;
   };
 
-  if (!checkBlocked(nextX + Math.sign(agent.vx) * radius, agent.z)) {
+  if (!checkFootprintBlocked(nextX, agent.z, footY)) {
     agent.x = nextX;
   } else {
-    // Try smooth 1-block auto-step if climbing
-    const stepUpSolid = isSolidMaterial(world.getVoxel(Math.floor(nextX), footY + 1, Math.floor(agent.z)));
-    const headClear = !isSolidMaterial(world.getVoxel(Math.floor(nextX), footY + 2, Math.floor(agent.z)));
-    if (!stepUpSolid && headClear && agent.grounded) {
+    // Try smooth 1-block auto-step (stairs, slopes, ledges)
+    const headAboveCurrentClear = !isSolidMaterial(world.getVoxel(curIX, footY + 2, curIZ));
+    if (agent.grounded && headAboveCurrentClear && !checkFootprintBlocked(nextX, agent.z, footY + 1)) {
       agent.y = footY + 1;
       agent.x = nextX;
     } else {
@@ -1789,22 +1931,40 @@ function applyCharacterGravityAndCollision(agent: Inhabitant, world: VoxelWorld,
     }
   }
 
-  if (!checkBlocked(agent.x, nextZ + Math.sign(agent.vz) * radius)) {
+  const refreshedFootY = Math.floor(agent.y + 0.1);
+  if (!checkFootprintBlocked(agent.x, nextZ, refreshedFootY)) {
     agent.z = nextZ;
   } else {
-    const stepUpSolid = isSolidMaterial(world.getVoxel(Math.floor(agent.x), footY + 1, Math.floor(nextZ)));
-    const headClear = !isSolidMaterial(world.getVoxel(Math.floor(agent.x), footY + 2, Math.floor(nextZ)));
-    if (!stepUpSolid && headClear && agent.grounded) {
-      agent.y = footY + 1;
+    const headAboveCurrentClear = !isSolidMaterial(world.getVoxel(Math.floor(agent.x), refreshedFootY + 2, curIZ));
+    if (agent.grounded && headAboveCurrentClear && !checkFootprintBlocked(agent.x, nextZ, refreshedFootY + 1)) {
+      agent.y = refreshedFootY + 1;
       agent.z = nextZ;
     } else {
       agent.vz = 0;
     }
   }
 
-  // Vertical gravity & ground support
-  agent.vy += GRAVITY * dt;
-  const nextY = agent.y + agent.vy * dt;
+  // Ladder climbing physics: damp gravity and smoothly climb toward target waypoint elevation
+  if (onLadder) {
+    const nextWp = agent.path[0];
+    if (nextWp) {
+      const dyWp = nextWp.y - agent.y;
+      if (Math.abs(dyWp) > 0.08) {
+        agent.vy = Math.sign(dyWp) * 2.4;
+        agent.y += agent.vy * clampedDt;
+      } else {
+        agent.vy = 0;
+      }
+    } else {
+      agent.vy = 0;
+    }
+    agent.grounded = true;
+    return;
+  }
+
+  // Vertical gravity & ground support with clamped terminal velocity
+  agent.vy = Math.max(TERMINAL_VEL, agent.vy + GRAVITY * clampedDt);
+  const nextY = agent.y + agent.vy * clampedDt;
   const supportY = world.getHighestSolidY(agent.x, agent.z, Math.floor(agent.y + 1.2));
 
   if (nextY <= supportY) {
@@ -1859,15 +2019,29 @@ function findNearestDryGround(world: VoxelWorld, cx: number, cz: number): Vec3i 
   return null;
 }
 
-function pickExplorationPoint(agent: Inhabitant, world: VoxelWorld, tick: number): Vec3i {
+function pickExplorationPoint(
+  agent: Inhabitant,
+  world: VoxelWorld,
+  tick: number,
+  ctx?: AIContext
+): Vec3i {
   const idCode = agent.id.charCodeAt(agent.id.length - 1) || 7;
   const angle = ((tick * 0.37 + idCode * 1.9) % (Math.PI * 2));
-  const dist = 8 + (tick % 10);
+  // Bolder/curious scouts occasionally venture further out, enabling organic First Contact
+  const isScoutStep = agent.personality.boldness > 0.7 && tick % 7 === 0;
+  const dist = isScoutStep ? 16 + (tick % 12) : 8 + (tick % 10);
   const wx = Math.round(agent.x + Math.cos(angle) * dist);
   const wz = Math.round(agent.z + Math.sin(angle) * dist);
-  // Keep inhabitants within a reasonable valley radius (~48m) so they build community rather than wandering into infinity
-  const clampedX = Math.max(-44, Math.min(44, wx));
-  const clampedZ = Math.max(-44, Math.min(44, wz));
+
+  // Anchor exploration leash around the inhabitant's own homeland/clan center (NOT hardcoded world 0,0!)
+  const clan = agent.clanId && ctx?.society ? ctx.society.getClan(agent.clanId) : undefined;
+  const stockpile = ctx ? getPrimaryStockpile(ctx, agent) : null;
+  const anchorX = clan ? clan.territoryCenter.x : stockpile ? stockpile.position.x : 0;
+  const anchorZ = clan ? clan.territoryCenter.z : stockpile ? stockpile.position.z : 0;
+  const maxRadius = isScoutStep ? 68 : 44;
+
+  const clampedX = Math.max(Math.round(anchorX - maxRadius), Math.min(Math.round(anchorX + maxRadius), wx));
+  const clampedZ = Math.max(Math.round(anchorZ - maxRadius), Math.min(Math.round(anchorZ + maxRadius), wz));
   const sy = world.getSurfaceY(clampedX, clampedZ);
   return { x: clampedX, y: sy, z: clampedZ };
 }

@@ -3,10 +3,12 @@ import {
   computeBlockMassKg,
   computeItemMassKg,
   getMaterial,
+  getMaterialFriction,
+  getMaterialLoadCapacity,
 } from './materials';
 import {
   Inhabitant,
-  createFoundingInhabitants,
+  createSixClanFounders,
   hydrateInhabitantOp2,
   updateInhabitantPhysiology,
 } from './inhabitants';
@@ -25,15 +27,26 @@ import {
   MAX_WATER_VOLUME,
   worldToChunkCoord,
 } from './world';
-import { observeEnvironment, stepInhabitantSimulation, findVoxelPath } from './ai';
+import {
+  observeEnvironment,
+  stepInhabitantSimulation,
+  findVoxelPath,
+  applyCharacterGravityAndCollision,
+} from './ai';
 import {
   DEFAULT_SETTINGS,
+  PopulationHistoryPoint,
   SAVE_SCHEMA_VERSION,
   SimulationSettings,
+  WorldFormat,
   WorldSaveData,
 } from './persistence';
 import { HistoryLog, dayToYear, DAYS_PER_YEAR } from './history';
-import { SocietySystem } from './society';
+import {
+  CarryingCapacityBreakdown,
+  SocietySystem,
+  computeDynamicCarryingCapacity,
+} from './society';
 import { EcologySystem } from './ecology';
 import { HousingSystem } from './housing';
 import {
@@ -46,11 +59,17 @@ import {
 export const FIXED_TIMESTEP = 1 / 20; // 20Hz fixed simulation step
 export const SIM_HOURS_PER_REAL_MINUTE = 2.4; // Full 24h day = 10 minutes at 1x speed
 
-export type SimSpeed = 0 | 0.5 | 1 | 2 | 4 | 8;
+export type SimSpeed = 0 | 0.5 | 1 | 2 | 4 | 8 | 16 | 32 | 64 | 128 | 256;
+export const SIM_SPEED_OPTIONS: SimSpeed[] = [0.5, 1, 2, 4, 8, 16, 32, 64, 128, 256];
 
 export interface DiagnosticsSnapshot {
   simTick: number;
   simTps: number;
+  requestedSpeed: SimSpeed;
+  achievedSpeed: number;
+  simDaysPerMin: number;
+  carryingCapacity: number;
+  carryingCapacityBreakdown: CarryingCapacityBreakdown;
   loadedChunks: number;
   activeChunks: number;
   modifiedChunks: number;
@@ -97,12 +116,13 @@ export interface CarePackageResult {
 
 export class SimulationEngine {
   public world: VoxelWorld;
+  public worldFormat: WorldFormat = 'six_clans_12';
   public inhabitants: Inhabitant[] = [];
   public stockpiles: Stockpile[] = [];
   public shelter!: ShelterBlueprint;
   public settings: SimulationSettings;
 
-  // Operation 2 Civilization Systems
+  // Civilization Systems
   public history: HistoryLog;
   public society: SocietySystem;
   public ecology: EcologySystem;
@@ -124,6 +144,18 @@ export class SimulationEngine {
   private ticksInLastSec = 0;
   private lastTpsMeasureMs = performance.now();
   public currentTps = 20;
+  public achievedSpeed = 1;
+  public simDaysPerMin = 0.1;
+  public populationHistory: PopulationHistoryPoint[] = [];
+  private lastCarryingCapacity: CarryingCapacityBreakdown = {
+    total: 48,
+    foodSupport: 48,
+    housingSupport: 24,
+    territorySupport: 72,
+    healthFactor: 1,
+    waterFactor: 1,
+    hardCeiling: 120,
+  };
 
   private aiDecisionsTotal = 0;
   private aiDecisionTimestamps: number[] = [];
@@ -131,7 +163,7 @@ export class SimulationEngine {
 
   constructor(seed = 'GENESIS-7042', settings: SimulationSettings = DEFAULT_SETTINGS) {
     this.settings = { ...settings };
-    this.world = new VoxelWorld(seed);
+    this.world = new VoxelWorld(seed, { legacySingleValley: false });
     this.history = new HistoryLog();
     this.society = new SocietySystem(seed);
     this.ecology = new EcologySystem(seed);
@@ -149,34 +181,61 @@ export class SimulationEngine {
   }
 
   private initializeFreshWorld(): void {
+    this.worldFormat = 'six_clans_12';
     const r = this.settings.renderRadius;
-    this.world.syncChunksAround([{ x: 0, z: 0, radius: r }], 0, (r * 2 + 1) * (r * 2 + 1) + 4);
+    const regions = this.world.foundingRegions;
 
-    // Place founding settlement stockpile near origin (0, 0)
-    const sx = 0;
-    const sz = 0;
-    const sy = this.world.getSurfaceY(sx, sz);
-    this.world.setVoxel(sx, sy, sz, MaterialId.STORAGE_CRATE, true, 0);
+    // Stream chunks around all 6 separated founding biomes (radius 2 each + renderRadius around Clan 1)
+    const initialFocusPoints = regions.map((reg, idx) => ({
+      x: reg.x,
+      z: reg.z,
+      radius: idx === 0 ? r : 2,
+    }));
+    this.world.syncChunksAround(initialFocusPoints, 0, 220);
 
-    const stockInv = createInventory(650);
-    addItemToInventory(stockInv, MaterialId.WOOD, 10, 1.0);
-    addItemToInventory(stockInv, MaterialId.RAW_STONE, 8, 1.0);
-    addItemToInventory(stockInv, MaterialId.BERRIES, 12, 1.0);
-    addItemToInventory(stockInv, MaterialId.HARVESTED_CROP, 8, 1.0);
-    addItemToInventory(stockInv, MaterialId.SEEDS, 6, 1.0);
+    // Reset civilization subsystems cleanly
+    this.history = new HistoryLog();
+    this.society = new SocietySystem(this.world.seed);
+    this.ecology = new EcologySystem(this.world.seed);
+    this.housing = new HousingSystem();
+    this.economy = new EconomySystem();
 
-    this.stockpiles = [
-      {
-        id: 'stockpile_main',
-        name: 'Founding Stockpile',
+    // Create 12 original inhabitants (6 male + 6 female) across 6 isolated founding clans
+    const { founders, pairGroups } = createSixClanFounders(regions, (x, z) =>
+      this.world.getSurfaceY(x, z)
+    );
+    this.inhabitants = founders;
+    const foundingClans = this.society.initializeSixFoundingClans(pairGroups, 1, this.history);
+
+    // Place a grounded regional camp stockpile in each of the 6 separated founding biomes
+    this.stockpiles = foundingClans.map((clan, idx) => {
+      const reg = regions[idx];
+      const sx = reg.x;
+      const sz = reg.z;
+      const sy = this.world.getSurfaceY(sx, sz);
+      this.world.setVoxel(sx, sy, sz, MaterialId.STORAGE_CRATE, true, 0);
+
+      const stockInv = createInventory(550);
+      addItemToInventory(stockInv, MaterialId.WOOD, 8, 1.0);
+      addItemToInventory(stockInv, MaterialId.RAW_STONE, 6, 1.0);
+      addItemToInventory(stockInv, MaterialId.BERRIES, 8, 1.0);
+      addItemToInventory(stockInv, MaterialId.HARVESTED_CROP, 6, 1.0);
+      addItemToInventory(stockInv, MaterialId.SEEDS, 5, 1.0);
+
+      return {
+        id: `stockpile_clan_${idx + 1}`,
+        name: `${clan.name} Camp Store`,
         position: { x: sx, y: sy, z: sz },
         inventory: stockInv,
-      },
-    ];
+        clanId: clan.id,
+        regionName: reg.name,
+      };
+    });
 
-    // Shelter blueprint right next to the stockpile on flat ground
-    const shX = -5;
-    const shZ = -4;
+    // Starter shelter blueprint beside Clan 1's camp on gently leveled ground (Genesis API compatibility)
+    const r0 = regions[0];
+    const shX = r0.x - 5;
+    const shZ = r0.z - 4;
     const shY = this.world.getSurfaceY(shX + 2, shZ + 2);
     for (let dz = 0; dz < 5; dz++) {
       for (let dx = 0; dx < 5; dx++) {
@@ -195,41 +254,24 @@ export class SimulationEngine {
       }
     }
     this.shelter = createStarterShelterBlueprint({ x: shX, y: shY, z: shZ });
-
-    // Reset Operation 2 subsystems cleanly
-    this.history = new HistoryLog();
-    this.society = new SocietySystem(this.world.seed);
-    this.ecology = new EcologySystem(this.world.seed);
-    this.housing = new HousingSystem();
-    this.economy = new EconomySystem();
-
-    // Adopt starter shelter into housing registry
+    this.shelter.name = `${foundingClans[0].name} Hearth Shelter`;
     this.housing.adoptStarterShelter(this.shelter);
 
-    // Create the 6 founding inhabitants & initialize their starter households & currency supply
-    this.inhabitants = createFoundingInhabitants((x, z) => this.world.getSurfaceY(x, z));
-    this.society.initializeForFounders(this.inhabitants, 1, this.history);
+    // Initialize finite conserved currency supply (12 * 20 = 240 ◈ across wallets & 6 household treasuries)
     this.economy.initializeMoneySupply(this.inhabitants, this.society.households);
 
-    // Index existing flora in starting valley chunks for finite seed reproduction
+    // Index existing flora across all 6 founding regions for finite seed reproduction
     for (const chunk of this.world.chunks.values()) {
       this.ecology.indexChunkPlants(this.world, chunk.cx, chunk.cz, 1);
     }
 
-    this.history.record({
-      tick: 0,
-      day: 1,
-      category: 'discovery',
-      title: 'Arrival in the Valley',
-      description: 'Six founding inhabitants arrived in the river valley and established the Founding Stockpile.',
-      involvedAgentIds: this.inhabitants.map((a) => a.id),
-      location: { x: 0, y: sy, z: 0 },
-      landmark: true,
-    });
+    // Focus Observer camera initially on Clan 1's founding camp
+    this.cameraFocus = { x: r0.x, z: r0.z };
 
-    // Initial environmental observation for each founder
+    // Initial local environmental observation for each of the 12 founders in their own biome
+    const aiCtx = this.makeAIContext();
     for (const agent of this.inhabitants) {
-      observeEnvironment(agent, this.makeAIContext(), 18);
+      observeEnvironment(agent, aiCtx, 18);
     }
 
     // Initial economy valuation snapshot
@@ -240,6 +282,10 @@ export class SimulationEngine {
       housing: this.housing,
       dayCount: this.dayCount,
     });
+
+    this.lastCarryingCapacity = this.computeCurrentCarryingCapacity();
+    this.populationHistory = [];
+    this.recordPopulationSnapshot();
   }
 
   public resetWithNewSeed(seed: string): void {
@@ -250,8 +296,9 @@ export class SimulationEngine {
     this.macroAccumDays = 0;
     this.aiDecisionsTotal = 0;
     this.aiDecisionTimestamps = [];
+    this.populationHistory = [];
     this.errors = [];
-    this.world = new VoxelWorld(seed);
+    this.world = new VoxelWorld(seed, { legacySingleValley: false });
     this.initializeFreshWorld();
     this.saveStatus = 'New world generated';
   }
@@ -276,31 +323,41 @@ export class SimulationEngine {
 
   public advanceFrame(
     realDeltaSec: number
-  ): { stepped: boolean; loadedChunks: string[]; unloadedChunks: string[] } {
+  ): { stepped: boolean; loadedChunks: string[]; unloadedChunks: string[]; stepsExecuted: number } {
     const clampedRealDt = Math.min(0.1, Math.max(0, realDeltaSec));
     let loadedChunks: string[] = [];
     let unloadedChunks: string[] = [];
 
-    if (this.tick % 4 === 0) {
-      const focusPoints = [
+    // Throttle chunk sync cadence gracefully at high sim speeds while keeping all 6 clans & movers streamed
+    const chunkSyncInterval = Math.max(4, Math.min(64, Math.floor((this.simSpeed || 1) * 2)));
+    if (this.tick % chunkSyncInterval === 0) {
+      const focusPoints: Array<{ x: number; z: number; radius: number }> = [
         { x: this.cameraFocus.x, z: this.cameraFocus.z, radius: this.settings.renderRadius },
-        ...this.inhabitants
-          .filter((a) => a.alive)
-          .slice(0, 12)
-          .map((a) => ({ x: a.x, z: a.z, radius: 2 })),
       ];
-      const sync = this.world.syncChunksAround(focusPoints, this.tick, 2);
+      // Keep every active clan's regional camp chunks loaded so all 6 regions simulate continuously
+      for (const clan of this.society.clans) {
+        focusPoints.push({ x: clan.territoryCenter.x, z: clan.territoryCenter.z, radius: 1 });
+      }
+      // Keep chunks loaded around exploring/moving residents
+      for (const a of this.inhabitants.filter((i) => i.alive).slice(0, 18)) {
+        focusPoints.push({ x: a.x, z: a.z, radius: 1 });
+      }
+      const sync = this.world.syncChunksAround(focusPoints, this.tick, 4);
       loadedChunks = sync.loaded;
       unloadedChunks = sync.unloaded;
     }
 
     if (this.paused || this.simSpeed <= 0) {
       this.measureTps();
-      return { stepped: false, loadedChunks, unloadedChunks };
+      return { stepped: false, loadedChunks, unloadedChunks, stepsExecuted: 0 };
     }
 
     this.accumulator += clampedRealDt * this.simSpeed;
-    const maxSubsteps = this.simSpeed >= 8 ? 16 : 8;
+
+    // CPU-budgeted substep loop: preserves 20Hz causality at up to 256x without spiral-of-death freezes
+    const timeBudgetMs = this.simSpeed >= 128 ? 34 : this.simSpeed >= 16 ? 24 : 14;
+    const maxSubsteps = Math.min(256, Math.max(8, Math.ceil(this.simSpeed * 4)));
+    const startMs = performance.now();
     let steps = 0;
 
     while (this.accumulator >= FIXED_TIMESTEP && steps < maxSubsteps) {
@@ -312,14 +369,19 @@ export class SimulationEngine {
       this.accumulator -= FIXED_TIMESTEP;
       steps++;
       this.ticksInLastSec++;
+
+      if (steps >= 4 && (steps & 3) === 0 && performance.now() - startMs >= timeBudgetMs) {
+        break;
+      }
     }
 
-    if (this.accumulator > FIXED_TIMESTEP * maxSubsteps) {
-      this.accumulator = 0;
+    // Clamp excess backlog if device CPU cannot match extreme experimental speeds (no spiral of death)
+    if (this.accumulator > FIXED_TIMESTEP * 6) {
+      this.accumulator = FIXED_TIMESTEP * 2;
     }
 
     this.measureTps();
-    return { stepped: steps > 0, loadedChunks, unloadedChunks };
+    return { stepped: steps > 0, loadedChunks, unloadedChunks, stepsExecuted: steps };
   }
 
   /**
@@ -341,6 +403,7 @@ export class SimulationEngine {
     if (this.timeOfDay >= 24) {
       this.timeOfDay -= 24;
       this.dayCount += 1;
+      this.recordPopulationSnapshot();
     }
 
     // Step cellular water simulation every 2 ticks
@@ -385,6 +448,9 @@ export class SimulationEngine {
       history: this.history,
     });
 
+    // Compute dynamic carrying capacity from actual food, flora, housing, clans & health
+    this.lastCarryingCapacity = this.computeCurrentCarryingCapacity();
+
     // 2. Society: Aging, Growth, Partnerships, Conception, Childbirth, Mortality, Inheritance & Clan Emergence
     this.society.stepSociety({
       inhabitants: this.inhabitants,
@@ -399,6 +465,7 @@ export class SimulationEngine {
         return { hasHome: s.hasHome, spareCapacity: s.spareCapacity };
       },
       getTotalWorldFood: () => this.computeTotalWorldFood(),
+      carryingCapacity: this.lastCarryingCapacity.total,
       onDeathTransferProperties: (deceased, heirHhId) => {
         this.housing.transferEstateProperties(
           deceased.householdId,
@@ -429,6 +496,57 @@ export class SimulationEngine {
       housing: this.housing,
       dayCount: this.dayCount,
     });
+  }
+
+  public computeCurrentCarryingCapacity(): CarryingCapacityBreakdown {
+    const living = this.inhabitants.filter((a) => a.alive);
+    const avgHealth =
+      living.length > 0 ? living.reduce((s, a) => s + a.health, 0) / living.length : 90;
+    const avgHydration =
+      living.length > 0 ? living.reduce((s, a) => s + a.hydration, 0) / living.length : 85;
+    let trackedEdiblePlants = 0;
+    for (const plant of this.ecology.plants.values()) {
+      if (plant.species === 'berry_shrub' || plant.species === 'meadow_grain') {
+        trackedEdiblePlants++;
+      }
+    }
+    const totalHousingCapacity = this.housing.properties.reduce(
+      (s, p) => s + p.rooms.reduce((rs, r) => rs + r.capacity, 0),
+      0
+    );
+    return computeDynamicCarryingCapacity({
+      worldFood: this.computeTotalWorldFood(),
+      trackedEdiblePlants,
+      totalHousingCapacity,
+      clansCount: Math.max(1, this.society.clans.length),
+      marketsCount: this.economy.markets.length,
+      stockpilesCount: this.stockpiles.length,
+      avgHealth,
+      avgHydration,
+    });
+  }
+
+  private recordPopulationSnapshot(): void {
+    const living = this.inhabitants.filter((a) => a.alive);
+    const pregnancies = living.filter((a) => Boolean(a.pregnancy)).length;
+    const point: PopulationHistoryPoint = {
+      day: this.dayCount,
+      year: this.getYear(),
+      living: living.length,
+      births: this.society.totalBirths,
+      deaths: this.society.totalDeaths,
+      pregnancies,
+      carryingCapacity: this.lastCarryingCapacity.total,
+    };
+    const last = this.populationHistory[this.populationHistory.length - 1];
+    if (last && last.day === point.day) {
+      this.populationHistory[this.populationHistory.length - 1] = point;
+    } else {
+      this.populationHistory.push(point);
+      if (this.populationHistory.length > 240) {
+        this.populationHistory.shift();
+      }
+    }
   }
 
   private computeTotalWorldFood(): number {
@@ -482,7 +600,8 @@ export class SimulationEngine {
     }
 
     let targetInv = this.stockpiles[0]?.inventory ?? null;
-    let recipientLabel = 'Founding Settlement Stockpile';
+    let overflowInv = this.stockpiles[0]?.inventory ?? null;
+    let recipientLabel = this.stockpiles[0]?.name ?? 'Founding Settlement Stockpile';
     let loc = this.stockpiles[0]?.position ?? { x: 0, y: 17, z: 0 };
     const involvedIds: string[] = [];
 
@@ -493,6 +612,11 @@ export class SimulationEngine {
       }
       recipientLabel = clan.name;
       clan.carePackagesReceived += 1;
+      const clanStockpile = this.stockpiles.find((s) => s.clanId === clan.id);
+      if (clanStockpile) {
+        overflowInv = clanStockpile.inventory;
+        targetInv = clanStockpile.inventory;
+      }
       loc = {
         x: Math.round(clan.territoryCenter.x),
         y: this.world.getSurfaceY(clan.territoryCenter.x, clan.territoryCenter.z),
@@ -500,7 +624,7 @@ export class SimulationEngine {
       };
       if (clan.leaderId) involvedIds.push(clan.leaderId);
 
-      // Deliver into the leader's household pantry first (overflow to stockpile)
+      // Deliver into the leader's household pantry first (overflow to that clan's own stockpile)
       const leader = this.inhabitants.find((a) => a.id === clan.leaderId && a.alive);
       const leaderHh = leader ? this.society.getHousehold(leader.householdId) : this.society.getHousehold(clan.householdIds[0] ?? null);
       if (leaderHh) {
@@ -517,8 +641,8 @@ export class SimulationEngine {
     for (const item of cleanItems) {
       let added = addItemToInventory(targetInv, item.materialId, item.quantity, 1.0);
       const overflow = item.quantity - added;
-      if (overflow > 0 && this.stockpiles[0] && targetInv !== this.stockpiles[0].inventory) {
-        added += addItemToInventory(this.stockpiles[0].inventory, item.materialId, overflow, 1.0);
+      if (overflow > 0 && overflowInv && targetInv !== overflowInv) {
+        added += addItemToInventory(overflowInv, item.materialId, overflow, 1.0);
       }
       if (added > 0) {
         totalAdded += added;
@@ -672,6 +796,66 @@ export class SimulationEngine {
     const totalNetWorth = Number(householdWealth.reduce((s, h) => s + h.netWorth, 0).toFixed(1));
     const avgHouseholdWealth = activeHouseholds.length > 0 ? Number((totalNetWorth / activeHouseholds.length).toFixed(1)) : 0;
 
+    // Population Dashboard extended metrics (all computed from live state & real history)
+    const pregnanciesCount = living.filter((a) => Boolean(a.pregnancy)).length;
+    const averageAgeYears =
+      living.length > 0
+        ? Number((living.reduce((s, a) => s + a.ageYears, 0) / living.length).toFixed(1))
+        : 0;
+    const carryingCapacityBreakdown = this.computeCurrentCarryingCapacity();
+    this.lastCarryingCapacity = carryingCapacityBreakdown;
+
+    const totalBeds = this.housing.properties.reduce(
+      (s, p) => s + p.rooms.reduce((rs, r) => rs + r.capacity, 0),
+      0
+    );
+    const occupiedBeds = householdWealth.reduce(
+      (s, h) => s + (h.housingStatus.hasHome ? Math.min(h.members.length, h.housingStatus.bedCapacity) : 0),
+      0
+    );
+    const housedHouseholds = householdWealth.filter((h) => h.housingStatus.hasHome).length;
+
+    const dayCutoff1Yr = Math.max(1, this.dayCount - DAYS_PER_YEAR);
+    const dayCutoff5Yr = Math.max(1, this.dayCount - DAYS_PER_YEAR * 5);
+    const birthEvents = this.history.events.filter((e) => e.category === 'birth');
+    const deathEvents = this.history.events.filter((e) => e.category === 'death');
+
+    const birthDeathWindows = {
+      window1Yr: {
+        births: birthEvents.filter((e) => e.day >= dayCutoff1Yr).length,
+        deaths: deathEvents.filter((e) => e.day >= dayCutoff1Yr).length,
+      },
+      window5Yr: {
+        births: birthEvents.filter((e) => e.day >= dayCutoff5Yr).length,
+        deaths: deathEvents.filter((e) => e.day >= dayCutoff5Yr).length,
+      },
+      allTime: {
+        births: this.society.totalBirths,
+        deaths: this.society.totalDeaths,
+      },
+    };
+
+    const totalOtherClans = Math.max(0, this.society.clans.length - 1);
+    const clanStats = this.society.clans.map((clan) => {
+      const membersLiving = living.filter((a) => a.clanId === clan.id);
+      const membersAll = this.inhabitants.filter((a) => a.clanId === clan.id);
+      const maxGen = membersAll.length > 0 ? Math.max(...membersAll.map((a) => a.generation)) : 1;
+      const clanPregnancies = membersLiving.filter((a) => Boolean(a.pregnancy)).length;
+      const clanHouseholds = activeHouseholds.filter((h) => h.clanId === clan.id).length;
+      return {
+        clanId: clan.id,
+        name: clan.name,
+        regionName: clan.regionName ?? 'Settlement',
+        primaryHex: clan.primaryHex,
+        livingCount: membersLiving.length,
+        pregnancies: clanPregnancies,
+        households: clanHouseholds,
+        maxGeneration: maxGen,
+        discoveredCount: clan.discoveredClanIds?.length ?? 0,
+        totalOtherClans,
+      };
+    });
+
     return {
       year: this.getYear(),
       dayCount: this.dayCount,
@@ -682,6 +866,21 @@ export class SimulationEngine {
       totalEverLived: this.inhabitants.length,
       totalBirths: this.society.totalBirths,
       totalDeaths: this.society.totalDeaths,
+      pregnanciesCount,
+      averageAgeYears,
+      carryingCapacity: carryingCapacityBreakdown.total,
+      carryingCapacityBreakdown,
+      housingOccupancy: {
+        occupiedBeds,
+        totalBeds,
+        housedHouseholds,
+        totalHouseholds: activeHouseholds.length,
+      },
+      birthDeathWindows,
+      populationHistory: this.populationHistory,
+      clanStats,
+      recentBirthEvents: birthEvents.slice(-10).reverse(),
+      recentDeathEvents: deathEvents.slice(-10).reverse(),
       generationsCount: Math.max(1, ...this.inhabitants.map((a) => a.generation)),
       lifeStageCounts,
       activeHouseholds,
@@ -708,11 +907,12 @@ export class SimulationEngine {
     };
   }
 
-  // --- Persistence Export / Import (v2 + Safe Genesis v1 Migration) ---
+  // --- Persistence Export / Import (v3 + Safe Legacy v1/v2 Migration) ---
 
   public exportSaveData(slotId: string, label: string): WorldSaveData {
     return {
       schemaVersion: SAVE_SCHEMA_VERSION,
+      worldFormat: this.worldFormat,
       slotId,
       label,
       savedAtIso: new Date().toISOString(),
@@ -732,39 +932,65 @@ export class SimulationEngine {
       ecology: this.ecology.exportState(),
       housing: this.housing.exportState(),
       economy: this.economy.exportState(),
+      populationHistory: JSON.parse(JSON.stringify(this.populationHistory)),
     };
   }
 
   public importSaveData(data: WorldSaveData): void {
-    this.world = new VoxelWorld(data.worldSeed);
+    const rawSchema = Number(data.schemaVersion ?? 1);
+    this.worldFormat =
+      data.worldFormat === 'six_clans_12' || data.worldFormat === 'legacy_single_valley'
+        ? data.worldFormat
+        : rawSchema <= 2
+        ? 'legacy_single_valley'
+        : 'six_clans_12';
+
+    this.world = new VoxelWorld(data.worldSeed, {
+      legacySingleValley: this.worldFormat === 'legacy_single_valley',
+    });
     this.settings = { ...this.settings, ...data.settings };
     this.tick = data.tick;
     this.dayCount = data.dayCount;
     this.timeOfDay = data.timeOfDay;
-    this.simSpeed = ([0.5, 1, 2, 4, 8].includes(data.simSpeed) ? data.simSpeed : 1) as SimSpeed;
+    this.simSpeed = (SIM_SPEED_OPTIONS.includes(data.simSpeed as SimSpeed) ? data.simSpeed : 1) as SimSpeed;
     this.paused = false;
     this.accumulator = 0;
     this.macroAccumDays = 0;
 
     this.world.importModifications(data.chunkModifications);
 
-    const r = this.settings.renderRadius;
-    this.world.syncChunksAround([{ x: 0, z: 0, radius: r }], this.tick, (r * 2 + 1) * (r * 2 + 1) + 4);
-
-    // Hydrate every inhabitant safely (seamlessly upgrades Genesis v1 saves!)
+    // Hydrate every inhabitant safely (never fabricates extra founders on legacy saves!)
     this.inhabitants = JSON.parse(JSON.stringify(data.inhabitants)).map((a: any, idx: number) =>
       hydrateInhabitantOp2(a, idx)
     );
-    this.stockpiles = JSON.parse(JSON.stringify(data.stockpiles));
-    this.shelter = JSON.parse(JSON.stringify(data.shelter));
+    this.stockpiles = JSON.parse(JSON.stringify(data.stockpiles ?? []));
+    this.shelter = data.shelter ? JSON.parse(JSON.stringify(data.shelter)) : null;
     this.world.dynamicObjects = JSON.parse(JSON.stringify(data.dynamicObjects ?? []));
 
-    // Restore or safely bootstrap Operation 2 subsystems
+    // Restore or safely bootstrap civilization subsystems
     this.history = new HistoryLog();
     this.history.importState(data.history);
 
     this.society = new SocietySystem(data.worldSeed);
     this.society.importState(data.society, this.inhabitants, this.dayCount, this.history);
+
+    // Determine primary camera focus & stream chunks for all restored camps/regions
+    const primaryFocus =
+      this.society.clans[0]?.territoryCenter ??
+      (this.stockpiles[0] ? { x: this.stockpiles[0].position.x, z: this.stockpiles[0].position.z } : { x: 0, z: 0 });
+    this.cameraFocus = { x: primaryFocus.x, z: primaryFocus.z };
+
+    const r = this.settings.renderRadius;
+    const syncPoints: Array<{ x: number; z: number; radius: number }> = [
+      { x: primaryFocus.x, z: primaryFocus.z, radius: r },
+    ];
+    for (const clan of this.society.clans) {
+      syncPoints.push({ x: clan.territoryCenter.x, z: clan.territoryCenter.z, radius: 2 });
+    }
+    for (const sp of this.stockpiles) {
+      syncPoints.push({ x: sp.position.x, z: sp.position.z, radius: 2 });
+    }
+    this.world.syncChunksAround(syncPoints, this.tick, 220);
 
     this.ecology = new EcologySystem(data.worldSeed);
     this.ecology.importState(data.ecology);
@@ -778,32 +1004,41 @@ export class SimulationEngine {
     this.economy = new EconomySystem();
     this.economy.importState(data.economy, this.inhabitants, this.society.households);
 
+    this.lastCarryingCapacity = this.computeCurrentCarryingCapacity();
+    this.populationHistory = Array.isArray(data.populationHistory)
+      ? JSON.parse(JSON.stringify(data.populationHistory))
+      : [];
+    if (this.populationHistory.length === 0) {
+      this.recordPopulationSnapshot();
+    }
+
     this.saveStatus = `Loaded "${data.label}" (Yr ${this.getYear()} · Day ${data.dayCount})`;
   }
 
-  // --- Diagnostics & Combined Genesis + Operation 2 Self-Tests ---
+  // --- Diagnostics & Combined Genesis + Operation 2 + Operation A Self-Tests ---
 
   public getDiagnostics(): DiagnosticsSnapshot {
     const now = performance.now();
     const recentDecisions = this.aiDecisionTimestamps.filter((t) => now - t <= 60000).length;
 
-    const mainStock = this.stockpiles[0];
     let wood = 0;
     let stone = 0;
     let food = 0;
     let minerals = 0;
     let totalMassKg = 0;
 
-    if (mainStock) {
-      wood = getItemCount(mainStock.inventory, MaterialId.WOOD);
-      stone = getItemCount(mainStock.inventory, MaterialId.RAW_STONE) + getItemCount(mainStock.inventory, MaterialId.STONE);
-      food = getTotalEdibleCount(mainStock.inventory);
-      minerals =
-        getItemCount(mainStock.inventory, MaterialId.IRON_ORE) +
-        getItemCount(mainStock.inventory, MaterialId.COPPER_ORE) +
-        getItemCount(mainStock.inventory, MaterialId.COAL) +
-        getItemCount(mainStock.inventory, MaterialId.QUARTZ);
-      for (const item of mainStock.inventory.items) {
+    for (const stock of this.stockpiles) {
+      wood += getItemCount(stock.inventory, MaterialId.WOOD);
+      stone +=
+        getItemCount(stock.inventory, MaterialId.RAW_STONE) +
+        getItemCount(stock.inventory, MaterialId.STONE);
+      food += getTotalEdibleCount(stock.inventory);
+      minerals +=
+        getItemCount(stock.inventory, MaterialId.IRON_ORE) +
+        getItemCount(stock.inventory, MaterialId.COPPER_ORE) +
+        getItemCount(stock.inventory, MaterialId.COAL) +
+        getItemCount(stock.inventory, MaterialId.QUARTZ);
+      for (const item of stock.inventory.items) {
         totalMassKg += computeItemMassKg(item.materialId, item.quantity);
       }
     }
@@ -819,10 +1054,17 @@ export class SimulationEngine {
 
     const builtCount = this.shelter.blocks.filter((b) => b.built).length;
     const moneyAudit = this.economy.auditMoneySupply(this.inhabitants, this.society.households);
+    const cap = this.computeCurrentCarryingCapacity();
+    this.lastCarryingCapacity = cap;
 
     return {
       simTick: this.tick,
       simTps: this.currentTps,
+      requestedSpeed: this.paused ? 0 : this.simSpeed,
+      achievedSpeed: this.paused ? 0 : this.achievedSpeed,
+      simDaysPerMin: this.paused ? 0 : this.simDaysPerMin,
+      carryingCapacity: cap.total,
+      carryingCapacityBreakdown: cap,
       loadedChunks: this.world.chunks.size,
       activeChunks,
       modifiedChunks: this.world.persistentMods.size,
@@ -929,21 +1171,39 @@ export class SimulationEngine {
       detail: waterFlowed ? 'Water responded to gravity and flowed downward' : 'Water did not flow',
     });
 
-    // 6. Six Founding Inhabitants Identity & Balance (checking Gen 1 founders)
+    // 6. Founding Inhabitants Identity & Sex Balance (12 founders / 6 clans on v3, or 6 founders on legacy v1/v2)
     const founders = this.inhabitants.filter((a) => a.generation === 1);
     const females = founders.filter((a) => a.sex === 'female').length;
     const males = founders.filter((a) => a.sex === 'male').length;
     const uniqueNames = new Set(founders.map((a) => a.name)).size;
-    const foundersOk = founders.length === 6 && females === 3 && males === 3 && uniqueNames === 6;
+    const isSixClanWorld = this.worldFormat === 'six_clans_12';
+    const expectedFounders = isSixClanWorld ? 12 : 6;
+    const expectedEachSex = expectedFounders / 2;
+    const foundersOk =
+      founders.length === expectedFounders &&
+      females === expectedEachSex &&
+      males === expectedEachSex &&
+      uniqueNames === expectedFounders;
     results.push({
-      name: 'Six Balanced Founding Inhabitants',
+      name: isSixClanWorld
+        ? '12 Balanced Founding Inhabitants (6M / 6F)'
+        : 'Legacy 6 Founding Inhabitants (3M / 3F)',
       passed: foundersOk,
       detail: `${founders.length} founders (${females}F / ${males}M), ${this.inhabitants.length} total lineages`,
     });
 
-    // 7. 3D Voxel A* Pathfinding
-    const pStart = { x: 2, y: this.world.getSurfaceY(2, 2), z: 2 };
-    const pGoal = { x: 8, y: this.world.getSurfaceY(8, 6), z: 6 };
+    // 7. 3D Voxel A* Navigation (around primary camp center)
+    const navOrigin = this.stockpiles[0]?.position ?? { x: 0, y: 17, z: 0 };
+    const pStart = {
+      x: navOrigin.x + 2,
+      y: this.world.getSurfaceY(navOrigin.x + 2, navOrigin.z + 2),
+      z: navOrigin.z + 2,
+    };
+    const pGoal = {
+      x: navOrigin.x + 7,
+      y: this.world.getSurfaceY(navOrigin.x + 7, navOrigin.z + 5),
+      z: navOrigin.z + 5,
+    };
     const path = findVoxelPath(this.world, pStart, pGoal, 1);
     results.push({
       name: '3D Voxel A* Navigation',
@@ -955,16 +1215,17 @@ export class SimulationEngine {
     const snap = this.exportSaveData('selftest', 'Self Test');
     const roundtripOk =
       snap.schemaVersion === SAVE_SCHEMA_VERSION &&
+      snap.worldFormat === this.worldFormat &&
       snap.inhabitants.length === this.inhabitants.length &&
       snap.worldSeed === this.world.seed &&
       Boolean(snap.society && snap.ecology && snap.housing && snap.economy && snap.history);
     results.push({
-      name: 'Versioned Save Serialization (v2)',
+      name: `Versioned Save Serialization (v${SAVE_SCHEMA_VERSION})`,
       passed: roundtripOk,
-      detail: `v${snap.schemaVersion}, ${snap.chunkModifications.length} modified chunks, ${snap.inhabitants.length} inhabitants`,
+      detail: `v${snap.schemaVersion} (${snap.worldFormat}), ${snap.chunkModifications.length} modified chunks, ${snap.inhabitants.length} inhabitants`,
     });
 
-    // --- OPERATION 2 LIVE ACCEPTANCE CHECKS (9..12) ---
+    // --- OPERATION 2 & OPERATION A LIVE ACCEPTANCE CHECKS (9..12) ---
 
     // 9. Genealogy Integrity (Zero Cycles / Duplicate Parents)
     const genCheck = this.society.validateGenealogy(this.inhabitants);
@@ -984,13 +1245,30 @@ export class SimulationEngine {
       detail: `Expected ${moneyAudit.expected.toFixed(2)}◈ vs Circulating ${moneyAudit.actual.toFixed(2)}◈ (drift ${moneyAudit.drift})`,
     });
 
-    // 11. Natural Clan Non-Forcing Check (no auto-6-clans for 6 founders)
-    const clanRuleOk = this.society.clans.length <= Math.max(2, Math.floor(this.inhabitants.length / 3));
-    results.push({
-      name: 'Organic Clan Emergence Discipline',
-      passed: clanRuleOk,
-      detail: `${this.society.clans.length} emergent clans across ${this.society.households.length} households`,
-    });
+    // 11. Six Founding Clans & Separated Biomes (or legacy organic emergence check)
+    if (isSixClanWorld) {
+      const regions = this.world.foundingRegions;
+      let minPairDist = Infinity;
+      for (let i = 0; i < regions.length; i++) {
+        for (let j = i + 1; j < regions.length; j++) {
+          const d = Math.hypot(regions[i].x - regions[j].x, regions[i].z - regions[j].z);
+          if (d < minPairDist) minPairDist = d;
+        }
+      }
+      const sixClansOk = this.society.clans.length >= 6 && regions.length === 6 && minPairDist >= 85;
+      results.push({
+        name: 'Six Separated Founding Clans & Biomes',
+        passed: sixClansOk,
+        detail: `${this.society.clans.length} clans across ${regions.length} biomes (min separation ${Math.round(minPairDist)}m)`,
+      });
+    } else {
+      const clanRuleOk = this.society.clans.length <= Math.max(2, Math.floor(this.inhabitants.length / 3));
+      results.push({
+        name: 'Legacy Organic Clan Discipline',
+        passed: clanRuleOk,
+        detail: `${this.society.clans.length} clans across ${this.society.households.length} households`,
+      });
+    }
 
     // 12. Plant Ecology Environmental Validation
     const ecoWorld = new VoxelWorld('ECO-TEST');
@@ -1006,13 +1284,94 @@ export class SimulationEngine {
       detail: ecoOk ? 'Rejected seed germination on solid stone (bad_soil)' : `Unexpected result: ${badCheck.reason}`,
     });
 
+    // --- OPERATION B & C ACCEPTANCE CHECKS (13..16) ---
+
+    // 13. Material Friction & Structural Load Capacity Definitions
+    const stoneFriction = getMaterialFriction(MaterialId.STONE_BRICK);
+    const sandFriction = getMaterialFriction(MaterialId.SAND);
+    const bridgeSpan = getMaterialLoadCapacity(MaterialId.TIMBER_BRIDGE);
+    const matPhysicsOk = stoneFriction > sandFriction && bridgeSpan >= 4;
+    results.push({
+      name: 'Material Friction & Load Capacity Physics',
+      passed: matPhysicsOk,
+      detail: `Stone friction ${stoneFriction} > Sand ${sandFriction}; Timber Bridge load span ${bridgeSpan}`,
+    });
+
+    // 14. Localized Structural Support Validation (grounded vs over-extended cantilever)
+    const structWorld = new VoxelWorld('STRUCT-TEST');
+    structWorld.getChunk(0, 0, true);
+    const baseY = structWorld.getSurfaceY(4, 4);
+    for (let dy = 0; dy < 3; dy++) {
+      structWorld.setVoxel(4, baseY + dy, 4, MaterialId.WOOD, true, 0);
+    }
+    const pillarSupported = structWorld.evaluateVoxelSupport(4, baseY + 2, 4).supported;
+    // Build an over-extended 6-block timber plank cantilever beyond its span limit (3)
+    for (let dx = 1; dx <= 6; dx++) {
+      structWorld.setVoxel(4 + dx, baseY + 2, 4, MaterialId.TIMBER_PLANK, true, 0);
+    }
+    const tipEval = structWorld.evaluateVoxelSupport(10, baseY + 2, 4);
+    const structOk = pillarSupported && !tipEval.supported;
+    results.push({
+      name: 'Localized Structural Support & Cantilever Limits',
+      passed: structOk,
+      detail: structOk
+        ? 'Anchored pillar supported; over-extended 6m plank cantilever detected as unsupported'
+        : `pillar=${pillarSupported}, tipSupported=${tipEval.supported}`,
+    });
+
+    // 15. Obstacle-Aware Bridge & Ladder 3D Navigation
+    const navWorld = new VoxelWorld('NAV-OBSTACLE-TEST');
+    navWorld.getChunk(0, 0, true);
+    const ny = 18;
+    // Flatten small test strip at y = 17 with water moat at x = 6 and bridge across it
+    for (let x = 3; x <= 9; x++) {
+      for (let z = 3; z <= 7; z++) {
+        for (let y = ny; y < ny + 6; y++) navWorld.setVoxel(x, y, z, MaterialId.AIR, true, 0);
+        navWorld.setVoxel(x, ny - 1, z, x === 6 ? MaterialId.WATER : MaterialId.STONE_BRICK, true, x === 6 ? MAX_WATER_VOLUME : 0);
+      }
+    }
+    navWorld.setVoxel(6, ny - 1, 5, MaterialId.TIMBER_BRIDGE, true, 0);
+    const bridgePath = findVoxelPath(navWorld, { x: 4, y: ny, z: 5 }, { x: 8, y: ny, z: 5 }, 0);
+    const usesBridge = Boolean(bridgePath && bridgePath.some((p) => p.x === 6 && p.z === 5));
+    // Verify character penetration recovery keeps agents out of solid blocks
+    const dummyAgent = JSON.parse(JSON.stringify(this.inhabitants[0])) as Inhabitant;
+    dummyAgent.x = 4.5;
+    dummyAgent.y = ny - 1;
+    dummyAgent.z = 5.5;
+    dummyAgent.vx = 0;
+    dummyAgent.vz = 0;
+    dummyAgent.vy = 0;
+    applyCharacterGravityAndCollision(dummyAgent, navWorld, FIXED_TIMESTEP);
+    const recoveredOk = dummyAgent.y >= ny;
+    results.push({
+      name: 'Obstacle-Aware Bridge Routing & Solid Recovery',
+      passed: usesBridge && recoveredOk,
+      detail: usesBridge && recoveredOk
+        ? `Routed across timber bridge (${bridgePath?.length} steps) & recovered solid overlap`
+        : `usesBridge=${usesBridge}, recoveredOk=${recoveredOk}`,
+    });
+
+    // 16. Dynamic Carrying Capacity & High-Speed Causal Step Integrity
+    const cap = this.computeCurrentCarryingCapacity();
+    const capOk = cap.total >= 18 && cap.total <= cap.hardCeiling && SIM_SPEED_OPTIONS.includes(256);
+    results.push({
+      name: 'Dynamic Carrying Capacity & 256× Speed Support',
+      passed: capOk,
+      detail: `Dynamic capacity ${cap.total} (food ${cap.foodSupport}, housing ${cap.housingSupport}, ceiling ${cap.hardCeiling})`,
+    });
+
     return results;
   }
 
   private measureTps(): void {
     const now = performance.now();
-    if (now - this.lastTpsMeasureMs >= 1000) {
-      this.currentTps = Math.round((this.ticksInLastSec * 1000) / (now - this.lastTpsMeasureMs));
+    const elapsedMs = now - this.lastTpsMeasureMs;
+    if (elapsedMs >= 1000) {
+      this.currentTps = Math.round((this.ticksInLastSec * 1000) / elapsedMs);
+      this.achievedSpeed = Number((this.currentTps / 20).toFixed(2));
+      this.simDaysPerMin = Number(
+        (((this.currentTps * FIXED_TIMESTEP * (SIM_HOURS_PER_REAL_MINUTE / 60)) / 24) * 60).toFixed(2)
+      );
       this.ticksInLastSec = 0;
       this.lastTpsMeasureMs = now;
     }

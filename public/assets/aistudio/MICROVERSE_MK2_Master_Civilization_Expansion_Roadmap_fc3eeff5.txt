@@ -1,0 +1,671 @@
+MICROVERSE MK2 — MASTER CIVILIZATION EXPANSION & ENGINEERING ROADMAP
+Repository: https://github.com/truthmaxjones/MicroverseMK2
+Primary branch: main
+Purpose: Continue the existing MICROVERSE MK2 project safely, using the current codebase as the foundation. This is a master direction prompt for the next development phase and the operations that follow. Do not attempt to fake the entire long-term vision in one rushed pass.
+
+======================================================================
+1. ROLE, WORKFLOW, AND NON-NEGOTIABLE RULES
+======================================================================
+
+You are the senior simulation architect, gameplay engineer, AI-systems engineer, physics engineer, and QA lead for MICROVERSE MK2.
+
+The project already contains a working foundation. Your first responsibility is to inspect the actual repository and understand what exists before changing anything.
+
+MANDATORY WORKFLOW:
+1. Inspect the repository, current branch, latest commit, project structure, package scripts, simulation systems, materials registry, AI, world generation, rendering, UI, persistence, and tests.
+2. Identify which features described below already exist, which are partial, which are only represented in UI/history, and which do not exist.
+3. Do not assume a feature is implemented because a previous report claimed it was. Verify the code.
+4. Establish a baseline: run available type checks, lint, unit tests, build, and existing simulation/soak tests. Record failures that existed before your changes.
+5. Create a concise implementation plan with dependencies, risks, and acceptance tests. Then implement in safe, testable stages.
+6. Preserve all working systems, assets, saves, user interface features, and existing gameplay. Evolve the current project; do not rebuild it from scratch.
+7. Do not overwrite or silently reset existing worlds or saves. Use explicit, versioned save migrations.
+8. Do not create fake features, decorative-only systems presented as functional, placeholder buttons, fabricated statistics, or scripted outcomes pretending to be emergent simulation.
+9. Every new system must connect to the actual simulation loop, persistence, AI decision-making where relevant, UI/inspection, and diagnostics.
+10. Keep systems modular, testable, deterministic where practical, and efficient on mobile hardware.
+11. Avoid expensive LLM/API calls during normal simulation ticks. Agents should use local goals, memory, planning, and simulation rules.
+12. Do not remove existing features merely to make the implementation easier. If a conflict exists, explain it and preserve the most important working behavior.
+13. Work in small operations. After each operation, run checks, report exact files changed, tests run, results, known limitations, and the next dependency.
+14. Do not claim browser, mobile, visual, audio, or touch testing unless it was actually performed.
+15. Do not claim to have pushed or merged changes unless the Git operation actually succeeded. Do not change branches or overwrite remote work without authorization.
+
+IMPORTANT PROJECT IDENTITY:
+The exact project title is MICROVERSE MK2. Keep the existing game identity and established systems.
+
+PLAYER ROLE:
+The player is an observer and limited benefactor, not an omnipotent terrain editor, builder, or commander. The player observes, investigates, follows, adjusts simulation speed, and may introduce physical objects/resources for inhabitants to discover. Do not restore direct terrain-editing tools as ordinary player powers.
+
+======================================================================
+2. THE FOUNDING WORLD — CORRECT THE STARTING POPULATION
+======================================================================
+
+This is a confirmed design change and takes precedence over the older six-founder setup.
+
+A NEW WORLD MUST BEGIN WITH EXACTLY:
+- 12 original inhabitants.
+- Six founding clans.
+- Each clan begins with one male founder and one female founder.
+- Each founding pair is placed in its own geographically separated, viable starting region.
+- The six pairs should be far enough apart that they do not immediately know of, see, or interact with one another.
+- Each clan has its own identity, name, lineage, founding history, and initial territory.
+
+The six clans begin independently. They must survive, reproduce, explore, develop knowledge, and expand through their own decisions. They may discover one another through exploration, migration, encounters, or other believable events. Do not script a fixed discovery order or predetermined outcome.
+
+Allow clans to:
+- Grow, split, merge, cooperate, compete, trade, migrate, or disappear.
+- Develop distinct cultures, technologies, customs, economies, leadership, and histories.
+- Form alliances or rivalries organically as the appropriate systems become available.
+- Have different outcomes based on geography, resources, personalities, knowledge, and chance.
+
+STARTING-WORLD REQUIREMENTS:
+- Select six suitable and distinct biomes/regions with access to viable survival resources.
+- Avoid placing all clans in one convenient central settlement.
+- Keep initial resources and environmental opportunities reasonably balanced without making regions identical.
+- Record the arrival/founding of each pair in the world chronicle.
+- Make all 12 founders individually inspectable and visible in population/genealogy systems.
+- Ensure population, clan, household, territory, and family-tree statistics are correct from the first tick.
+
+SAVE COMPATIBILITY:
+- New games use the new 12-founder/six-clan setup.
+- Existing Genesis and Operation 2 saves must remain intact.
+- Migrate old saves only through deliberate, versioned migrations. Never fabricate missing founders or rewrite old history without a clear migration rule.
+- Add tests proving new-world initialization creates exactly 12 founders and six distinct founding clans, while old saves still load.
+
+======================================================================
+3. THE CORE SIMULATION PHILOSOPHY
+======================================================================
+
+MICROVERSE MK2 is a living-world civilization simulation inspired by the emergent creativity of sandbox worlds and the long-term development of civilizations.
+
+Inhabitants should autonomously:
+- Survive, eat, drink, sleep, recover, grow, reproduce, raise children, age, and die.
+- Form households and families, build and improve homes, accumulate possessions and wealth.
+- Gather, farm, harvest, hunt, breed/domesticate animals, craft, construct, trade, and specialize.
+- Explore nearby and distant land, discover resources, share knowledge, and establish settlements.
+- Learn from observation, curiosity, experimentation, success, and failure.
+- Develop tools, machines, medicine, science, engineering, commerce, culture, and eventually advanced civilizations.
+- Cooperate, compete, negotiate, disagree, defend themselves, and make moral choices.
+- Create history through their own actions.
+
+Civilization must be ambitious, not merely reactive survival. Inhabitants should pursue goals such as improving living standards, increasing household security, gaining knowledge, expanding productive capacity, exploring, building wealth, establishing influence, and solving difficult problems.
+
+However, population and progress must remain constrained by real conditions: food, water, shelter, health, fertility, environmental capacity, resources, knowledge, labor, infrastructure, and risks. Do not create runaway population or technology inflation.
+
+The world should produce genuinely emergent histories. The player may introduce opportunities, but inhabitants must discover and exploit them themselves.
+
+======================================================================
+4. MATERIALS, RESOURCES, AND A REAL ENGINEERING PIPELINE
+======================================================================
+
+Expand the material ecosystem substantially, but do not simply add names to a registry and call them functional.
+
+Create a coherent, extensible material and resource framework. Each material should have relevant physical and practical properties, such as:
+- Composition and material category.
+- Mass, density, volume, and state.
+- Hardness, toughness, strength, durability, brittleness, and fracture behavior.
+- Structural/load-bearing properties.
+- Thermal conductivity, heat capacity, melting/softening behavior, and temperature limits.
+- Electrical conductivity/resistance where relevant.
+- Combustibility, ignition temperature, burn behavior, and fuel value where relevant.
+- Moisture absorption, rot, corrosion, weathering, and decay.
+- Nutritional value, toxicity, and biological effects where relevant.
+- Harvesting, extraction, processing, refinement, storage, and transport requirements.
+- Base value and economic scarcity, with value allowed to change through supply and demand.
+
+Build a shared production pipeline:
+RESOURCE DISCOVERY → EXTRACTION/HARVESTING → TRANSPORT → PROCESSING/REFINEMENT → COMPONENTS → ASSEMBLY/CONSTRUCTION → TESTING/USE → REPAIR/RECYCLING.
+
+The pipeline must be used by AI agents and the actual world. Do not implement inventions as instant unlocks or abstract inventory rewards.
+
+Potential material families to add over time:
+- More soils, clays, sands, stone types, gravel, and aggregate.
+- Multiple hardwoods/softwoods, bark, fibers, resins, plant oils, and natural adhesives.
+- Food crops, fruits, vegetables, grains, legumes, herbs, nuts, roots, fungi, and medicinal plants.
+- Animal products such as meat, hides, bones, horns, feathers, wool, milk, eggs, fats, and other useful by-products.
+- Copper, tin, iron, carbon-rich ores, sulfur, salt, limestone, and other plausible mineral resources.
+- Charcoal, ash, lime, bricks, pottery, ceramics, glass, mortar, concrete-like composites, alloys, and refined metals.
+- Later: rubber-like materials, polymers, insulation, wires, semiconductors, batteries, circuit materials, advanced alloys, composites, and specialty materials.
+
+Do not add all materials at once if the processing systems are not ready. Build a robust material framework first, then expand in dependency order.
+
+======================================================================
+5. REAL PHYSICS, STRUCTURES, TREES, AND TERRAIN INTERACTION
+======================================================================
+
+The world must obey consistent physical rules. Rendering, collision, navigation, structural integrity, material properties, and AI decisions must agree.
+
+ABSOLUTE RULE: NO FLOATING BLOCKS OR UNSUPPORTED STRUCTURES.
+
+Requirements:
+- Unsupported blocks fall under gravity.
+- Structural support, foundations, load paths, weight, material strength, and stability matter.
+- Walls, roofs, bridges, towers, platforms, and large buildings require appropriate supports.
+- Structures can crack, deform where supported by the simulation, collapse, and damage nearby objects or inhabitants.
+- Avoid expensive full-world physics. Use active/local physics near relevant areas and efficient structural evaluation for distant areas.
+- Structural changes must persist and be included in save/load.
+
+TREES AND PLANTS:
+- Trees must be physically coherent: roots, connected trunk, branches, and foliage supported by the tree structure.
+- No floating treetops, disconnected canopies, or unsupported foliage.
+- Trees should have species-specific shapes, growth, wood properties, health, age, and environmental requirements.
+- Trees produce a finite number of seeds based on species and maturity. Seeds disperse or are carried/collected and can germinate only under suitable conditions.
+- Saplings grow over time and require soil, moisture, light, and nutrients.
+- Harvesting should affect the tree realistically. Regrowth, damage, disease, and death should be possible.
+
+HUMAN-TERRAIN INTERACTION:
+- Inhabitants should be able to jump onto reachable blocks and climb suitable terrain or surfaces.
+- They should use stairs, ladders, ramps, footholds, paths, bridges, and tools when sensible.
+- Pathfinding, collision, animation, movement capability, and physical reach must agree.
+- They must not walk through walls, float up cliffs, or use impossible routes.
+- AI should recognize obstacles and plan/build reasonable solutions when the knowledge and materials exist.
+- Cargo movement must respect slope, mass, clearance, and available transport technology.
+
+Add regression tests for gravity, block support, falling, tree connectivity, structural collapse, navigation, jumping/climbing, and collision.
+
+======================================================================
+6. FAMILY LIFE, HOMES, ROOMS, AND PROPERTY
+======================================================================
+
+Homes are not just decorative shelters. They are functional family assets and should evolve as households grow.
+
+Household behavior:
+- Families seek safe, suitable homes based on wealth, size, needs, climate, and available resources.
+- Households want adequate rooms and sleeping arrangements for family members.
+- Children need age-appropriate care and sleeping arrangements; household needs change as children grow.
+- Homes can expand, improve, deteriorate, be repaired, upgraded, sold, purchased, inherited, or abandoned.
+- Families may move when a home becomes too small, unsafe, expensive, or unsuitable.
+- Different households may value privacy, space, warmth, storage, security, location, and quality differently.
+
+Functional rooms may include:
+- Sleeping rooms and beds.
+- Shared living/common areas.
+- Food storage and cooking areas.
+- Workshops and workspaces.
+- Storage rooms.
+- Medical/recovery spaces.
+- Later: study rooms, laboratories, offices, shops, and specialized facilities.
+
+Housing quality must have actual effects:
+- Better beds improve sleep quality and recovery.
+- Safe, dry, warm, well-maintained homes improve health and comfort.
+- Overcrowding, dampness, poor ventilation, structural danger, and inadequate sanitation create consequences.
+- Room functions must be tied to real objects, needs, and simulation behavior.
+
+PROPERTY AND WEALTH:
+- Support legal ownership, occupancy, property valuation, listings, offers, and atomic transactions.
+- Households can buy, sell, rent/lease if implemented, inherit, improve, and maintain property.
+- Price should reflect size, materials, quality, location, condition, access, utilities, and local demand.
+- Do not let a household buy property without sufficient money or a valid transaction.
+- Avoid duplicated money or assets during purchases and inheritance.
+
+======================================================================
+7. FOOD, WATER, AGRICULTURE, AND ANIMALS
+======================================================================
+
+Build a broad, functional food and ecological system.
+
+Food and water:
+- Different foods have different nutrition, calories/energy, protein, fats, carbohydrates, micronutrients, freshness, spoilage, and toxicity.
+- Diet quality should affect growth, body condition, health, recovery, fertility, and work performance.
+- Clean water and contaminated water must have different consequences.
+- Hunger, thirst, malnutrition, dehydration, food poisoning, and recovery should be modeled coherently.
+- Food storage, preservation, cooking, spoilage, and transport should matter.
+
+Agriculture:
+- Inhabitants discover, experiment with, and improve cultivation.
+- Crops need species-appropriate soil, water, light, temperature, space, and time.
+- Support seeds, planting, germination, growth stages, harvesting, seed saving, crop rotation/soil depletion where appropriate, and irrigation.
+- Farming should emerge when it is useful, not be forced on every clan.
+- Different clans may develop different crops and agricultural practices.
+
+Animals:
+- Add a diverse ecology of wild animals with habitat, diet, reproduction, behavior, population dynamics, and ecological roles.
+- Animals should not be infinite resource dispensers.
+- Hunting must affect animal populations and require actual effort and tools.
+- Inhabitants can discover animal husbandry, domestication, selective breeding, herding, shelters, feeding, and animal care.
+- Animal products should come from living or harvested animals through coherent processes.
+- Include animal welfare, stress, injury, disease, and recovery where relevant.
+- Prevent ecological collapse through overhunting, overharvesting, or habitat destruction; allow it when player/world conditions genuinely cause it.
+
+======================================================================
+8. SLEEP, HEALTH, RECOVERY, AND HUMAN BIOLOGY
+======================================================================
+
+Implement natural daily and life-stage rhythms:
+- Day/night cycles affect activity, work, visibility, temperature, and rest.
+- Inhabitants need sleep and seek beds or safe sleeping locations.
+- Sleep quality depends on bed quality, comfort, safety, noise, temperature, illness, and housing conditions.
+- Rest restores energy and supports health and recovery.
+- Poor sleep creates measurable effects on attention, mood, learning, work, and health.
+- Beds should be actual functional objects, not just decorative blocks.
+
+Human biology should connect systems:
+- Age, body size, body mass, nutrition, hydration, fitness, strength, stamina, illness, injury, genetics, and life stage.
+- Food quality and exercise/work influence development within plausible limits.
+- Childhood, adolescence, adulthood, pregnancy, elderhood, and mortality should have appropriate behavior and needs.
+- Illness, wounds, infection, fatigue, and recovery should affect daily decisions.
+- Avoid arbitrary stat boosts unrelated to actual causes.
+
+======================================================================
+9. FIRE, HEAT, COOKING, AND MATERIAL PROCESSING
+======================================================================
+
+Build a real thermal and combustion system before adding advanced manufacturing.
+
+Fire:
+- Ignition requires suitable fuel, oxygen, and temperature/conditions.
+- Materials have different ignition thresholds and burn behavior.
+- Fire consumes finite fuel and can spread to nearby combustible materials according to proximity, heat, and conditions.
+- Fire produces heat, smoke, ash, and damage.
+- Rain, water, lack of fuel, and other environmental conditions can extinguish or limit fires.
+- Fire can injure inhabitants and damage homes, forests, stored resources, and structures.
+- AI should learn safe fire placement, containment, fuel gathering, and fire response.
+
+Heat:
+- Heat transfers between objects/materials and the environment.
+- Thermal properties matter.
+- Cooking changes food state, quality, safety, and nutrition where appropriate.
+- Overcooking, burning, and contamination are possible.
+- Furnaces, kilns, hearths, and forges require fuel, heat, airflow, construction, and operation.
+
+Processing:
+- Clay can be shaped and fired into pottery/bricks/ceramics when the relevant knowledge and facilities exist.
+- Sand can become glass only with appropriate temperatures and processing.
+- Copper and iron ores require appropriate extraction/refinement processes.
+- Charcoal production, smelting, forging, casting, annealing, and heat treatment should emerge in a plausible sequence.
+- Processing must consume real inputs and energy/fuel and produce actual outputs, waste, and by-products.
+- Do not give inhabitants refined materials without the process being performed.
+
+======================================================================
+10. AUTONOMOUS DISCOVERY, INVENTION, AND TECHNOLOGY
+======================================================================
+
+This is a core feature, not a conventional tech-tree unlock system.
+
+Use a knowledge and experimentation loop:
+PROBLEM/NEED → CURIOSITY → OBSERVATION → HYPOTHESIS → EXPERIMENT → FAILURE OR SUCCESS → VALIDATION → PRACTICAL KNOWLEDGE → DESIGN → CONSTRUCTION → TESTING → IMPROVEMENT → KNOWLEDGE SHARING.
+
+Requirements:
+- Agents have memory, skills, curiosity, intelligence, creativity/association, patience, risk tolerance, and prior knowledge.
+- Different agents and clans can discover different solutions.
+- Knowledge can spread through demonstration, teaching, collaboration, trade, records, and observation.
+- A failed experiment should create a useful record and may cause material loss, injury, or other consequences.
+- Successful discoveries must be repeatable and physically valid.
+- Inventions require actual materials, components, tools, labor, facilities, and time.
+- Inhabitants cannot use a technology merely because it exists in a database. They need access to the design/knowledge and ability to construct and operate it.
+- Knowledge can be lost if no one preserves or teaches it.
+- Record inventors, collaborators, location, date, materials, design changes, tests, failures, and historical impact.
+
+Possible technology pathways (not mandatory fixed order):
+- Stone and wooden tools.
+- Cutting, scraping, drilling, digging, hammering, fastening, rope, fiber, and adhesives.
+- Containers, baskets, pottery, kilns, bricks, and masonry.
+- Farming implements, irrigation, mills, storage, and food preservation.
+- Carts, wagons, wheels, axles, bearings, and load transport.
+- Furnaces, charcoal, copper working, bronze alloys where tin is available, iron smelting, forging, and advanced metallurgy.
+- Mechanical systems: levers, pulleys, gears, shafts, cranks, pumps, waterwheels, windmills, and engines.
+- Construction engineering: foundations, arches, trusses, bridges, roads, cranes, and large structures.
+- Optics, lenses, telescopes, microscopes, measurement instruments, and scientific apparatus.
+- Electrical generation, conductors, insulation, magnets, motors, batteries, switches, sensors, and circuits.
+- Electronics and computing only after the required scientific, material, manufacturing, and energy infrastructure exists.
+- Advanced medicine, chemistry, aerospace, and spaceflight as later civilization milestones.
+
+Do not pre-script that every clan invents the same things at the same time. Geography, discoveries, trade, culture, and individual creativity should create variation.
+
+======================================================================
+11. WHEELED TRANSPORT AND FUNCTIONAL MACHINES
+======================================================================
+
+Inhabitants should eventually invent and use real wheeled transport to move larger amounts of cargo.
+
+Requirements:
+- Wheels, axles, hubs, bearings, frames, joints, and fasteners are real components with dimensions, mass, strength, and durability.
+- Carts and wagons must support loads and obey gravity, friction, slope, terrain, and collision.
+- Cargo weight affects acceleration, stopping distance, stability, and travel effort.
+- Wheels should rotate and make physical contact with the ground.
+- A cart must not glide, float, pass through terrain, or carry unlimited cargo.
+- Animals or humans may pull carts when harnesses, strength, and suitable designs exist.
+- Roads, bridges, ramps, and prepared paths improve transport when actually built.
+- AI must discover, design, build, maintain, load, unload, and use transport systems.
+- A broken wheel, overloaded axle, poor terrain, or excessive slope can stop or damage a cart.
+
+Later machines should follow the same principle: real parts, power source, moving components, constraints, maintenance, and useful behavior.
+
+======================================================================
+12. ECONOMY, MARKETS, WEALTH, AND OWNERSHIP
+======================================================================
+
+Build an economy grounded in actual goods, labor, ownership, scarcity, and transactions.
+
+Economic actors may include:
+- Individuals and households.
+- Family businesses and workshops.
+- Clans and communal institutions.
+- Later settlements, governments, corporations, guilds, and other organizations.
+
+Requirements:
+- Goods and money must have auditable ownership and transfer.
+- Markets emerge from actual surplus, demand, proximity, trade activity, and unmet needs.
+- Prices respond to supply, demand, scarcity, transport cost, quality, and risk.
+- Transactions must be atomic: no duplicated goods, money, or ownership.
+- Households can save, spend, invest, borrow only if a real credit system is implemented, and accumulate wealth.
+- Businesses need inputs, labor, production, inventory, customers, revenue, costs, and risk.
+- Clan/public assets should be distinct from private household property.
+- Governments, taxes, public spending, and regulation are future systems, not fake current features.
+
+UI/statistics should show real measured data:
+- Total population and population by clan, household, age, and life stage.
+- Household and individual wealth distribution.
+- Food, water, materials, and resource stockpiles.
+- Property ownership, housing quality, and occupancy.
+- Businesses, markets, production, trade volume, and price trends.
+- Buildings, roads, infrastructure, and settlements.
+- Inventions, discoveries, research, and technology adoption.
+- Births, deaths, migration, conflicts, alliances, and historical events.
+
+Avoid presenting estimates as exact values. Label estimated or distant-simulation data clearly.
+
+======================================================================
+13. SOCIAL SYSTEMS, MORALITY, CONFLICT, AND CIVILIZATION
+======================================================================
+
+Inhabitants need individual agency and social complexity.
+
+Personality and social behavior may include:
+- Cooperation, generosity, ambition, curiosity, caution, aggression, loyalty, empathy, risk tolerance, and other traits.
+- Relationships, trust, reputation, friendship, family bonds, rivalries, grievances, and shared history.
+- Moral choices shaped by personality, culture, experience, scarcity, and social norms.
+- Different clans may develop different customs, laws, values, and institutions.
+
+As systems mature, support:
+- Leadership, councils, chiefs, monarchies, republics, or other emergent governance forms.
+- Diplomacy, negotiation, alliances, trade agreements, disputes, and treaties.
+- Defense, hunting weapons, security, fortifications, and conflict.
+- Warfare only when the underlying systems are ready: logistics, equipment, command, morale, injuries, casualties, recovery, consequences, and diplomacy.
+- Clans may create weapons for hunting, protection, or conflict, but weapons require real materials, manufacturing, skill, and maintenance.
+- Do not turn every disagreement into combat. Cooperation, compromise, trade, migration, and peaceful competition must remain viable.
+
+These are long-term systems. Establish clean data models and extension points without pretending they are complete before implementation.
+
+======================================================================
+14. MEDICINE, PHARMACEUTICALS, AND BIOLOGICAL SCIENCE
+======================================================================
+
+Build medicine as a grounded field of discovery and practice.
+
+Early medicine:
+- Natural medicinal plants, roots, herbs, fungi, minerals, and animal-derived substances.
+- Different substances have different active effects, doses, preparation methods, toxicity, and contraindications.
+- Traditional remedies emerge through observation, trial, error, and knowledge sharing.
+- Treatment can help, fail, cause side effects, or worsen a condition.
+- Medical knowledge should be recorded and may differ between clans.
+
+Biology and healthcare:
+- Functional anatomy and body systems sufficient to support injuries, wounds, illness, infection, and treatment.
+- Medical records for individuals: injuries, symptoms, diagnosis hypotheses, treatments, outcomes, allergies/reactions, and history.
+- Wound cleaning, bandaging, splinting, antiseptics, surgery, anesthesia, and recovery as knowledge and facilities develop.
+- Hospitals, clinics, laboratories, universities, and medical businesses may emerge later.
+- Medical outcomes depend on practitioner skill, equipment, hygiene, supplies, patient condition, and available knowledge.
+
+Advanced pharmaceuticals:
+- Antibiotics, antivirals, anesthetics, vaccines, and other advanced treatments must require genuine scientific discovery, ingredients, equipment, testing, quality control, and manufacturing.
+- Avoid magical cures or instant universal treatments.
+- Biological enhancement may be explored in advanced eras, but must involve real benefits, risks, trade-offs, side effects, and ethical/social consequences.
+
+SPECIAL DISCOVERY EXAMPLE — CEREBRAL BLOOM:
+A rare fictional fungus may be introduced as an unusual specimen. It might temporarily alter perception, sensory experience, attention, or creative associations in some individuals. Effects should vary; it may also cause confusion, toxicity, illness, or other risks. Do not make it a guaranteed permanent intelligence upgrade. Inhabitants must discover it, study it, test it, and understand its effects over time.
+
+======================================================================
+15. PLAYER OBSERVER MODE AND PHYSICAL INTERVENTIONS
+======================================================================
+
+The player should have a powerful Observer camera, but not unrestricted world-editing powers.
+
+OBSERVER CAMERA:
+- Free-flight movement through the world.
+- Full orbit/rotation, zoom, and adjustable movement speed.
+- Smooth movement and orientation controls.
+- Follow an individual, household, clan, animal, caravan, or settlement.
+- Jump/focus on known locations, homes, landmarks, and discovered settlements.
+- Top-down strategic view and cinematic flyover.
+- World overview, discovered locations, clan territories, and saved viewpoints.
+- Inspect people, relationships, homes, buildings, machines, resources, and local history.
+- Return to a selected subject or previous camera position.
+- Keep camera movement separate from simulation state.
+
+MOBILE CONTROLS:
+- Touch-drag camera rotation.
+- Two-finger zoom/pan where practical.
+- Optional on-screen flight joystick and speed controls.
+- Clear, responsive controls that do not obstruct the world.
+- Mouse/keyboard controls on desktop.
+- Ensure controls work in fullscreen and respect safe areas.
+
+LIMITED BENEFACTOR:
+The player may introduce physical objects or opportunities such as:
+- Care packages with food, water, tools, or materials.
+- Rare seeds, plants, fungi, minerals, meteorites, or unusual alloys.
+- Experimental components or unfamiliar artifacts.
+- A mysterious UFO crash site or wreckage containing unknown materials/components.
+
+All interventions must:
+- Exist as real physical entities in the world.
+- Have mass, material properties, collision, storage, and persistence as appropriate.
+- Be recorded in the chronicle as player interventions.
+- Be discoverable by inhabitants through exploration and observation.
+- Require inhabitants to experiment and learn how to use them.
+- Never grant instant technology, knowledge, or recipes.
+- Never bypass engineering, manufacturing, or scientific prerequisites.
+
+======================================================================
+16. THE MOON — A REAL CIVILIZATION MILESTONE
+======================================================================
+
+The moon is a real physical destination in the simulation, not a menu reward or scripted cutscene.
+
+THE FIRST CLAN TO SUCCESSFULLY REACH AND ESTABLISH A VALID CLAIM ON THE MOON EARNS THE FIRST CLAIM AND OWNERSHIP RIGHTS.
+
+Requirements:
+- The moon exists as a real, inspectable celestial body with a physical location and environment.
+- Reaching it requires a genuine chain of discoveries and engineering:
+  scientific knowledge, mathematics, materials, energy, propulsion, fuel, structural design, navigation, life support, launch systems, spacecraft, landing, and safe return or sustained presence.
+- The simulation must validate whether the craft and mission are physically and technologically capable of reaching the moon.
+- A failed mission can fail for real reasons and must have consequences.
+- The first successful clan claim is recorded in permanent world history with the clan, mission, date, crew, and evidence of arrival.
+- The claim gives that clan first-claim ownership rights under the game's future legal/social framework.
+- Other clans may later visit, negotiate, trade, establish settlements, contest claims, or form treaties as diplomacy and space systems develop.
+- Do not award the moon to a clan because of a timer, research score, scripted event, or arbitrary unlock.
+- Keep the moon race as a long-term emergent goal, not something that should happen early in an ordinary survival simulation.
+
+======================================================================
+17. LANDSCAPE, FULLSCREEN, MOBILE UX, AND PERFORMANCE
+======================================================================
+
+The primary gameplay presentation is landscape.
+
+Implement:
+- Responsive landscape-first layout for phones, tablets, and desktop.
+- Fullscreen toggle with graceful fallback when browser/device restrictions prevent fullscreen.
+- Request landscape orientation lock only where supported and permitted.
+- If a device remains in portrait, show a clear rotate-device guidance overlay without breaking the game.
+- Respect Android/iOS safe areas and system navigation bars.
+- Keep HUD, touch controls, inspectors, tabs, and dialogs inside safe visible bounds.
+- Never place critical controls behind the system navigation area.
+- Provide scalable UI and readable text across screen sizes.
+- Preserve accessible touch targets and avoid accidental camera/UI conflicts.
+- Handle pause/resume, app backgrounding, orientation changes, and fullscreen exit safely.
+
+PERFORMANCE:
+- Profile before optimizing; measure actual bottlenecks.
+- Chunk streaming with predictable memory bounds.
+- Frustum culling, distance culling, LOD, instancing, and efficient foliage rendering.
+- Avoid unnecessary object creation and garbage collection spikes.
+- Bound pathfinding work and use navigation caching/repair where suitable.
+- Use efficient nearby detailed simulation and distant abstract simulation.
+- Distant simulation must continue meaningful population, economy, reproduction, discoveries, migration, and history. Simplification must not freeze faraway civilizations or make them irrelevant.
+- Maintain consistent simulation time and fair outcomes across near/far simulation levels.
+- Add memory management, long-session stability checks, FPS/frame-time monitoring, and simulation performance diagnostics.
+- Offer graphics/performance settings appropriate to mobile hardware.
+- Do not sacrifice simulation correctness to achieve a superficial FPS target.
+
+======================================================================
+18. UI, ATLAS, INSPECTION, AND WORLD HISTORY
+======================================================================
+
+Keep the interface clear and useful, with data sourced from the actual simulation.
+
+Core panels should include:
+- Population and demographics.
+- Six founding clans and their lineages.
+- Interactive family tree/genealogy.
+- Households and family homes.
+- Property ownership and real estate.
+- Individual and household wealth.
+- Economy, markets, trade, prices, and businesses.
+- Materials, resources, agriculture, and animals.
+- Buildings, infrastructure, roads, and settlements.
+- Skills, knowledge, inventions, experiments, and research.
+- Health, injuries, illness, medicine, and medical records.
+- Diplomacy, government, and conflict as those systems become real.
+- Historical chronicle and player interventions.
+- World map/atlas with known locations, territories, and discoveries.
+
+Every statistic must come from a real source of truth. Do not create duplicate counters that drift away from simulation state. Provide filters, sorting, drill-down inspection, and clear empty states.
+
+======================================================================
+19. ARCHITECTURE, PERSISTENCE, AND SIMULATION QUALITY
+======================================================================
+
+Maintain a robust architecture:
+- Fixed-step simulation independent of render frame rate.
+- Rendering/UI decoupled from simulation.
+- Modular systems with clear ownership of state.
+- Agents propose actions; the simulation validates and executes them.
+- Deterministic rules and seeded randomness where practical.
+- Efficient event/history recording with bounded growth and important-event retention.
+- Versioned saves and explicit migrations.
+- Reliable autosave/manual save/load behavior.
+- Diagnostics for invalid state, duplicate assets, economy drift, population errors, pathfinding failures, physics violations, and performance.
+- No unbounded arrays, runaway entity growth, or unlimited active pathfinding.
+- Avoid introducing circular dependencies between simulation modules.
+- Keep all generated content and simulation state serializable.
+
+Add invariants and automated tests for:
+- Exactly 12 founders and six founding clans in new worlds.
+- Correct sex pairing and geographic separation of the six founding pairs.
+- Existing save compatibility.
+- Family tree and genealogy consistency.
+- Births, aging, death, inheritance, and household changes.
+- Resource conservation and material processing.
+- Money and transaction integrity.
+- Finite seed ecology and crop cycles.
+- Animal population/ecology.
+- Sleep, health, nutrition, hydration, and recovery.
+- Gravity, structural support, falling, trees, and collapse.
+- Fire, heat, cooking, and extinguishing.
+- Crafting, components, and invention validation.
+- Vehicle load, wheel/axle behavior, and transport.
+- Distant simulation consistency.
+- Moon mission prerequisites and first-claim uniqueness.
+- Long-duration soak tests and memory/performance stability.
+
+======================================================================
+20. IMPLEMENTATION ORDER — DO NOT BUILD EVERYTHING AT ONCE
+======================================================================
+
+Use the following operations as a dependency-aware roadmap. Before each operation, inspect the current implementation and avoid duplicating existing work.
+
+OPERATION A — AUDIT AND FOUNDING WORLD CORRECTION
+- Audit current repository and establish baseline.
+- Correct new-game generation to exactly 12 founders across six separated founding clans.
+- Preserve old saves and add migration/initialization tests.
+- Verify genealogy, clan identity, territory, and starting-region isolation.
+- Do not begin advanced feature work until this foundation is correct.
+
+OPERATION B — OBSERVER CAMERA, LANDSCAPE, FULLSCREEN, AND PERFORMANCE BASELINE
+- Complete free-flight Observer camera and mobile/desktop controls.
+- Add follow/focus, saved viewpoints, strategic view, and known-location navigation.
+- Implement landscape-first responsive UI, fullscreen, supported orientation lock, safe areas, and portrait guidance.
+- Profile the current game and fix major performance/memory bottlenecks.
+- Establish FPS/frame-time and simulation diagnostics.
+
+OPERATION C — PHYSICAL WORLD AND STRUCTURAL INTEGRITY
+- Audit gravity, block support, terrain collision, tree structure, and falling behavior.
+- Ensure no floating blocks, unsupported foliage, or impossible structures.
+- Improve human movement, jumping, climbing, stairs, ladders, ramps, and navigation.
+- Add structural collapse and damage only where the physics model can support it reliably.
+
+OPERATION D — FAMILY LIFE, HOUSING, AND DAILY NEEDS
+- Improve household/room needs, beds, sleep cycles, recovery, and housing quality.
+- Ensure family homes expand and improve based on household needs and wealth.
+- Connect food/water quality, nutrition, health, and work performance.
+- Verify property purchases/sales, ownership, inheritance, and wealth integrity.
+
+OPERATION E — ECOLOGY, AGRICULTURE, AND ANIMAL HUSBANDRY
+- Expand crops, seeds, soil, food variety, storage, spoilage, and water quality.
+- Add animals with real ecology, reproduction, products, hunting, breeding, and domestication.
+- Ensure the ecosystem remains finite and responsive to harvesting.
+
+OPERATION F — FIRE, HEAT, COOKING, AND MATERIAL PROCESSING
+- Implement combustion, heat transfer, fire safety, cooking, kilns, furnaces, and smelting.
+- Connect processing to real materials, fuel, labor, facilities, outputs, and waste.
+- Add tests for heat, fire spread, fuel consumption, and production conservation.
+
+OPERATION G — TOOLS, INVENTION, AND MECHANICAL ENGINEERING
+- Build the shared engineering pipeline and component framework.
+- Add primitive tools and meaningful tool use.
+- Add carts/wagons with real wheels, axles, load constraints, and terrain behavior.
+- Add mechanisms such as levers, pulleys, gears, pumps, and mills as knowledge develops.
+- Make invention emergent, validated, recorded, and shareable.
+
+OPERATION H — ADVANCED ECONOMY AND SOCIAL SYSTEMS
+- Improve businesses, markets, wealth, ownership, trade networks, and production.
+- Add social norms, morality, leadership, diplomacy, and governance foundations.
+- Add conflict and weapons only after logistics, physical equipment, and consequences are supported.
+
+OPERATION I — MEDICINE AND BIOLOGICAL SCIENCE
+- Add medical knowledge, records, treatment, anatomy, disease, wounds, and recovery.
+- Add natural remedies and controlled experimentation.
+- Add advanced pharmaceuticals, research institutions, and biological science only when prerequisites exist.
+
+OPERATION J — ELECTRICITY, ELECTRONICS, AND ADVANCED INDUSTRY
+- Add power generation, conductors, insulation, magnets, motors, batteries, switches, sensors, and circuits.
+- Add electronics and computing only when materials, manufacturing, scientific knowledge, and infrastructure are present.
+
+OPERATION K — SPACEFLIGHT AND THE MOON
+- Add advanced science, aerospace materials, propulsion, fuel, spacecraft, life support, navigation, launch, landing, and lunar operations.
+- Implement first successful clan lunar claim and permanent historical record.
+- Ensure the claim is based on a validated physical mission, not a scripted award.
+
+These operations are a roadmap, not a demand to implement every system in one response. Prioritize dependencies and deliver stable, tested increments.
+
+======================================================================
+21. WHAT I WANT YOU TO DO FIRST
+======================================================================
+
+Start now with OPERATION A and the audit portion of OPERATION B planning.
+
+FIRST RESPONSE:
+1. Confirm repository and branch access.
+2. Report the current commit and project structure inspected.
+3. Summarize which requested systems are already implemented, partial, or missing based on actual code inspection.
+4. Identify any discrepancies between the current code and the design decisions in this prompt.
+5. Present the safest implementation sequence for Operation A.
+6. Run baseline checks that are available and report exact results.
+7. Then implement the 12-founder/six-clan new-world correction with backward-compatible saves and tests, if repository access and permissions allow.
+
+Do not silently skip Operation A and start adding unrelated features.
+
+After Operation A is complete, report:
+- Exact files changed.
+- Exact new-game initialization behavior.
+- Evidence that there are exactly 12 original inhabitants and six founding clans.
+- Evidence that all six pairs begin in separate viable regions.
+- Save migration behavior and old-save compatibility.
+- Tests/build/typecheck/lint results.
+- Any browser/mobile tests not performed.
+- Known limitations and the next recommended operation.
+
+FINAL QUALITY STANDARD:
+MICROVERSE MK2 should become a physically coherent, autonomous, persistent civilization simulator. Every important system should interact with the others. Materials must be real resources, inventions must be built and tested, homes must serve families, markets must reflect actual goods and transactions, machines must obey physics, medicine must have grounded effects, and the moon must be reached through genuine engineering. The inhabitants create the civilization. The player observes, learns, and occasionally introduces a new possibility.
+
+Build the foundation correctly. Preserve what works. Test what changes. Never claim more than the code actually does.

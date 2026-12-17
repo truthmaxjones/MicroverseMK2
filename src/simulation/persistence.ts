@@ -12,12 +12,35 @@ import type { SerializedEcologyState } from './ecology';
 import type { SerializedHousingState } from './housing';
 import type { SerializedEconomyState } from './economy';
 
-export const SAVE_SCHEMA_VERSION = 2;
+export const SAVE_SCHEMA_VERSION = 3;
+export type WorldFormat = 'legacy_single_valley' | 'six_clans_12';
 const DB_NAME = 'MicroverseMK2_Genesis_DB';
 const DB_VERSION = 1;
 const STORE_SAVES = 'saves';
 const LS_PREFIX = 'microverse_mk2_save_';
 const LS_SETTINGS_KEY = 'microverse_mk2_settings';
+const LS_VIEWPOINTS_PREFIX = 'microverse_mk2_viewpoints_';
+
+export interface PopulationHistoryPoint {
+  day: number;
+  year: number;
+  living: number;
+  births: number;
+  deaths: number;
+  pregnancies: number;
+  carryingCapacity: number;
+}
+
+export interface SavedViewpoint {
+  id: string;
+  name: string;
+  mode: 'orbit' | 'freefly' | 'overview';
+  position: [number, number, number];
+  target: [number, number, number];
+  yaw?: number;
+  pitch?: number;
+  createdAtIso: string;
+}
 
 export interface SimulationSettings {
   renderRadius: number; // chunk radius (2..4)
@@ -35,6 +58,8 @@ export const DEFAULT_SETTINGS: SimulationSettings = {
 
 export interface WorldSaveData {
   schemaVersion: number;
+  /** Distinguishes new 12-founder/6-clan worlds from preserved Genesis/Op2 single-valley saves */
+  worldFormat?: WorldFormat;
   slotId: string;
   label: string;
   savedAtIso: string;
@@ -49,12 +74,13 @@ export interface WorldSaveData {
   shelter: ShelterBlueprint;
   dynamicObjects: DynamicObject[];
   settings: SimulationSettings;
-  // Operation 2 persisted civilization state (optional on legacy v1 saves; safely migrated)
+  // Operation 2+ persisted civilization state (optional on legacy v1 saves; safely migrated)
   history?: SerializedHistoryState;
   society?: SerializedSocietyState;
   ecology?: SerializedEcologyState;
   housing?: SerializedHousingState;
   economy?: SerializedEconomyState;
+  populationHistory?: PopulationHistoryPoint[];
 }
 
 export interface SaveSlotSummary {
@@ -67,6 +93,7 @@ export interface SaveSlotSummary {
   livingCount: number;
   modifiedChunks: number;
   schemaVersion: number;
+  worldFormat: WorldFormat;
 }
 
 function openDatabase(): Promise<IDBDatabase | null> {
@@ -91,18 +118,43 @@ function openDatabase(): Promise<IDBDatabase | null> {
 }
 
 /**
- * Safely migrates Genesis v1 saves (and future v2 saves) without wiping existing worlds.
+ * Safely migrates Genesis v1 and Operation 2 v2 saves into v3 without wiping worlds,
+ * fabricating missing founders, or rewriting old world history.
  */
 export function migrateSaveData(raw: any): WorldSaveData | null {
   if (!raw || typeof raw !== 'object') return null;
   if (!raw.worldSeed || !Array.isArray(raw.inhabitants)) return null;
 
+  const rawSchema = Number(raw.schemaVersion ?? 1);
+  const worldFormat: WorldFormat =
+    raw.worldFormat === 'six_clans_12' || raw.worldFormat === 'legacy_single_valley'
+      ? raw.worldFormat
+      : rawSchema <= 2
+      ? 'legacy_single_valley'
+      : 'six_clans_12';
+
   const hydratedInhabitants: Inhabitant[] = raw.inhabitants.map((a: any, idx: number) =>
     hydrateInhabitantOp2(a, idx)
   );
 
+  // Hydrate discoveredClanIds cleanly on any legacy v2 clans without inventing diplomacy
+  const migratedSociety = raw.society
+    ? {
+        ...raw.society,
+        clans: Array.isArray(raw.society.clans)
+          ? raw.society.clans.map((c: any) => ({
+              ...c,
+              discoveredClanIds: Array.isArray(c.discoveredClanIds)
+                ? c.discoveredClanIds
+                : Object.keys(c.relations ?? {}),
+            }))
+          : [],
+      }
+    : undefined;
+
   const migrated: WorldSaveData = {
     schemaVersion: SAVE_SCHEMA_VERSION,
+    worldFormat,
     slotId: raw.slotId ?? 'autosave',
     label: raw.label ?? 'Autosave',
     savedAtIso: raw.savedAtIso ?? new Date().toISOString(),
@@ -118,10 +170,11 @@ export function migrateSaveData(raw: any): WorldSaveData | null {
     dynamicObjects: Array.isArray(raw.dynamicObjects) ? raw.dynamicObjects : [],
     settings: { ...DEFAULT_SETTINGS, ...(raw.settings ?? {}) },
     history: raw.history ?? undefined,
-    society: raw.society ?? undefined,
+    society: migratedSociety,
     ecology: raw.ecology ?? undefined,
     housing: raw.housing ?? undefined,
     economy: raw.economy ?? undefined,
+    populationHistory: Array.isArray(raw.populationHistory) ? raw.populationHistory : [],
   };
   return migrated;
 }
@@ -243,6 +296,7 @@ export async function listSaveSlots(): Promise<SaveSlotSummary[]> {
       livingCount: s.inhabitants.filter((a) => a.alive).length,
       modifiedChunks: s.chunkModifications.length,
       schemaVersion: s.schemaVersion,
+      worldFormat: s.worldFormat ?? 'legacy_single_valley',
     }))
     .sort((a, b) => (a.savedAtIso < b.savedAtIso ? 1 : -1));
 }
@@ -282,6 +336,39 @@ export function loadSavedSettings(): SimulationSettings {
 export function persistSettings(settings: SimulationSettings): void {
   try {
     localStorage.setItem(LS_SETTINGS_KEY, JSON.stringify(settings));
+  } catch {
+    // Ignore
+  }
+}
+
+/**
+ * Observer camera viewpoints are stored separately from canonical world save files,
+ * keyed by world seed so camera bookmarks never bloat or alter simulation state.
+ */
+export function loadSavedViewpoints(worldSeed: string): SavedViewpoint[] {
+  try {
+    const raw = localStorage.getItem(LS_VIEWPOINTS_PREFIX + worldSeed);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (vp) =>
+        vp &&
+        typeof vp.id === 'string' &&
+        typeof vp.name === 'string' &&
+        Array.isArray(vp.position) &&
+        vp.position.length === 3 &&
+        Array.isArray(vp.target) &&
+        vp.target.length === 3
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function persistSavedViewpoints(worldSeed: string, viewpoints: SavedViewpoint[]): void {
+  try {
+    localStorage.setItem(LS_VIEWPOINTS_PREFIX + worldSeed, JSON.stringify(viewpoints.slice(0, 24)));
   } catch {
     // Ignore
   }

@@ -9,7 +9,7 @@ import {
   createInventory,
   removeItemFromInventory,
 } from './inventory';
-import type { Vec3i } from './world';
+import type { FoundingRegionSpec, Vec3i } from './world';
 
 export type Sex = 'female' | 'male';
 
@@ -527,6 +527,500 @@ export function createFoundingInhabitants(
   }
 
   return founders;
+}
+
+export interface FoundingClanPairSpec {
+  clanName: string;
+  emblem: 'river' | 'sun' | 'peak' | 'wheat' | 'oak' | 'anvil';
+  primaryHex: string;
+  secondaryHex: string;
+  female: {
+    id: string;
+    name: string;
+    ageYears: number;
+    heightM: number;
+    bodyMassKg: number;
+    muscleMassKg: number;
+    strength: number;
+    skinToneIndex: number;
+    hairToneIndex: number;
+    economicRole: EconomicRole;
+    personality: AgentPersonality;
+    appearance: AgentAppearance;
+  };
+  male: {
+    id: string;
+    name: string;
+    ageYears: number;
+    heightM: number;
+    bodyMassKg: number;
+    muscleMassKg: number;
+    strength: number;
+    skinToneIndex: number;
+    hairToneIndex: number;
+    economicRole: EconomicRole;
+    personality: AgentPersonality;
+    appearance: AgentAppearance;
+  };
+}
+
+export interface FoundingClanGroup {
+  region: FoundingRegionSpec;
+  clanName: string;
+  emblem: 'river' | 'sun' | 'peak' | 'wheat' | 'oak' | 'anvil';
+  primaryHex: string;
+  secondaryHex: string;
+  female: Inhabitant;
+  male: Inhabitant;
+}
+
+export const SIX_CLAN_FOUNDER_PAIRS: FoundingClanPairSpec[] = [
+  {
+    clanName: 'Rivervale Kin',
+    emblem: 'river',
+    primaryHex: '#2f8a6e',
+    secondaryHex: '#d8b66c',
+    female: {
+      id: 'founder_c1_f',
+      name: 'Elena Vance',
+      ageYears: 25,
+      heightM: 1.68,
+      bodyMassKg: 61,
+      muscleMassKg: 24,
+      strength: 38,
+      skinToneIndex: 0.22,
+      hairToneIndex: 0.72,
+      economicRole: 'forager',
+      personality: { curiosity: 0.84, diligence: 0.74, sociability: 0.78, caution: 0.58, boldness: 0.64 },
+      appearance: {
+        skinHex: '#dfbaa0',
+        hairHex: '#3c291d',
+        tunicHex: '#2f7a62',
+        trouserHex: '#333b42',
+        accentHex: '#d8b66c',
+        hairStyle: 'bun',
+      },
+    },
+    male: {
+      id: 'founder_c1_m',
+      name: 'Marcus Thorne',
+      ageYears: 27,
+      heightM: 1.81,
+      bodyMassKg: 79,
+      muscleMassKg: 35,
+      strength: 54,
+      skinToneIndex: 0.36,
+      hairToneIndex: 0.85,
+      economicRole: 'builder',
+      personality: { curiosity: 0.58, diligence: 0.88, sociability: 0.62, caution: 0.64, boldness: 0.72 },
+      appearance: {
+        skinHex: '#c89b7b',
+        hairHex: '#2c2520',
+        tunicHex: '#2b5c6e',
+        trouserHex: '#3a352f',
+        accentHex: '#d8b66c',
+        hairStyle: 'short',
+      },
+    },
+  },
+  {
+    clanName: 'Sunmeadow Hearth',
+    emblem: 'sun',
+    primaryHex: '#c47a2c',
+    secondaryHex: '#f0d599',
+    female: {
+      id: 'founder_c2_f',
+      name: 'Nadia Okafor',
+      ageYears: 24,
+      heightM: 1.72,
+      bodyMassKg: 64,
+      muscleMassKg: 27,
+      strength: 44,
+      skinToneIndex: 0.78,
+      hairToneIndex: 0.94,
+      economicRole: 'forager',
+      personality: { curiosity: 0.9, diligence: 0.7, sociability: 0.82, caution: 0.48, boldness: 0.84 },
+      appearance: {
+        skinHex: '#7d4f34',
+        hairHex: '#1b1715',
+        tunicHex: '#c47a2c',
+        trouserHex: '#34363c',
+        accentHex: '#f0d599',
+        hairStyle: 'bob',
+      },
+    },
+    male: {
+      id: 'founder_c2_m',
+      name: 'Tomas Lindqvist',
+      ageYears: 28,
+      heightM: 1.78,
+      bodyMassKg: 76,
+      muscleMassKg: 32,
+      strength: 48,
+      skinToneIndex: 0.16,
+      hairToneIndex: 0.28,
+      economicRole: 'builder',
+      personality: { curiosity: 0.66, diligence: 0.86, sociability: 0.72, caution: 0.78, boldness: 0.56 },
+      appearance: {
+        skinHex: '#e7c6ae',
+        hairHex: '#b8945e',
+        tunicHex: '#a85d34',
+        trouserHex: '#3e3d3a',
+        accentHex: '#f0d599',
+        hairStyle: 'short',
+      },
+    },
+  },
+  {
+    clanName: 'Highcrest Hold',
+    emblem: 'peak',
+    primaryHex: '#4f6b8a',
+    secondaryHex: '#d6c29f',
+    female: {
+      id: 'founder_c3_f',
+      name: 'Freya Solberg',
+      ageYears: 26,
+      heightM: 1.74,
+      bodyMassKg: 66,
+      muscleMassKg: 28,
+      strength: 46,
+      skinToneIndex: 0.18,
+      hairToneIndex: 0.34,
+      economicRole: 'miner',
+      personality: { curiosity: 0.68, diligence: 0.85, sociability: 0.62, caution: 0.76, boldness: 0.74 },
+      appearance: {
+        skinHex: '#e6c5ad',
+        hairHex: '#a8844c',
+        tunicHex: '#4c6b8a',
+        trouserHex: '#353a42',
+        accentHex: '#d6c29f',
+        hairStyle: 'long',
+      },
+    },
+    male: {
+      id: 'founder_c3_m',
+      name: 'Darius Kael',
+      ageYears: 29,
+      heightM: 1.84,
+      bodyMassKg: 83,
+      muscleMassKg: 38,
+      strength: 58,
+      skinToneIndex: 0.56,
+      hairToneIndex: 0.88,
+      economicRole: 'builder',
+      personality: { curiosity: 0.56, diligence: 0.84, sociability: 0.64, caution: 0.58, boldness: 0.82 },
+      appearance: {
+        skinHex: '#a57252',
+        hairHex: '#231d19',
+        tunicHex: '#3d556e',
+        trouserHex: '#39332c',
+        accentHex: '#d6c29f',
+        hairStyle: 'short',
+      },
+    },
+  },
+  {
+    clanName: 'Claybank Circle',
+    emblem: 'wheat',
+    primaryHex: '#6d8a3f',
+    secondaryHex: '#e0c67e',
+    female: {
+      id: 'founder_c4_f',
+      name: 'Hana Sato',
+      ageYears: 23,
+      heightM: 1.63,
+      bodyMassKg: 56,
+      muscleMassKg: 22,
+      strength: 36,
+      skinToneIndex: 0.24,
+      hairToneIndex: 0.92,
+      economicRole: 'forester',
+      personality: { curiosity: 0.8, diligence: 0.78, sociability: 0.88, caution: 0.7, boldness: 0.58 },
+      appearance: {
+        skinHex: '#e3c3a6',
+        hairHex: '#1d1e24',
+        tunicHex: '#5d7d42',
+        trouserHex: '#31373d',
+        accentHex: '#e0c67e',
+        hairStyle: 'long',
+      },
+    },
+    male: {
+      id: 'founder_c4_m',
+      name: 'Idris Mensah',
+      ageYears: 26,
+      heightM: 1.79,
+      bodyMassKg: 77,
+      muscleMassKg: 34,
+      strength: 52,
+      skinToneIndex: 0.82,
+      hairToneIndex: 0.95,
+      economicRole: 'builder',
+      personality: { curiosity: 0.64, diligence: 0.82, sociability: 0.76, caution: 0.68, boldness: 0.66 },
+      appearance: {
+        skinHex: '#6e452e',
+        hairHex: '#181514',
+        tunicHex: '#4d6938',
+        trouserHex: '#38342e',
+        accentHex: '#e0c67e',
+        hairStyle: 'short',
+      },
+    },
+  },
+  {
+    clanName: 'Amberwood Line',
+    emblem: 'oak',
+    primaryHex: '#9c4e3c',
+    secondaryHex: '#e3be84',
+    female: {
+      id: 'founder_c5_f',
+      name: 'Maren Alvarez',
+      ageYears: 24,
+      heightM: 1.66,
+      bodyMassKg: 59,
+      muscleMassKg: 24,
+      strength: 40,
+      skinToneIndex: 0.42,
+      hairToneIndex: 0.82,
+      economicRole: 'forager',
+      personality: { curiosity: 0.86, diligence: 0.74, sociability: 0.74, caution: 0.54, boldness: 0.78 },
+      appearance: {
+        skinHex: '#c69574',
+        hairHex: '#2f2119',
+        tunicHex: '#994d3b',
+        trouserHex: '#35353a',
+        accentHex: '#e3be84',
+        hairStyle: 'bob',
+      },
+    },
+    male: {
+      id: 'founder_c5_m',
+      name: 'Rowan Gallagher',
+      ageYears: 27,
+      heightM: 1.82,
+      bodyMassKg: 81,
+      muscleMassKg: 36,
+      strength: 56,
+      skinToneIndex: 0.2,
+      hairToneIndex: 0.48,
+      economicRole: 'woodcutter',
+      personality: { curiosity: 0.62, diligence: 0.86, sociability: 0.68, caution: 0.6, boldness: 0.76 },
+      appearance: {
+        skinHex: '#e1bea4',
+        hairHex: '#824c2a',
+        tunicHex: '#7d4330',
+        trouserHex: '#3c342b',
+        accentHex: '#e3be84',
+        hairStyle: 'short',
+      },
+    },
+  },
+  {
+    clanName: 'Stonebrook Guild',
+    emblem: 'anvil',
+    primaryHex: '#735687',
+    secondaryHex: '#dfd0b8',
+    female: {
+      id: 'founder_c6_f',
+      name: 'Anika Patel',
+      ageYears: 25,
+      heightM: 1.65,
+      bodyMassKg: 58,
+      muscleMassKg: 23,
+      strength: 39,
+      skinToneIndex: 0.62,
+      hairToneIndex: 0.9,
+      economicRole: 'forester',
+      personality: { curiosity: 0.88, diligence: 0.8, sociability: 0.72, caution: 0.66, boldness: 0.64 },
+      appearance: {
+        skinHex: '#9c6b4c',
+        hairHex: '#1f1a19',
+        tunicHex: '#6e5082',
+        trouserHex: '#33363f',
+        accentHex: '#dfd0b8',
+        hairStyle: 'bun',
+      },
+    },
+    male: {
+      id: 'founder_c6_m',
+      name: 'Soren Halvorsen',
+      ageYears: 28,
+      heightM: 1.8,
+      bodyMassKg: 78,
+      muscleMassKg: 34,
+      strength: 53,
+      skinToneIndex: 0.18,
+      hairToneIndex: 0.42,
+      economicRole: 'builder',
+      personality: { curiosity: 0.6, diligence: 0.9, sociability: 0.66, caution: 0.74, boldness: 0.68 },
+      appearance: {
+        skinHex: '#e5c4ab',
+        hairHex: '#94734a',
+        tunicHex: '#59466e',
+        trouserHex: '#38373b',
+        accentHex: '#dfd0b8',
+        hairStyle: 'short',
+      },
+    },
+  },
+];
+
+/**
+ * Creates 12 original inhabitants organized as 6 founding male+female pairs,
+ * placed into 6 geographically separated starting biomes with ZERO initial cross-clan
+ * relationships or knowledge of one another.
+ */
+export function createSixClanFounders(
+  regions: FoundingRegionSpec[],
+  getGroundY: (x: number, z: number) => number
+): { founders: Inhabitant[]; pairGroups: FoundingClanGroup[] } {
+  const founders: Inhabitant[] = [];
+  const pairGroups: FoundingClanGroup[] = [];
+
+  const buildFounder = (
+    tpl: FoundingClanPairSpec['female'] | FoundingClanPairSpec['male'],
+    sex: Sex,
+    spawnX: number,
+    spawnZ: number,
+    region: FoundingRegionSpec,
+    globalIdx: number
+  ): Inhabitant => {
+    const y = getGroundY(spawnX, spawnZ);
+    const inv = createInventory(computeCarryCapacityKg(tpl.strength, tpl.bodyMassKg));
+    // Modest realistic starting ration (2 wild berries)
+    addItemToInventory(inv, MaterialId.BERRIES, 2, 1.0);
+
+    const genetics: GeneticsProfile = {
+      vigor: Number((0.94 + (globalIdx % 3) * 0.07).toFixed(2)),
+      metabolism: Number((0.95 + ((globalIdx + 1) % 3) * 0.05).toFixed(2)),
+      staturePotentialM: tpl.heightM,
+      strengthPotential: tpl.strength,
+      curiosityGene: tpl.personality.curiosity,
+      diligenceGene: tpl.personality.diligence,
+      sociabilityGene: tpl.personality.sociability,
+      cautionGene: tpl.personality.caution,
+      boldnessGene: tpl.personality.boldness,
+      fertility: Number((0.72 + (globalIdx % 3) * 0.07).toFixed(2)),
+      skinToneIndex: tpl.skinToneIndex,
+      hairToneIndex: tpl.hairToneIndex,
+    };
+
+    return {
+      id: tpl.id,
+      name: tpl.name,
+      sex,
+      ageYears: tpl.ageYears,
+      alive: true,
+      birthDay: Math.round(1 - tpl.ageYears * 12),
+      expectedLifespanYears: Math.round(66 + genetics.vigor * 14),
+      lifeStage: computeLifeStage(tpl.ageYears),
+      deathDay: null,
+      deathCause: null,
+      generation: 1,
+      motherId: null,
+      fatherId: null,
+      adoptedByIds: [],
+      partnerId: null,
+      formerPartnerIds: [],
+      childrenIds: [],
+      householdId: null,
+      clanId: null,
+      genetics,
+      pregnancy: null,
+      lastBirthDay: -100,
+      wallet: 20, // 12 * 20 = 240 ◈ total initial conserved currency supply
+      economicRole: tpl.economicRole,
+      x: spawnX,
+      y,
+      z: spawnZ,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      yaw: (globalIdx % 2 === 0 ? 0.6 : -2.5),
+      grounded: true,
+      health: 100,
+      hunger: 18 + (globalIdx % 4) * 3,
+      hydration: 84 - (globalIdx % 3) * 3,
+      energy: 92 - (globalIdx % 3) * 2,
+      stamina: 100,
+      nutrition: {
+        caloriesKcal: 2100 - (globalIdx % 4) * 40,
+        proteinG: 66,
+        carbsG: 210,
+        fatG: 62,
+        qualityScore: 0.85,
+      },
+      body: {
+        heightM: tpl.heightM,
+        bodyMassKg: tpl.bodyMassKg,
+        muscleMassKg: tpl.muscleMassKg,
+        fatMassKg: Number((tpl.bodyMassKg - tpl.muscleMassKg - 22).toFixed(1)),
+        strength: tpl.strength,
+        workOutputMultiplier: computeWorkMultiplier(tpl.strength, 100, 92, 0.85),
+      },
+      appearance: { ...tpl.appearance },
+      personality: { ...tpl.personality },
+      skills: {
+        foraging: 1.0 + (tpl.personality.curiosity > 0.8 ? 0.25 : 0),
+        woodcutting: 1.0 + (tpl.strength > 50 ? 0.25 : 0),
+        mining: 1.0 + (tpl.personality.diligence > 0.84 ? 0.2 : 0),
+        building: 1.0 + (tpl.economicRole === 'builder' ? 0.2 : 0),
+        navigation: 1.0 + (tpl.personality.boldness > 0.78 ? 0.2 : 0),
+        forestry: 1.0 + (tpl.economicRole === 'forester' ? 0.2 : 0),
+        trading: 1.0 + (tpl.personality.sociability > 0.76 ? 0.2 : 0),
+      },
+      inventory: inv,
+      currentGoal: 'EXPLORE_TERRAIN',
+      currentAction: 'IDLE',
+      goalReason: `Surveying ${region.name}`,
+      plan: [],
+      path: [],
+      targetPos: null,
+      stuckTimerSec: 0,
+      lastProgressPos: { x: spawnX, y, z: spawnZ },
+      nextDecisionTick: globalIdx * 2,
+      animPhase: globalIdx * 0.7,
+      heldMaterialId: null,
+      memory: {
+        foodSites: [],
+        waterSites: [],
+        woodSites: [],
+        stoneSites: [],
+        failedTargets: [],
+        actionSuccessCounts: {},
+        discoveriesCount: 0,
+      },
+      relationships: {},
+      decisions: [],
+    };
+  };
+
+  for (let i = 0; i < SIX_CLAN_FOUNDER_PAIRS.length; i++) {
+    const spec = SIX_CLAN_FOUNDER_PAIRS[i];
+    const region = regions[i];
+    if (!region) break;
+
+    const female = buildFounder(spec.female, 'female', region.x - 1.5, region.z + 1.5, region, i * 2);
+    const male = buildFounder(spec.male, 'male', region.x + 1.5, region.z - 1.5, region, i * 2 + 1);
+
+    // STRICT ISOLATION: Founding pair knows ONLY their own clan partner at Day 1.
+    // Zero relationship entries exist to the other 10 founders in distant regions.
+    female.relationships[male.id] = { affinity: 0.82, sharedDiscoveries: 0 };
+    male.relationships[female.id] = { affinity: 0.82, sharedDiscoveries: 0 };
+
+    founders.push(female, male);
+    pairGroups.push({
+      region,
+      clanName: spec.clanName,
+      emblem: spec.emblem,
+      primaryHex: spec.primaryHex,
+      secondaryHex: spec.secondaryHex,
+      female,
+      male,
+    });
+  }
+
+  return { founders, pairGroups };
 }
 
 export function computeLifeStage(ageYears: number): LifeStage {

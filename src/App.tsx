@@ -1,17 +1,27 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import {
   Activity,
+  ArrowLeft,
   BookOpen,
+  Bookmark,
   ChevronDown,
   ChevronUp,
   Compass,
+  Eye,
+  Gamepad2,
   Gift,
   GitFork,
+  Globe,
   Map,
+  Maximize2,
   Menu,
+  Minimize2,
+  Navigation,
+  Orbit,
   Pause,
   Play,
   Save,
+  X,
 } from 'lucide-react';
 import {
   SimulationEngine,
@@ -23,18 +33,25 @@ import {
 } from './simulation/engine';
 import { MaterialId } from './simulation/materials';
 import { CURRENCY_SYMBOL } from './simulation/economy';
+import type { HistoryEvent } from './simulation/history';
 import {
   SimulationSettings,
   SaveSlotSummary,
+  SavedViewpoint,
   deleteSaveSlot,
   listSaveSlots,
   loadSavedSettings,
+  loadSavedViewpoints,
   loadWorldFromSlot,
+  persistSavedViewpoints,
   persistSettings,
   saveWorldToSlot,
 } from './simulation/persistence';
 import {
+  CameraMode,
   MicroverseSceneManager,
+  OverviewClanMarker,
+  RenderTelemetrySnapshot,
   SelectedBlockInfo,
 } from './rendering/sceneManager';
 import { InhabitantInspector } from './components/InhabitantInspector';
@@ -42,21 +59,73 @@ import { MaterialInspector } from './components/MaterialInspector';
 import { DiagnosticsPanel } from './components/DiagnosticsPanel';
 import { MainMenuModal } from './components/MainMenuModal';
 import { CivilizationAtlas, AtlasTab } from './components/CivilizationAtlas';
+import { LaunchDisplayOverlay, PortraitLockOverlay } from './components/LaunchDisplayOverlay';
+import { MobileTouchControls } from './components/MobileTouchControls';
+import { StrategicOverviewOverlay } from './components/StrategicOverviewOverlay';
+import { ViewpointsPopover } from './components/ViewpointsPopover';
+import {
+  enterFullscreenLandscape,
+  exitAppFullscreen,
+  isFullscreenActive,
+  isPortraitViewport,
+  unlockScreenOrientation,
+} from './utils/fullscreenLandscape';
+
+const DEFAULT_TELEMETRY: RenderTelemetrySnapshot = {
+  fps: 60,
+  frameTimeMsP50: 16.7,
+  frameTimeMsP95: 16.7,
+  frameTimeMsP99: 16.7,
+  lastChunkMeshMs: 0,
+  visibleChunks: 0,
+  culledChunks: 0,
+  heapUsedMb: null,
+};
+
+interface EventNotice {
+  id: string;
+  title: string;
+  category: string;
+  agentId?: string;
+  clanId?: string;
+  location?: { x: number; y: number; z: number };
+}
 
 export default function App() {
+  const appRootRef = useRef<HTMLDivElement | null>(null);
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<SimulationEngine | null>(null);
   const sceneRef = useRef<MicroverseSceneManager | null>(null);
 
+  const [launchDismissed, setLaunchDismissed] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(() => isFullscreenActive());
+  const [landscapeLocked, setLandscapeLocked] = useState(false);
+  const [isPortrait, setIsPortrait] = useState(() => isPortraitViewport());
+
   const [uiReady, setUiReady] = useState(false);
   const [contextLost, setContextLost] = useState(false);
   const [fps, setFps] = useState(60);
+  const [telemetry, setTelemetry] = useState<RenderTelemetrySnapshot>(DEFAULT_TELEMETRY);
 
   // Simulation reactive UI snapshot (throttled ~4Hz so React never slows down WebGL)
   const [hudTick, setHudTick] = useState(0);
   const [paused, setPaused] = useState(false);
   const [simSpeed, setSimSpeed] = useState<SimSpeed>(1);
   const [settings, setSettings] = useState<SimulationSettings>(() => loadSavedSettings());
+
+  // Camera modes, Strategic Overview, Saved Viewpoints & Mobile Touch Controls
+  const [cameraMode, setCameraMode] = useState<CameraMode>('orbit');
+  const [freeFlyLookActive, setFreeFlyLookActive] = useState(false);
+  const [overviewMarkers, setOverviewMarkers] = useState<OverviewClanMarker[]>([]);
+  const [viewpoints, setViewpoints] = useState<SavedViewpoint[]>([]);
+  const [showViewpoints, setShowViewpoints] = useState(false);
+  const [showTouchControls, setShowTouchControls] = useState(() =>
+    typeof window !== 'undefined' && Boolean(window.matchMedia?.('(pointer: coarse)').matches)
+  );
+
+  // Deduplicated civilization event notifications
+  const [eventNotices, setEventNotices] = useState<EventNotice[]>([]);
+  const lastSeenHistoryIdRef = useRef<string | null>(null);
 
   // Observer inspection, Civilization Atlas & territory overlay
   const [selectedInhabitantId, setSelectedInhabitantId] = useState<string | null>(null);
@@ -86,6 +155,11 @@ export default function App() {
     setSaves(list);
   }, []);
 
+  const seedHistoryCursor = useCallback((events: HistoryEvent[]) => {
+    lastSeenHistoryIdRef.current = events.length > 0 ? events[events.length - 1].id : null;
+    setEventNotices([]);
+  }, []);
+
   // Mount WebGL + Simulation Engine once
   useEffect(() => {
     const host = canvasHostRef.current;
@@ -94,6 +168,8 @@ export default function App() {
     const initialSettings = loadSavedSettings();
     const engine = new SimulationEngine('GENESIS-7042', initialSettings);
     engineRef.current = engine;
+    seedHistoryCursor(engine.history.events);
+    setViewpoints(loadSavedViewpoints(engine.world.seed));
 
     const sceneMgr = new MicroverseSceneManager(host, engine, {
       onSelectInhabitant: (id) => {
@@ -112,20 +188,30 @@ export default function App() {
         }
       },
       onFpsUpdate: (val) => setFps(val),
+      onTelemetryUpdate: (snap) => setTelemetry(snap),
+      onCameraModeChange: (mode) => {
+        setCameraMode(mode);
+        if (mode !== 'overview') setOverviewMarkers([]);
+      },
+      onOverviewMarkersUpdate: (markers) => setOverviewMarkers(markers),
+      onFreeFlyLookChange: (active) => setFreeFlyLookActive(active),
       onContextLost: () => setContextLost(true),
     });
     sceneRef.current = sceneMgr;
     sceneMgr.setShowTerritories(true);
     setUiReady(true);
 
-    // Automatically restore previous autosave on refresh (with Genesis v1 -> v2 migration!)
+    // Automatically restore previous autosave on refresh (with Genesis v1 -> v2 -> v3 migration!)
     let cancelled = false;
     (async () => {
       const existingAutosave = await loadWorldFromSlot('autosave');
       if (!cancelled && existingAutosave && engineRef.current && sceneRef.current) {
         engineRef.current.importSaveData(existingAutosave);
+        seedHistoryCursor(engineRef.current.history.events);
+        setViewpoints(loadSavedViewpoints(engineRef.current.world.seed));
         sceneRef.current.rebuildAllVisuals();
         sceneRef.current.applySettings();
+        sceneRef.current.resetCameraToCamp();
         setSettings(engineRef.current.settings);
         setSimSpeed(engineRef.current.simSpeed);
         setPaused(engineRef.current.paused);
@@ -136,11 +222,50 @@ export default function App() {
       }
     })();
 
-    // Periodic 4Hz HUD state sync
+    // Periodic 4Hz HUD state sync + deduplicated milestone/birth/death/contact notifications
     const hudTimer = window.setInterval(() => {
       setHudTick((n) => n + 1);
       if (sceneRef.current) {
         setIsFollowing(sceneRef.current.followSelected);
+      }
+      const eng = engineRef.current;
+      if (eng) {
+        const events = eng.history.events;
+        if (events.length > 0) {
+          const lastSeen = lastSeenHistoryIdRef.current;
+          const lastIdx = lastSeen ? events.findIndex((e) => e.id === lastSeen) : events.length - 1;
+          const fresh = lastIdx >= 0 ? events.slice(lastIdx + 1) : [];
+          if (fresh.length > 0) {
+            lastSeenHistoryIdRef.current = events[events.length - 1].id;
+            const noteworthy = fresh.filter(
+              (ev) =>
+                ev.category === 'birth' ||
+                ev.category === 'death' ||
+                ev.title.includes('First Contact') ||
+                (ev.landmark && (ev.category === 'clan' || ev.category === 'discovery' || ev.category === 'economy'))
+            );
+            if (noteworthy.length > 0) {
+              const latest = noteworthy.slice(-2).map((ev) => ({
+                id: ev.id,
+                title: ev.title,
+                category: ev.category,
+                agentId: ev.involvedAgentIds[0],
+                clanId: ev.clanId,
+                location: ev.location,
+              }));
+              setEventNotices((prev) => {
+                const existingIds = new Set(prev.map((p) => p.id));
+                const merged = [...prev, ...latest.filter((l) => !existingIds.has(l.id))];
+                return merged.slice(-2);
+              });
+              for (const item of latest) {
+                window.setTimeout(() => {
+                  setEventNotices((prev) => prev.filter((p) => p.id !== item.id));
+                }, 7000);
+              }
+            }
+          }
+        }
       }
     }, 250);
 
@@ -150,7 +275,7 @@ export default function App() {
       sceneMgr.dispose();
       sceneRef.current = null;
     };
-  }, [refreshSaves]);
+  }, [refreshSaves, seedHistoryCursor]);
 
   // Auto-save timer
   useEffect(() => {
@@ -169,9 +294,30 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [settings.autoSaveIntervalSec, refreshSaves]);
 
-  // Keyboard shortcuts (Space: pause, H: toggle dock, A: toggle atlas, Esc: close modals/inspector)
+  // Track fullscreen and viewport orientation changes cleanly
+  useEffect(() => {
+    const syncViewportState = () => {
+      setIsFullscreen(isFullscreenActive());
+      setIsPortrait(isPortraitViewport());
+    };
+    window.addEventListener('resize', syncViewportState);
+    window.addEventListener('orientationchange', syncViewportState);
+    document.addEventListener('fullscreenchange', syncViewportState);
+    document.addEventListener('webkitfullscreenchange', syncViewportState);
+    screen.orientation?.addEventListener?.('change', syncViewportState);
+    return () => {
+      window.removeEventListener('resize', syncViewportState);
+      window.removeEventListener('orientationchange', syncViewportState);
+      document.removeEventListener('fullscreenchange', syncViewportState);
+      document.removeEventListener('webkitfullscreenchange', syncViewportState);
+      screen.orientation?.removeEventListener?.('change', syncViewportState);
+    };
+  }, []);
+
+  // Keyboard shortcuts (Space: pause, H: toggle dock, Esc: close modals/inspector)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (!launchDismissed) return;
       if (
         e.target instanceof HTMLInputElement ||
         e.target instanceof HTMLTextAreaElement ||
@@ -179,7 +325,7 @@ export default function App() {
       ) {
         return;
       }
-      if (e.code === 'Space') {
+      if (e.code === 'Space' && cameraMode !== 'freefly') {
         e.preventDefault();
         if (engineRef.current) {
           engineRef.current.togglePause();
@@ -188,9 +334,15 @@ export default function App() {
       } else if (e.code === 'KeyH') {
         setDockCollapsed((c) => !c);
       } else if (e.code === 'Escape') {
-        if (atlasOpen) setAtlasOpen(false);
-        else if (menuOpen) setMenuOpen(false);
-        else if (selectedInhabitantId || selectedBlock || showDiagnostics) {
+        if (freeFlyLookActive && sceneRef.current) {
+          sceneRef.current.setFreeFlyLookActive(false);
+        } else if (showViewpoints) {
+          setShowViewpoints(false);
+        } else if (atlasOpen) {
+          setAtlasOpen(false);
+        } else if (menuOpen) {
+          setMenuOpen(false);
+        } else if (selectedInhabitantId || selectedBlock || showDiagnostics) {
           setSelectedInhabitantId(null);
           setSelectedBlock(null);
           setShowDiagnostics(false);
@@ -198,6 +350,8 @@ export default function App() {
             sceneRef.current.selectedInhabitantId = null;
             sceneRef.current.followSelected = false;
           }
+        } else if (cameraMode === 'overview' && sceneRef.current) {
+          sceneRef.current.setCameraMode('orbit');
         } else {
           setMenuOpen(true);
         }
@@ -205,7 +359,57 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [atlasOpen, menuOpen, selectedInhabitantId, selectedBlock, showDiagnostics]);
+  }, [
+    launchDismissed,
+    cameraMode,
+    freeFlyLookActive,
+    showViewpoints,
+    atlasOpen,
+    menuOpen,
+    selectedInhabitantId,
+    selectedBlock,
+    showDiagnostics,
+  ]);
+
+  const handleLaunchFullscreenLandscape = useCallback(async () => {
+    setLandscapeLocked(true);
+    setLaunchDismissed(true);
+    const res = await enterFullscreenLandscape(appRootRef.current);
+    setIsFullscreen(isFullscreenActive());
+    setIsPortrait(isPortraitViewport());
+    if (res.message) {
+      showToast(res.message);
+    }
+  }, [showToast]);
+
+  const handleLaunchWindowed = useCallback(() => {
+    setLandscapeLocked(false);
+    unlockScreenOrientation();
+    setLaunchDismissed(true);
+  }, []);
+
+  const handleToggleFullscreenLandscape = useCallback(async () => {
+    if (isFullscreenActive()) {
+      setLandscapeLocked(false);
+      await exitAppFullscreen();
+      setIsFullscreen(false);
+      showToast('Exited fullscreen mode.');
+    } else {
+      setLandscapeLocked(true);
+      const res = await enterFullscreenLandscape(appRootRef.current);
+      setIsFullscreen(isFullscreenActive());
+      setIsPortrait(isPortraitViewport());
+      if (res.message) {
+        showToast(res.message);
+      }
+    }
+  }, [showToast]);
+
+  const handleUnlockPortrait = useCallback(() => {
+    setLandscapeLocked(false);
+    unlockScreenOrientation();
+    showToast('Portrait mode unlocked.');
+  }, [showToast]);
 
   const handleSpeedChange = (speed: SimSpeed) => {
     const eng = engineRef.current;
@@ -293,6 +497,37 @@ export default function App() {
     setMenuNotice(res.ok ? `Saved to "${label}" (${res.backend}).` : `Save failed: ${res.error}`);
   };
 
+  const handleSaveViewpoint = (name: string) => {
+    const mgr = sceneRef.current;
+    const eng = engineRef.current;
+    if (!mgr || !eng) return;
+    const vp = mgr.captureCurrentViewpoint(name);
+    const next = [vp, ...viewpoints].slice(0, 24);
+    setViewpoints(next);
+    persistSavedViewpoints(eng.world.seed, next);
+    showToast(`Saved viewpoint "${vp.name}"`);
+  };
+
+  const handleJumpViewpoint = (vp: SavedViewpoint) => {
+    sceneRef.current?.jumpToViewpoint(vp);
+    setShowViewpoints(false);
+  };
+
+  const handleDeleteViewpoint = (id: string) => {
+    const eng = engineRef.current;
+    if (!eng) return;
+    const next = viewpoints.filter((v) => v.id !== id);
+    setViewpoints(next);
+    persistSavedViewpoints(eng.world.seed, next);
+  };
+
+  const handleReturnPreviousView = () => {
+    if (!sceneRef.current?.returnToPreviousViewpoint()) {
+      showToast('No previous viewpoint in history.');
+    }
+    setShowViewpoints(false);
+  };
+
   const handleLoadSlot = async (slotId: string) => {
     const loaded = await loadWorldFromSlot(slotId);
     if (!loaded || !engineRef.current || !sceneRef.current) {
@@ -300,6 +535,8 @@ export default function App() {
       return;
     }
     engineRef.current.importSaveData(loaded);
+    seedHistoryCursor(engineRef.current.history.events);
+    setViewpoints(loadSavedViewpoints(engineRef.current.world.seed));
     sceneRef.current.rebuildAllVisuals();
     sceneRef.current.applySettings();
     sceneRef.current.resetCameraToCamp();
@@ -325,6 +562,8 @@ export default function App() {
     const mgr = sceneRef.current;
     if (!eng || !mgr) return;
     eng.resetWithNewSeed(seed);
+    seedHistoryCursor(eng.history.events);
+    setViewpoints(loadSavedViewpoints(eng.world.seed));
     mgr.rebuildAllVisuals();
     mgr.resetCameraToCamp();
     const data = eng.exportSaveData('autosave', 'Autosave');
@@ -386,7 +625,7 @@ export default function App() {
   void hudTick;
 
   return (
-    <div className="relative w-full h-full overflow-hidden bg-[#0d1115]">
+    <div ref={appRootRef} className="relative w-full h-full overflow-hidden bg-[#0d1115]">
       {/* Dedicated isolated WebGL canvas host */}
       <div ref={canvasHostRef} className="w-full h-full" />
 
@@ -409,7 +648,7 @@ export default function App() {
 
       {/* Top Minimal HUD Bar */}
       {uiReady && eng && diag && (
-        <header className="pointer-events-none fixed top-0 inset-x-0 z-20 p-3 flex flex-wrap items-center justify-between gap-2">
+        <header className="pointer-events-none fixed top-0 inset-x-0 z-20 p-3 safe-top safe-x flex flex-wrap items-center justify-between gap-2">
           {/* World & Civilization Summary (Zero-Pill clean unboxed metadata) */}
           <div className="pointer-events-auto flex items-center gap-3 px-3.5 py-2 rounded-lg bg-[#11161be6] border border-white/12 text-xs">
             <span className="font-semibold tracking-tight text-white whitespace-nowrap">
@@ -468,15 +707,43 @@ export default function App() {
                 <button
                   key={spd}
                   onClick={() => handleSpeedChange(spd)}
-                  className={`px-2 py-1 rounded text-xs font-mono-num transition-colors whitespace-nowrap ${
+                  className={`px-1.5 sm:px-2 py-1 rounded text-xs font-mono-num transition-colors whitespace-nowrap ${
                     !paused && simSpeed === spd
                       ? 'bg-emerald-600 text-white font-medium'
                       : 'text-slate-300 hover:bg-white/10 hover:text-white'
                   }`}
                 >
-                  {spd}x
+                  {spd}×
                 </button>
               ))}
+              <select
+                aria-label="Fast-forward simulation speed"
+                value={simSpeed >= 16 ? simSpeed : ''}
+                onChange={(e) => {
+                  const v = Number(e.target.value) as SimSpeed;
+                  if (v > 0) handleSpeedChange(v);
+                }}
+                className={`ml-0.5 px-1.5 py-1 rounded text-xs font-mono-num border transition-colors focus:outline-none ${
+                  !paused && simSpeed >= 16
+                    ? 'bg-amber-600/30 border-amber-400/50 text-amber-200 font-medium'
+                    : 'bg-white/6 border-white/10 text-slate-300 hover:bg-white/12'
+                }`}
+              >
+                <option value="" className="bg-[#11161b] text-slate-300">Fast…</option>
+                <option value={16} className="bg-[#11161b] text-slate-100">16×</option>
+                <option value={32} className="bg-[#11161b] text-slate-100">32×</option>
+                <option value={64} className="bg-[#11161b] text-slate-100">64×</option>
+                <option value={128} className="bg-[#11161b] text-slate-100">128×</option>
+                <option value={256} className="bg-[#11161b] text-amber-200">256× (exp)</option>
+              </select>
+              {!paused && diag.achievedSpeed < simSpeed * 0.85 && (
+                <span
+                  title={`Requested ${simSpeed}×, hardware currently achieving ${diag.achievedSpeed}× (${diag.simTps} TPS)`}
+                  className="hidden md:inline pl-1.5 text-[10px] font-mono-num text-amber-300 whitespace-nowrap"
+                >
+                  ach {diag.achievedSpeed}×
+                </span>
+              )}
             </div>
 
             <button
@@ -503,6 +770,20 @@ export default function App() {
             >
               <Activity className="w-3.5 h-3.5" />
               <span className="hidden lg:inline">Diagnostics</span>
+            </button>
+
+            <button
+              onClick={handleToggleFullscreenLandscape}
+              aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen landscape'}
+              title={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen landscape'}
+              className={`px-2 py-1.5 rounded text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                isFullscreen
+                  ? 'bg-emerald-600/25 text-emerald-200 border border-emerald-500/35'
+                  : 'text-slate-300 hover:bg-white/10 hover:text-white'
+              }`}
+            >
+              {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+              <span className="hidden xl:inline">{isFullscreen ? 'Exit Full' : 'Fullscreen'}</span>
             </button>
 
             <button
@@ -554,7 +835,16 @@ export default function App() {
           {!selectedInhabitant && selectedBlock && (
             <MaterialInspector
               block={selectedBlock}
-              stockpile={eng.stockpiles[0] ?? null}
+              stockpile={
+                eng.stockpiles.find(
+                  (s) =>
+                    s.position.x === selectedBlock.x &&
+                    s.position.y === selectedBlock.y &&
+                    s.position.z === selectedBlock.z
+                ) ??
+                eng.stockpiles[0] ??
+                null
+              }
               property={selectedProperty}
               ownerHouseholdName={selectedPropertyOwner}
               occupantNames={selectedPropertyOccupants}
@@ -565,6 +855,7 @@ export default function App() {
           {!selectedInhabitant && !selectedBlock && showDiagnostics && (
             <DiagnosticsPanel
               fps={fps}
+              telemetry={telemetry}
               isSoftwareGl={sceneRef.current?.isSoftwareGl ?? false}
               diagnostics={diag}
               onRunSelfTests={() => eng.runAcceptanceSelfTests()}
@@ -574,6 +865,79 @@ export default function App() {
         </aside>
       )}
 
+      {/* Strategic Overview 2D Clan Markers & Controls */}
+      {uiReady && eng && cameraMode === 'overview' && (
+        <StrategicOverviewOverlay
+          markers={overviewMarkers}
+          hasPreviousView={sceneRef.current?.hasPreviousViewpoint() ?? false}
+          onSelectClan={handleFocusClan}
+          onReturnPrevious={handleReturnPreviousView}
+          onExitOverview={() => sceneRef.current?.setCameraMode('orbit')}
+        />
+      )}
+
+      {/* Free-Flight Contextual Control Hint */}
+      {uiReady && cameraMode === 'freefly' && (
+        <div className="fixed top-16 left-3 z-20 safe-x px-3 py-1.5 rounded-lg bg-[#11161be8] border border-white/14 text-[11px] text-slate-200 flex items-center gap-2.5 shadow-lg">
+          <span className="font-medium text-emerald-300">Free-Flight</span>
+          <span className="text-slate-400 hidden sm:inline">WASD move · Q/E down/up · Shift boost · Drag look</span>
+          <button
+            onClick={() => sceneRef.current?.setFreeFlyLookActive(!freeFlyLookActive)}
+            className={`px-2 py-0.5 rounded text-[11px] font-medium flex items-center gap-1 transition-colors ${
+              freeFlyLookActive
+                ? 'bg-emerald-600 text-white'
+                : 'bg-white/10 hover:bg-white/16 text-slate-200'
+            }`}
+          >
+            <Eye className="w-3 h-3" />
+            <span>{freeFlyLookActive ? 'Look Active (Esc)' : 'Mouse Look'}</span>
+          </button>
+        </div>
+      )}
+
+      {/* Deduplicated Civilization Event Notices (Births, Deaths, First Contact, Landmarks) */}
+      {uiReady && eventNotices.length > 0 && cameraMode !== 'overview' && (
+        <div className="fixed top-28 left-3 z-20 safe-x flex flex-col gap-1.5 max-w-[290px]">
+          {eventNotices.map((n) => (
+            <div
+              key={n.id}
+              className="px-3 py-2 rounded-lg bg-[#11161bf0] border border-white/14 shadow-xl flex items-center justify-between gap-2 text-xs"
+            >
+              <button
+                onClick={() => {
+                  if (n.agentId) handleFocusInhabitant(n.agentId);
+                  else if (n.clanId) handleFocusClan(n.clanId);
+                  else if (n.location) handleFocusPoint(n.location.x, n.location.y, n.location.z);
+                  setEventNotices((prev) => prev.filter((p) => p.id !== n.id));
+                }}
+                className="text-left min-w-0 flex-1 hover:text-emerald-300 transition-colors"
+              >
+                <div className="text-[10px] uppercase tracking-wide text-slate-400">{n.category}</div>
+                <div className="font-medium text-slate-100 truncate">{n.title}</div>
+              </button>
+              <button
+                onClick={() => setEventNotices((prev) => prev.filter((p) => p.id !== n.id))}
+                aria-label="Dismiss notification"
+                className="p-1 text-slate-500 hover:text-white shrink-0"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Mobile & Touch Flight/Orbit Controls */}
+      {uiReady && launchDismissed && (
+        <MobileTouchControls
+          visible={showTouchControls}
+          cameraMode={cameraMode}
+          onMoveInput={(f, r, u) => sceneRef.current?.setVirtualMoveInput(f, r, u)}
+          onLookDelta={(dx, dy) => sceneRef.current?.applyVirtualLookDelta(dx, dy)}
+          onHide={() => setShowTouchControls(false)}
+        />
+      )}
+
       {/* Transient Toast Notice */}
       {toast && (
         <div className="fixed top-16 left-1/2 -translate-x-1/2 z-40 px-4 py-2 rounded-lg bg-[#11161bf2] border border-emerald-500/35 text-xs text-emerald-200 shadow-lg">
@@ -581,11 +945,30 @@ export default function App() {
         </div>
       )}
 
+      {/* Saved Viewpoints Popover */}
+      {uiReady && showViewpoints && (
+        <div className="fixed bottom-32 left-1/2 -translate-x-1/2 z-30">
+          <ViewpointsPopover
+            viewpoints={viewpoints}
+            hasPreviousView={sceneRef.current?.hasPreviousViewpoint() ?? false}
+            onSaveCurrent={handleSaveViewpoint}
+            onJumpTo={handleJumpViewpoint}
+            onDelete={handleDeleteViewpoint}
+            onReturnPrevious={handleReturnPreviousView}
+            onOpenOverview={() => {
+              sceneRef.current?.setCameraMode('overview');
+              setShowViewpoints(false);
+            }}
+            onClose={() => setShowViewpoints(false)}
+          />
+        </div>
+      )}
+
       {/* Unified Collapsible Bottom Observer & Benefactor Dock */}
       {uiReady && eng && (
         <div
-          className={`fixed left-1/2 -translate-x-1/2 z-20 flex flex-col items-center max-w-[min(960px,95vw)] transition-transform duration-200 ${
-            dockCollapsed ? 'bottom-0 translate-y-[calc(100%-32px)]' : 'bottom-3 translate-y-0'
+          className={`fixed left-1/2 -translate-x-1/2 z-20 flex flex-col items-center max-w-[min(1020px,96vw)] transition-transform duration-200 ${
+            dockCollapsed ? 'bottom-0 translate-y-[calc(100%-32px)]' : 'safe-bottom translate-y-0'
           }`}
         >
           {/* Collapse / Expand Handle */}
@@ -599,22 +982,56 @@ export default function App() {
 
           {/* Dock Panel */}
           <div className="w-full px-3 py-2.5 rounded-lg bg-[#11161be8] border border-white/12 shadow-2xl space-y-2">
-            {/* Row 1: Observer Navigation, Atlas Shortcuts, Territory Overlay & Benefactor Care Package */}
+            {/* Row 1: Camera Modes, Viewpoints, Atlas Shortcuts, Territory Overlay & Benefactor Care Package */}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 overflow-x-auto">
+                {/* Camera Mode Switcher: Orbit / Free-Fly / Overview */}
+                <div className="flex items-center gap-0.5 p-0.5 rounded-md bg-white/5 border border-white/10 shrink-0">
+                  <button
+                    onClick={() => sceneRef.current?.setCameraMode('orbit')}
+                    title="Orbit & Focus camera"
+                    className={`px-2 py-1 rounded text-xs font-medium flex items-center gap-1 transition-colors whitespace-nowrap ${
+                      cameraMode === 'orbit' ? 'bg-emerald-600 text-white' : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    <Orbit className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Orbit</span>
+                  </button>
+                  <button
+                    onClick={() => sceneRef.current?.setCameraMode('freefly')}
+                    title="True 3D Free-Flight camera (WASD + Q/E + Shift)"
+                    className={`px-2 py-1 rounded text-xs font-medium flex items-center gap-1 transition-colors whitespace-nowrap ${
+                      cameraMode === 'freefly' ? 'bg-emerald-600 text-white' : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    <Navigation className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Free-Fly</span>
+                  </button>
+                  <button
+                    onClick={() => sceneRef.current?.setCameraMode('overview')}
+                    title="High-altitude strategic overview of all territories"
+                    className={`px-2 py-1 rounded text-xs font-medium flex items-center gap-1 transition-colors whitespace-nowrap ${
+                      cameraMode === 'overview' ? 'bg-sky-600 text-white' : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    <Globe className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Overview</span>
+                  </button>
+                </div>
+
                 <button
                   onClick={() => openAtlas('population')}
                   className="px-2.5 py-1.5 rounded-md bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/30 text-emerald-200 text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
                 >
                   <BookOpen className="w-3.5 h-3.5" />
-                  <span>Civilization Atlas</span>
+                  <span>Atlas</span>
                 </button>
                 <button
                   onClick={() => openAtlas('genealogy')}
                   className="px-2.5 py-1.5 rounded-md bg-white/6 hover:bg-white/12 text-slate-200 text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
                 >
                   <GitFork className="w-3.5 h-3.5" />
-                  <span>Genealogy</span>
+                  <span className="hidden md:inline">Genealogy</span>
                 </button>
                 <button
                   onClick={handleToggleTerritories}
@@ -625,7 +1042,7 @@ export default function App() {
                   }`}
                 >
                   <Map className="w-3.5 h-3.5" />
-                  <span>Territories</span>
+                  <span className="hidden md:inline">Territories</span>
                 </button>
                 <button
                   onClick={() => openAtlas('clans')}
@@ -633,18 +1050,55 @@ export default function App() {
                   className="px-2.5 py-1.5 rounded-md bg-amber-500/18 hover:bg-amber-500/28 border border-amber-400/30 text-amber-200 text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
                 >
                   <Gift className="w-3.5 h-3.5" />
-                  <span>Care Package</span>
+                  <span className="hidden lg:inline">Care Package</span>
                 </button>
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">
                 <button
+                  onClick={handleReturnPreviousView}
+                  disabled={!(sceneRef.current?.hasPreviousViewpoint() ?? false)}
+                  title="Return to previous viewpoint"
+                  className={`px-2 py-1.5 rounded-md text-xs font-medium flex items-center gap-1 transition-colors whitespace-nowrap ${
+                    sceneRef.current?.hasPreviousViewpoint()
+                      ? 'bg-white/6 hover:bg-white/12 text-slate-200'
+                      : 'bg-white/3 text-slate-500 cursor-not-allowed'
+                  }`}
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span className="hidden xl:inline">Back</span>
+                </button>
+                <button
+                  onClick={() => setShowViewpoints((v) => !v)}
+                  title="Saved viewpoints"
+                  className={`px-2.5 py-1.5 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                    showViewpoints
+                      ? 'bg-emerald-600/30 text-emerald-200 border border-emerald-400/40'
+                      : 'bg-white/6 hover:bg-white/12 text-slate-200'
+                  }`}
+                >
+                  <Bookmark className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Views</span>
+                </button>
+                <button
+                  onClick={() => setShowTouchControls((v) => !v)}
+                  title="Toggle mobile / touch camera controls"
+                  className={`px-2 py-1.5 rounded-md text-xs font-medium flex items-center gap-1 transition-colors whitespace-nowrap ${
+                    showTouchControls
+                      ? 'bg-emerald-600/25 text-emerald-200 border border-emerald-400/35'
+                      : 'bg-white/6 hover:bg-white/12 text-slate-300'
+                  }`}
+                >
+                  <Gamepad2 className="w-3.5 h-3.5" />
+                  <span className="hidden xl:inline">Touch</span>
+                </button>
+                <button
                   onClick={() => sceneRef.current?.resetCameraToCamp()}
                   title="Center camera on founding settlement"
-                  className="px-2.5 py-1.5 rounded-md bg-white/6 hover:bg-white/12 text-slate-200 text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                  className="px-2 py-1.5 rounded-md bg-white/6 hover:bg-white/12 text-slate-200 text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap"
                 >
                   <Compass className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Camp</span>
+                  <span className="hidden lg:inline">Camp</span>
                 </button>
                 <button
                   onClick={handleQuickSave}
@@ -657,7 +1111,34 @@ export default function App() {
               </div>
             </div>
 
-            {/* Row 2: Scrollable Living Residents Strip */}
+            {/* Row 2: Scrollable Clan Regions Quick-Jump Strip */}
+            {eng.society.clans.length > 0 && (
+              <div className="pt-2 border-t border-white/10 flex items-center gap-1.5 overflow-x-auto">
+                <span className="text-[11px] text-slate-400 pr-1 whitespace-nowrap shrink-0 font-mono-num">
+                  Clans ({eng.society.clans.length}):
+                </span>
+                {eng.society.clans.map((clan) => {
+                  const livingCount = livingInhabitants.filter((a) => a.clanId === clan.id).length;
+                  return (
+                    <button
+                      key={clan.id}
+                      onClick={() => handleFocusClan(clan.id)}
+                      title={clan.regionName ? `${clan.name} — ${clan.regionName}` : clan.name}
+                      className="px-2.5 py-1 rounded text-xs flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 bg-white/5 text-slate-200 hover:bg-white/12 border border-transparent"
+                    >
+                      <span
+                        className="w-2 h-2 rounded-xs shrink-0"
+                        style={{ backgroundColor: clan.primaryHex }}
+                      />
+                      <span>{clan.name}</span>
+                      <span className="text-[11px] font-mono-num text-slate-400">{livingCount}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Row 3: Scrollable Living Residents Strip */}
             <div className="pt-2 border-t border-white/10 flex items-center gap-1.5 overflow-x-auto">
               <span className="text-[11px] text-slate-400 pr-1 whitespace-nowrap shrink-0 font-mono-num">
                 Living ({livingInhabitants.length}):
@@ -729,6 +1210,23 @@ export default function App() {
           onLoadSlot={handleLoadSlot}
           onDeleteSlot={handleDeleteSlot}
           onUpdateSettings={handleUpdateSettings}
+        />
+      )}
+      {/* Startup Fullscreen Locked-Landscape Entry Overlay */}
+      {uiReady && eng && !launchDismissed && (
+        <LaunchDisplayOverlay
+          seed={eng.world.seed}
+          isPortrait={isPortrait}
+          onEnterFullscreenLandscape={handleLaunchFullscreenLandscape}
+          onContinueWindowed={handleLaunchWindowed}
+        />
+      )}
+
+      {/* Portrait Guard Overlay when Landscape Lock is Active */}
+      {uiReady && launchDismissed && landscapeLocked && isPortrait && (
+        <PortraitLockOverlay
+          onRetryLock={handleLaunchFullscreenLandscape}
+          onUnlockPortrait={handleUnlockPortrait}
         />
       )}
     </div>

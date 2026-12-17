@@ -18,8 +18,66 @@ import { Inventory, createInventory, getTotalEdibleCount } from './inventory';
 import { DAYS_PER_YEAR, HistoryLog } from './history';
 import { createPRNG, hashSeedString } from './noise';
 
-export const POPULATION_SOFT_BUDGET = 42;
+export const POPULATION_SOFT_BUDGET = 72;
+export const HARD_POPULATION_SAFETY_CEILING = 120;
 export const GESTATION_DAYS = 3.2;
+
+export interface CarryingCapacityBreakdown {
+  total: number;
+  foodSupport: number;
+  housingSupport: number;
+  territorySupport: number;
+  healthFactor: number;
+  waterFactor: number;
+  hardCeiling: number;
+}
+
+/**
+ * Computes realistic dynamic carrying capacity from actual world food supplies,
+ * edible flora ecology, built housing beds, settlement territory/markets, and living health/hydration.
+ * Bounded by HARD_POPULATION_SAFETY_CEILING for runtime safety.
+ */
+export function computeDynamicCarryingCapacity(params: {
+  worldFood: number;
+  trackedEdiblePlants: number;
+  totalHousingCapacity: number;
+  clansCount: number;
+  marketsCount: number;
+  stockpilesCount: number;
+  avgHealth: number;
+  avgHydration: number;
+}): CarryingCapacityBreakdown {
+  const {
+    worldFood,
+    trackedEdiblePlants,
+    totalHousingCapacity,
+    clansCount,
+    marketsCount,
+    stockpilesCount,
+    avgHealth,
+    avgHydration,
+  } = params;
+
+  const foodSupport = Math.round(14 + worldFood * 0.42 + trackedEdiblePlants * 0.32);
+  const housingSupport = Math.round(Math.max(12, clansCount * 4 + totalHousingCapacity * 1.35));
+  const territorySupport = Math.round(Math.max(18, clansCount * 9 + marketsCount * 8 + stockpilesCount * 3));
+  const healthFactor = Number(Math.max(0.65, Math.min(1.15, 0.65 + (avgHealth / 100) * 0.5)).toFixed(2));
+  const waterFactor = Number(Math.max(0.7, Math.min(1.1, 0.7 + (avgHydration / 100) * 0.4)).toFixed(2));
+
+  const infrastructureSupport = housingSupport * 0.58 + territorySupport * 0.62;
+  const rawTotal = Math.min(foodSupport, infrastructureSupport) * healthFactor * waterFactor;
+  const total = Math.max(18, Math.min(HARD_POPULATION_SAFETY_CEILING, Math.round(rawTotal)));
+
+  return {
+    total,
+    foodSupport,
+    housingSupport,
+    territorySupport,
+    healthFactor,
+    waterFactor,
+    hardCeiling: HARD_POPULATION_SAFETY_CEILING,
+  };
+}
 
 export type ClanAmbition = 'prosperity' | 'security' | 'knowledge' | 'growth';
 
@@ -63,6 +121,8 @@ export interface Clan {
   secondaryHex: string;
   foundedDay: number;
   originStory: string;
+  regionName?: string;
+  biome?: string;
   foundingLineageIds: string[];
   leaderId: string | null;
   householdIds: string[];
@@ -71,6 +131,8 @@ export interface Clan {
   /** Territory derived strictly from actual owned homes & member activity */
   territoryCenter: { x: number; z: number };
   territoryRadius: number;
+  /** Clan IDs organically discovered via exploration / physical proximity */
+  discoveredClanIds: string[];
   relations: Record<string, ClanRelation>;
   carePackagesReceived: number;
 }
@@ -176,7 +238,7 @@ export class SocietySystem {
 
   /**
    * Initializes individual starter households for unassigned founders so economic accounting
-   * starts cleanly with zero forced clans.
+   * starts cleanly (used for legacy single-valley saves).
    */
   public initializeForFounders(inhabitants: Inhabitant[], day: number, history: HistoryLog): void {
     for (const agent of inhabitants) {
@@ -185,6 +247,107 @@ export class SocietySystem {
         agent.householdId = hh.id;
       }
     }
+  }
+
+  /**
+   * Initializes the 6 geographically separated founding clans (1 female + 1 male founder each)
+   * with zero initial cross-clan knowledge, zero inter-clan diplomacy, and individual
+   * Day-1 founding chronicle records.
+   */
+  public initializeSixFoundingClans(
+    pairGroups: Array<{
+      region: { id: string; name: string; biome: string; x: number; z: number; description: string };
+      clanName: string;
+      emblem: ClanEmblemId;
+      primaryHex: string;
+      secondaryHex: string;
+      female: Inhabitant;
+      male: Inhabitant;
+    }>,
+    day: number,
+    history: HistoryLog
+  ): Clan[] {
+    const created: Clan[] = [];
+
+    for (const group of pairGroups) {
+      const { region, female, male } = group;
+      const members = [female, male];
+
+      // Bond the founding pair (they start together in their homeland)
+      female.partnerId = male.id;
+      male.partnerId = female.id;
+
+      // Determine leader & ambition from the founders' actual traits
+      const leader =
+        female.personality.sociability + female.personality.diligence >=
+        male.personality.sociability + male.personality.diligence
+          ? female
+          : male;
+      const avgCuriosity = (female.personality.curiosity + male.personality.curiosity) * 0.5;
+      const avgDiligence = (female.personality.diligence + male.personality.diligence) * 0.5;
+      const avgCaution = (female.personality.caution + male.personality.caution) * 0.5;
+      const ambition: ClanAmbition =
+        avgCuriosity > 0.76
+          ? 'knowledge'
+          : avgCaution > 0.72
+          ? 'security'
+          : avgDiligence > 0.78
+          ? 'prosperity'
+          : 'growth';
+
+      const clanId = `clan_${this.nextClanSeq++}`;
+      const clan: Clan = {
+        id: clanId,
+        name: group.clanName,
+        emblem: group.emblem,
+        primaryHex: group.primaryHex,
+        secondaryHex: group.secondaryHex,
+        foundedDay: day,
+        originStory: `Founded on Day ${day} in ${region.name} by ${female.name} and ${male.name}.`,
+        regionName: region.name,
+        biome: region.biome,
+        foundingLineageIds: [female.id, male.id],
+        leaderId: leader.id,
+        householdIds: [],
+        memberIds: [female.id, male.id],
+        ambition,
+        territoryCenter: { x: region.x, z: region.z },
+        territoryRadius: 14,
+        // STRICT ISOLATION: Clans start unaware of any other clan until physical First Contact
+        discoveredClanIds: [],
+        relations: {},
+        carePackagesReceived: 0,
+      };
+
+      female.clanId = clanId;
+      male.clanId = clanId;
+      this.clans.push(clan);
+
+      // Create the founding family household linked to this clan
+      const hh = this.createHousehold(members, day, history, false, 0);
+      hh.name = `${extractSurname(female.name)}-${extractSurname(male.name)} Family`;
+      hh.clanId = clanId;
+      if (!clan.householdIds.includes(hh.id)) {
+        clan.householdIds.push(hh.id);
+      }
+
+      history.record({
+        tick: 0,
+        day,
+        category: 'clan',
+        title: `${clan.name} Founded in ${region.name}`,
+        description: `${female.name} and ${male.name} established ${clan.name} in the ${region.name} (${region.description})`,
+        involvedAgentIds: [female.id, male.id],
+        householdId: hh.id,
+        clanId: clan.id,
+        location: { x: Math.round(region.x), y: Math.round(female.y), z: Math.round(region.z) },
+        landmark: true,
+      });
+
+      created.push(clan);
+    }
+
+    return created;
   }
 
   public getHousehold(id: string | null): Household | undefined {
@@ -294,6 +457,7 @@ export class SocietySystem {
     getGroundY: (x: number, z: number) => number;
     getHouseholdHousingScore: (hhId: string) => { hasHome: boolean; spareCapacity: number };
     getTotalWorldFood: () => number;
+    carryingCapacity?: number;
     onDeathTransferProperties: (deceased: Inhabitant, heirHouseholdId: string | null) => void;
     onBirthSpawned?: (child: Inhabitant) => void;
   }): void {
@@ -306,6 +470,7 @@ export class SocietySystem {
       getGroundY,
       getHouseholdHousingScore,
       getTotalWorldFood,
+      carryingCapacity,
       onDeathTransferProperties,
       onBirthSpawned,
     } = params;
@@ -450,10 +615,15 @@ export class SocietySystem {
       }
     }
 
-    // 3. Family planning & conception (bounded by health, food, space, and soft budget)
+    // 3. Family planning & conception (governed by dynamic carrying capacity, food, housing, and hard technical ceiling)
     const livingCount = inhabitants.filter((a) => a.alive).length;
     const worldFood = getTotalWorldFood();
-    if (livingCount < POPULATION_SOFT_BUDGET && worldFood >= Math.max(4, livingCount * 0.7)) {
+    const effectiveCap = Math.min(
+      HARD_POPULATION_SAFETY_CEILING,
+      Math.max(18, Math.round(carryingCapacity ?? POPULATION_SOFT_BUDGET))
+    );
+    if (livingCount < effectiveCap && worldFood >= Math.max(4, livingCount * 0.65)) {
+      const crowdingFactor = Math.max(0.08, 1 - Math.pow(livingCount / Math.max(12, effectiveCap), 2));
       for (const mother of livingAdults) {
         if (
           mother.sex !== 'female' ||
@@ -495,6 +665,7 @@ export class SocietySystem {
           father.genetics.fertility *
           rel *
           stabilityBonus *
+          crowdingFactor *
           dtDays;
 
         if (this.rand() < conceptionProb) {
@@ -518,9 +689,84 @@ export class SocietySystem {
       }
     }
 
-    // 4. Natural Clan Emergence & Territory/Leadership Updates
+    // 4. Organic Inter-Clan First Contact, Natural Clan Emergence & Territory/Leadership Updates
+    this.evaluateInterClanDiscovery(inhabitants, dayCount, tick, history);
     this.evaluateClanEmergence(inhabitants, dayCount, tick, history);
     this.updateClanTerritoriesAndLeadership(inhabitants, dayCount, tick, history);
+  }
+
+  /**
+   * Organic First Contact: when living members of two previously unaware clans
+   * physically encounter each other (<= 22m) through exploration or migration,
+   * both clans discover one another, establish neutral diplomatic awareness,
+   * and record a landmark First Contact event in world history.
+   */
+  public evaluateInterClanDiscovery(
+    inhabitants: Inhabitant[],
+    day: number,
+    tick: number,
+    history: HistoryLog
+  ): void {
+    if (this.clans.length < 2) return;
+    const livingWithClan = inhabitants.filter((a) => a.alive && a.clanId);
+    const FIRST_CONTACT_RADIUS = 22;
+
+    for (let i = 0; i < livingWithClan.length; i++) {
+      const a = livingWithClan[i];
+      for (let j = i + 1; j < livingWithClan.length; j++) {
+        const b = livingWithClan[j];
+        if (a.clanId === b.clanId) continue;
+
+        const dist = Math.hypot(a.x - b.x, a.z - b.z);
+        if (dist > FIRST_CONTACT_RADIUS) continue;
+
+        const clanA = this.getClan(a.clanId);
+        const clanB = this.getClan(b.clanId);
+        if (!clanA || !clanB) continue;
+
+        if (!Array.isArray(clanA.discoveredClanIds)) clanA.discoveredClanIds = [];
+        if (!Array.isArray(clanB.discoveredClanIds)) clanB.discoveredClanIds = [];
+
+        if (clanA.discoveredClanIds.includes(clanB.id)) continue;
+
+        // Record mutual organic First Contact
+        clanA.discoveredClanIds.push(clanB.id);
+        if (!clanB.discoveredClanIds.includes(clanA.id)) {
+          clanB.discoveredClanIds.push(clanA.id);
+        }
+
+        if (!clanA.relations[clanB.id]) {
+          clanA.relations[clanB.id] = { affinity: 0.15, status: 'neutral', tradeCount: 0 };
+        }
+        if (!clanB.relations[clanA.id]) {
+          clanB.relations[clanA.id] = { affinity: 0.15, status: 'neutral', tradeCount: 0 };
+        }
+
+        // Establish initial personal acquaintance between the encountering scouts/residents
+        if (!a.relationships[b.id]) {
+          a.relationships[b.id] = { affinity: 0.45, sharedDiscoveries: 1 };
+        }
+        if (!b.relationships[a.id]) {
+          b.relationships[a.id] = { affinity: 0.45, sharedDiscoveries: 1 };
+        }
+
+        history.record({
+          tick,
+          day,
+          category: 'clan',
+          title: `First Contact: ${clanA.name} & ${clanB.name}`,
+          description: `${a.name} (${clanA.name}) encountered ${b.name} (${clanB.name}) in the wilderness, bringing the two clans into awareness of one another.`,
+          involvedAgentIds: [a.id, b.id],
+          clanId: clanA.id,
+          location: {
+            x: Math.round((a.x + b.x) * 0.5),
+            y: Math.round((a.y + b.y) * 0.5),
+            z: Math.round((a.z + b.z) * 0.5),
+          },
+          landmark: true,
+        });
+      }
+    }
   }
 
   private updateDevelopmentalBody(agent: Inhabitant): void {
@@ -917,9 +1163,16 @@ export class SocietySystem {
         (child.motherId && child.motherId !== deceased.id && inhabitants.find((a) => a.id === child.motherId)?.alive) ||
         (child.fatherId && child.fatherId !== deceased.id && inhabitants.find((a) => a.id === child.fatherId)?.alive);
       if (!otherParentAlive) {
-        const caretaker = inhabitants.find(
-          (a) => a.alive && a.ageYears >= 16 && a.id !== deceased.id
-        );
+        const caretaker =
+          inhabitants.find(
+            (a) =>
+              a.alive &&
+              a.ageYears >= 16 &&
+              a.id !== deceased.id &&
+              a.clanId &&
+              a.clanId === child.clanId
+          ) ??
+          inhabitants.find((a) => a.alive && a.ageYears >= 16 && a.id !== deceased.id);
         if (caretaker && caretaker.householdId) {
           const targetHh = this.getHousehold(caretaker.householdId);
           if (targetHh) {
@@ -1074,14 +1327,24 @@ export class SocietySystem {
       ambition,
       territoryCenter: { x: Number(cx.toFixed(1)), z: Number(cz.toFixed(1)) },
       territoryRadius: 12,
+      discoveredClanIds: [],
       relations: {},
       carePackagesReceived: 0,
     };
 
-    // Initialize diplomatic relations with existing clans
+    // Initialize diplomatic relations ONLY with nearby existing clans (within 48m)
     for (const other of this.clans) {
-      clan.relations[other.id] = { affinity: 0.25, status: 'friendly', tradeCount: 0 };
-      other.relations[clan.id] = { affinity: 0.25, status: 'friendly', tradeCount: 0 };
+      const d = Math.hypot(
+        other.territoryCenter.x - clan.territoryCenter.x,
+        other.territoryCenter.z - clan.territoryCenter.z
+      );
+      if (d <= 48) {
+        clan.discoveredClanIds.push(other.id);
+        if (!Array.isArray(other.discoveredClanIds)) other.discoveredClanIds = [];
+        if (!other.discoveredClanIds.includes(clan.id)) other.discoveredClanIds.push(clan.id);
+        clan.relations[other.id] = { affinity: 0.25, status: 'friendly', tradeCount: 0 };
+        other.relations[clan.id] = { affinity: 0.25, status: 'friendly', tradeCount: 0 };
+      }
     }
 
     for (const hh of households) {
@@ -1218,7 +1481,12 @@ export class SocietySystem {
       return;
     }
     this.households = JSON.parse(JSON.stringify(data.households ?? []));
-    this.clans = JSON.parse(JSON.stringify(data.clans ?? []));
+    this.clans = JSON.parse(JSON.stringify(data.clans ?? [])).map((c: Clan) => ({
+      ...c,
+      discoveredClanIds: Array.isArray(c.discoveredClanIds)
+        ? c.discoveredClanIds
+        : Object.keys(c.relations ?? {}),
+    }));
     this.nextChildSeq = Number(data.nextChildSeq ?? 1);
     this.nextHouseholdSeq = Number(data.nextHouseholdSeq ?? this.households.length + 1);
     this.nextClanSeq = Number(data.nextClanSeq ?? this.clans.length + 1);

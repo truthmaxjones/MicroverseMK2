@@ -1,0 +1,265 @@
+MICROVERSE MK2 — UPDATE 1 OF 5
+OPERATIONS B + C
+OBSERVER EXPERIENCE, SIMULATION CONTROL, PERFORMANCE & PHYSICAL WORLD
+
+PROJECT GOAL
+Implement only Operations B and C in this update. The five planned bundles are:
+1. B+C: Observer controls, simulation speed, performance, physical world
+2. D+E: Family life, housing, agriculture, ecology, animals
+3. F+G: Fire, material processing, tools, invention, engineering
+4. H+I: Economy, society, government, diplomacy, medicine
+5. J+K: Electricity, advanced industry, spaceflight, lunar civilization
+
+Do not begin Updates 2–5.
+
+============================================================
+1. INSPECT FIRST — DO NOT REBUILD
+============================================================
+
+Before editing:
+- Inspect the actual current source, architecture, simulation engine, render loop, camera, chunk streaming, physics/collision, structural support, persistence, UI, and tests.
+- Establish a baseline by running the production build, TypeScript checks, and existing tests. Record pre-existing failures.
+- Confirm current simulation tick rate, speed controls, population cap, camera modes, and performance metrics from code, not assumptions.
+- Preserve the existing Operation A foundation: exactly 12 original founders, six male/female pairs, six geographically separated founding clans, six starting regions, independent development, genealogy, history, and legacy-save compatibility.
+- Extend existing systems instead of duplicating or replacing them.
+- Make changes in stages and test after each stage.
+- Do not fake incomplete features or claim untested work is complete.
+- Do not push, merge, or publish unless explicitly authorized and Git access is actually available.
+
+============================================================
+2. OPERATION B — OBSERVER EXPERIENCE
+============================================================
+
+A. TRUE 3D FREE-FLIGHT CAMERA
+Upgrade the existing orbit/pan/focus camera into a proper 3D observer camera while preserving useful existing modes.
+- Move forward/backward/left/right and ascend/descend in 3D.
+- Smooth acceleration/deceleration and configurable movement speeds.
+- Desktop defaults: WASD movement, Q/E descend/ascend, mouse look while look mode is active, Shift temporary speed boost, Escape exits look mode or closes the active camera interaction.
+- Add intuitive mobile touch movement and look controls, including vertical movement.
+- Provide a clear switch between free-flight and orbit/focus inspection.
+- Camera must cross chunk boundaries, terrain, and distant regions reliably.
+- Use delta-time movement and clamp extreme frame deltas.
+- Camera behavior must not become unstable when simulation speed changes.
+
+B. STRATEGIC OVERVIEW
+- Add a high-altitude overview showing all six founding territories and their markers/boundaries.
+- Make all six clans and known settlements selectable.
+- Show clan name, population, and discovery/contact status when supported by actual data.
+- Add quick navigation to every clan.
+- Player-level overview knowledge must not leak into inhabitant knowledge: inhabitants still discover other clans organically.
+- Keep discovered and undiscovered relationships clearly distinguished where displayed.
+
+C. SAVED VIEWPOINTS
+- Save and name current camera viewpoints.
+- Revisit saved viewpoints.
+- Return to previous viewpoint and strategic overview.
+- Preserve existing clan, household, and individual focus functions.
+- Ensure destination chunks load correctly before or during camera travel.
+
+D. MOBILE, LANDSCAPE, FULLSCREEN
+- Make all HUD panels and controls usable in landscape on small screens.
+- Respect safe-area insets.
+- Add touch-friendly observer movement/look/ascend/descend controls; allow controls to be hidden or minimized.
+- Add fullscreen toggle where supported and keep its state accurate.
+- Add landscape guidance or orientation lock only where browser/device support permits. Gracefully handle unsupported orientation locking.
+- Handle resize, orientation changes, fullscreen entry/exit, and mobile browser chrome changes.
+- Do not make portrait mode crash or trap the user.
+
+E. SIMULATION SPEED / FAST-FORWARD
+Provide selectable speeds:
+0.5×, 1×, 2×, 4×, 8×, 16×, 32×, 64×, 128×, and 256× experimental.
+
+These are requested speed targets, not guaranteed sustained performance on every device. Show requested and achieved speed honestly, and degrade gracefully when hardware cannot sustain the target.
+
+Correctness is mandatory:
+- Do not merely multiply ages or calendar dates.
+- Do not skip births, pregnancies, aging, hunger, thirst, sleep, illness, deaths, construction, agriculture, markets, exploration, discoveries, or first contact.
+- Preserve causal ordering and event generation.
+- Keep simulation time separate from render time.
+- Preserve fixed-timestep behavior or use a rigorously validated equivalent.
+- Use bounded catch-up steps and a safe accumulator to avoid an unbounded spiral of death.
+- At high speeds, reduce render frequency or visual effects if needed, but do not silently skip simulation logic.
+- Pause/resume and autosave must remain reliable.
+- Show current speed and actual throughput.
+- Never pretend the simulation is achieving a speed it cannot sustain.
+
+F. POPULATION DASHBOARD
+Improve the existing Civilization Atlas or equivalent UI with actual simulation-backed data:
+- Total living population and population by clan.
+- Children, adolescents, adults, elders (use actual project age categories).
+- Pregnancies.
+- Births and deaths over selectable time windows.
+- Average age, household count, and housing occupancy.
+- Population trend over time.
+- Clan comparisons and generation information.
+- Recent births/deaths linked to individual/family records.
+- Notifications for births, deaths, first contact, and major settlement/population milestones.
+- Avoid duplicate or spam notifications; use the actual event history.
+
+Inspect the current population soft budget, reported in the Operation A summary as 72. Do not blindly remove safety limits. If safe and feasible, replace a rigid global cap with a preliminary dynamic carrying-capacity model based on food, water, housing, health, usable territory, and infrastructure. Otherwise document the current cap and provide a concrete technical plan for replacing it in a later update. Never cause uncontrolled population growth merely to demonstrate births.
+
+G. PERFORMANCE DIAGNOSTICS
+Add real measurements:
+- FPS and frame-time p50/p95/p99.
+- Simulation ticks per second.
+- Requested versus achieved simulation speed.
+- Loaded/active chunk counts.
+- Active inhabitants/entities.
+- Chunk mesh build/update timing where practical.
+- Memory indicators only if reliably measurable.
+
+Optimize rendering for six separated regions:
+- Prioritize nearby and visible destination chunks.
+- Use distance-tiered mesh/shadow update and culling.
+- Avoid unnecessary distant mesh rebuilds.
+- Ensure clan quick-jumps load destination chunks.
+- Rendering culling must never stop distant inhabitants from receiving correct simulation updates.
+- Avoid severe pop-in or disappearing terrain.
+- Reuse existing quality/performance settings rather than creating redundant systems.
+
+============================================================
+3. OPERATION C — PHYSICAL WORLD & STRUCTURAL INTEGRITY
+============================================================
+
+Inspect and extend the existing gravity, collision, voxel, water, material, and structural systems. Do not create duplicate physics implementations.
+
+A. MATERIAL PROPERTIES
+Create or strengthen a centralized, data-driven material-property model. Relevant properties may include density/mass, hardness, durability, friction, support strength, load capacity, water permeability/absorption, and future-ready flammability/thermal properties.
+- Properties must have real simulation consequences.
+- Avoid unused decorative stats.
+- Preserve existing material IDs and old-save meanings.
+- Do not implement the full fire/thermal system here; that belongs to Operation F.
+
+B. GRAVITY, COLLISION, MOVEMENT
+Verify and improve:
+- Stable gravity for inhabitants and applicable physical entities.
+- Ground detection, slopes, collision, fall/impact behavior.
+- No persistent penetration, jitter, floating, or falling through terrain.
+- Consistency across chunk boundaries.
+- Walking, jumping, and climbing where supported.
+- Inhabitants should use constructed stairs, ramps, ladders, and bridges when available.
+- Do not grant impossible movement to bypass obstacles.
+- Physics must remain stable at variable render rates and accelerated simulation speeds.
+
+C. STRUCTURAL SUPPORT
+Structures must have valid support paths to ground or another stable support.
+- Unsupported blocks/building components should not float indefinitely.
+- Roofs, walls, bridges, platforms, stairs, and similar structures should respect material/geometry support limits.
+- Supported structures must not collapse due to chunk load order.
+- Chunk boundaries must not falsely create or remove support.
+- Use deterministic, efficient, localized dirty-region/connected-component updates where feasible.
+- Avoid full-world recalculation after every voxel change.
+- Prevent collapse cascades from causing runaway computation.
+- Preserve existing constructions and benefactor actions.
+
+D. NATURAL STRUCTURES
+- Trees must be rooted and supported.
+- Terrain must not generate unsupported floating formations except intentionally stable geological features such as valid overhangs/caves.
+- Do not destroy legitimate terrain features during validation.
+- Water/terrain interaction must remain stable.
+- Chunk load/unload must not change whether a structure is considered supported.
+
+E. NAVIGATION AND CONSTRUCTION
+- Pathfinding must recognize obstacles, elevation, walkable surfaces, stairs, ramps, ladders, and bridges.
+- Inhabitants must not routinely attempt impossible jumps or walk through solid geometry.
+- If a route is impossible, seek another route, construct a route if they have knowledge/materials, or select another goal.
+- Visual construction, collision, structural support, and navigation must agree. No decorative-only buildings.
+
+============================================================
+4. SAVE COMPATIBILITY — PROTECT OPERATION A
+============================================================
+
+- New games continue to start with exactly 12 founders across six separated founding clans.
+- Do not revert to the old six-founder single-valley design.
+- Do not fabricate people or rewrite existing family histories.
+- Preserve v1/v2 legacy migration and v3 six-clan saves, or implement deliberate versioned migration if necessary.
+- Preserve terrain, clans, stockpiles, household/property ownership, discoveries, genealogy, and chronicle entries.
+- Never silently reset a world.
+- Test save/load round trips after camera settings, speed changes, physics/material changes, and any new persisted data.
+- Keep camera preferences separate from canonical world state where appropriate.
+- A save after fast-forward must not contain missing or duplicated events.
+
+============================================================
+5. ACCEPTANCE TESTS
+============================================================
+
+Build/static:
+- Production build passes.
+- TypeScript checks pass.
+- Existing tests pass or pre-existing failures are documented.
+- No new browser console errors or unhandled exceptions.
+
+Operation B:
+1. Free-flight supports all three dimensions and stable look controls.
+2. Existing orbit/focus/individual/clan inspection still works.
+3. All six regions can be selected and reached.
+4. Overview is useful and does not leak player knowledge into inhabitant AI.
+5. Saved viewpoints can be created and revisited.
+6. Fullscreen/orientation behavior works where supported and degrades gracefully elsewhere.
+7. Mobile touch controls are usable and do not obscure essential UI.
+8. Speed controls show requested and achieved rates honestly.
+9. Fast-forward processes real births, deaths, aging, needs, construction, ecology, and discoveries.
+10. Dashboard values match simulation state.
+11. p50/p95/p99 diagnostics use actual measurements.
+12. Rendering optimization does not halt distant simulation.
+
+Operation C:
+1. Gravity/collision remain stable across chunks.
+2. Inhabitants do not routinely float, fall through terrain, or become stuck inside geometry.
+3. Supported and unsupported structures are correctly distinguished.
+4. Trees and natural structures remain rooted/supported.
+5. Structural updates are localized and performant.
+6. Pathfinding respects real obstacles and viable routes.
+7. Existing terrain/constructions remain intact.
+8. Fast simulation does not destabilize physics or corrupt state.
+
+Long-run tests:
+- Run multiple world seeds and multi-year simulations.
+- Confirm all six clans continue operating.
+- Population changes must arise from actual births/deaths/survival conditions.
+- First contact remains possible and correctly recorded.
+- Water, ecology, construction, and structural systems remain stable.
+- Check for resource/currency duplication or unexplained drift.
+- Measure simulated days/years per real minute at each tested speed.
+- Report CPU/render bottlenecks and achieved throughput honestly.
+
+Manual testing:
+If browser/device testing is available, test desktop keyboard/mouse, mobile touch, landscape/portrait transitions, fullscreen, camera travel between all six regions, save/load, normal-speed play, and fast-forward. If physical mobile testing is unavailable, say so explicitly.
+
+============================================================
+6. IMPLEMENTATION RULES
+============================================================
+
+- Work in the existing codebase and architecture.
+- Prefer focused maintainable modules.
+- Preserve deterministic behavior where expected.
+- Avoid expensive per-frame allocations and full-world scans.
+- Avoid new dependencies unless justified.
+- Every new control must work.
+- Every displayed metric must use real data.
+- No fake charts, placeholder camera controls, or decorative-only physics.
+- Do not claim completion based only on a successful build.
+- Clearly separate complete, partial, deferred, and untested work.
+
+============================================================
+7. FINAL REPORT
+============================================================
+
+Return a structured report containing:
+1. Baseline status before edits.
+2. Exact files changed and purpose.
+3. Operation B features completed.
+4. Operation C features completed.
+5. Partial/deferred features and reasons.
+6. Build, TypeScript, and test results.
+7. New tests and outcomes.
+8. Multi-seed/multi-year results.
+9. Actual throughput at each tested speed.
+10. FPS and p50/p95/p99 frame-time measurements.
+11. Save compatibility/migration results.
+12. Desktop/mobile manual testing performed or not performed.
+13. Known bugs, risks, and next steps.
+14. Git branch/commit/push status. If the workspace lacks Git metadata or remote access, state that plainly. Never claim a push occurred unless verified.
+
+SCOPE REMINDER
+Implement only Operations B and C. Do not begin D, E, F, G, H, I, J, or K. Build on the existing MICROVERSE MK2 project; do not rebuild it from scratch.

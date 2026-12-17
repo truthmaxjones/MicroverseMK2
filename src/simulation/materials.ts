@@ -35,6 +35,10 @@ export enum MaterialId {
   MARKET_STALL = 23,
   // Growing flora
   SAPLING = 24,
+  // Structural traversal & engineering components (Operation C)
+  TIMBER_STAIR = 25,
+  TIMBER_LADDER = 26,
+  TIMBER_BRIDGE = 27,
 }
 
 export type MaterialCategory = 'empty' | 'natural' | 'mineral' | 'biological' | 'fluid' | 'constructed';
@@ -77,6 +81,10 @@ export interface MaterialBehavior {
   drinkable: boolean;
   walkThrough: boolean;
   opaque: boolean;
+  /** True for vertical climbing surfaces such as constructed ladders */
+  climbable?: boolean;
+  /** True for constructed stairs, ramps, and bridges with reduced movement cost */
+  stepFriendly?: boolean;
 }
 
 export interface MaterialHarvest {
@@ -110,11 +118,17 @@ export interface MaterialDef {
   toughness: number;
   /** Structural load bearing strength (0 - 100) */
   structuralStrength: number;
+  /** Maximum horizontal unsupported span (in blocks) from a grounded support column */
+  loadCapacity: number;
+  /** Surface friction coefficient (0.15 - 0.95) governing physics drag & inhabitant traction */
+  friction: number;
+  /** Water permeability / absorption factor (0 - 1) */
+  waterPermeability: number;
   /** Durability / integrity points */
   durability: number;
   /** Thermal conductivity W/(m·K) */
   thermalConductivity: number;
-  /** Combustibility (0 - 1) */
+  /** Combustibility (0 - 1) — future-ready for Operation F fire/thermal systems */
   combustibility: number;
   /** Ambient baseline temperature °C */
   baseTemperatureC: number;
@@ -128,12 +142,59 @@ export interface MaterialDef {
   description: string;
 }
 
-function defineMaterial(
-  raw: Omit<MaterialDef, 'unitMassKg'>
-): MaterialDef {
+type RawMaterialInput = Omit<
+  MaterialDef,
+  'unitMassKg' | 'loadCapacity' | 'friction' | 'waterPermeability'
+> & {
+  loadCapacity?: number;
+  friction?: number;
+  waterPermeability?: number;
+};
+
+function deriveLoadCapacity(raw: RawMaterialInput): number {
+  if (raw.loadCapacity !== undefined) return raw.loadCapacity;
+  if (!raw.behavior.solid) return 0;
+  if (raw.behavior.gravityAffected) return 0;
+  if (raw.id === MaterialId.LEAVES) return 3;
+  if (raw.structuralStrength >= 90) return 5;
+  if (raw.structuralStrength >= 72) return 4;
+  if (raw.structuralStrength >= 55) return 3;
+  if (raw.structuralStrength >= 30) return 2;
+  return 1;
+}
+
+function deriveFriction(raw: RawMaterialInput): number {
+  if (raw.friction !== undefined) return raw.friction;
+  if (raw.behavior.fluid) return 0.2;
+  if (!raw.behavior.solid) return 0.55;
+  if (raw.id === MaterialId.SAND) return 0.58;
+  if (raw.id === MaterialId.CLAY) return 0.52;
+  if (raw.id === MaterialId.STONE_BRICK || raw.id === MaterialId.TIMBER_PLANK || raw.id === MaterialId.TIMBER_BRIDGE || raw.id === MaterialId.TIMBER_STAIR) {
+    return 0.88;
+  }
+  if (raw.category === 'mineral' || raw.id === MaterialId.STONE) return 0.82;
+  if (raw.category === 'constructed') return 0.85;
+  return 0.72;
+}
+
+function deriveWaterPermeability(raw: RawMaterialInput): number {
+  if (raw.waterPermeability !== undefined) return raw.waterPermeability;
+  if (raw.behavior.fluid) return 1.0;
+  if (raw.id === MaterialId.SAND) return 0.85;
+  if (raw.id === MaterialId.FERTILE_SOIL || raw.id === MaterialId.SOIL || raw.id === MaterialId.GRASS) return 0.65;
+  if (raw.id === MaterialId.CLAY) return 0.14;
+  if (raw.id === MaterialId.STONE || raw.id === MaterialId.STONE_BRICK || raw.category === 'mineral') return 0.04;
+  if (raw.id === MaterialId.WOOD || raw.id === MaterialId.TIMBER_PLANK) return 0.22;
+  return 0.35;
+}
+
+function defineMaterial(raw: RawMaterialInput): MaterialDef {
   return {
     ...raw,
     unitMassKg: Number((raw.density * raw.unitVolume).toFixed(3)),
+    loadCapacity: deriveLoadCapacity(raw),
+    friction: deriveFriction(raw),
+    waterPermeability: deriveWaterPermeability(raw),
   };
 }
 
@@ -1328,6 +1389,157 @@ export const MATERIALS: Record<MaterialId, MaterialDef> = {
     refinement: ['Allow to Mature into Hardwood Timber'],
     description: 'Germinated tree seedling growing toward canopy maturity.',
   }),
+
+  [MaterialId.TIMBER_STAIR]: defineMaterial({
+    id: MaterialId.TIMBER_STAIR,
+    key: 'timber_stair',
+    name: 'Timber Stair',
+    category: 'constructed',
+    composition: { Cellulose: 0.54, Lignin: 0.30, Hemicellulose: 0.12, H2O: 0.04 },
+    density: 640,
+    unitVolume: 0.005,
+    hardness: 3.1,
+    toughness: 6.4,
+    structuralStrength: 64,
+    loadCapacity: 3,
+    friction: 0.9,
+    durability: 68,
+    thermalConductivity: 0.12,
+    combustibility: 0.82,
+    baseTemperatureC: 17,
+    moisture: 0.14,
+    nutrition: null,
+    visual: {
+      hex: '#b38b5a',
+      roughness: 0.76,
+      metalness: 0,
+      atlasIndexTop: 18,
+      atlasIndexSide: 18,
+      atlasIndexBottom: 18,
+    },
+    behavior: {
+      solid: true,
+      fluid: false,
+      gravityAffected: false,
+      harvestable: true,
+      placeable: true,
+      edible: false,
+      drinkable: false,
+      walkThrough: false,
+      opaque: true,
+      stepFriendly: true,
+    },
+    harvest: {
+      dropMaterialId: MaterialId.WOOD,
+      dropQty: 1,
+      harvestTimeSec: 1.5,
+      minStrength: 8,
+      depleteToMaterialId: MaterialId.AIR,
+    },
+    refinement: ['Elevation Access & Sloped Pathways'],
+    description: 'Stepped timber block enabling smooth vertical traversal between terraces.',
+  }),
+
+  [MaterialId.TIMBER_LADDER]: defineMaterial({
+    id: MaterialId.TIMBER_LADDER,
+    key: 'timber_ladder',
+    name: 'Timber Ladder',
+    category: 'constructed',
+    composition: { Cellulose: 0.54, Lignin: 0.30, Hemicellulose: 0.12, H2O: 0.04 },
+    density: 520,
+    unitVolume: 0.004,
+    hardness: 2.8,
+    toughness: 6.0,
+    structuralStrength: 42,
+    loadCapacity: 2,
+    friction: 0.92,
+    durability: 58,
+    thermalConductivity: 0.12,
+    combustibility: 0.84,
+    baseTemperatureC: 17,
+    moisture: 0.14,
+    nutrition: null,
+    visual: {
+      hex: '#9d7648',
+      roughness: 0.8,
+      metalness: 0,
+      atlasIndexTop: 8,
+      atlasIndexSide: 18,
+      atlasIndexBottom: 8,
+    },
+    behavior: {
+      solid: false,
+      fluid: false,
+      gravityAffected: false,
+      harvestable: true,
+      placeable: true,
+      edible: false,
+      drinkable: false,
+      walkThrough: true,
+      opaque: false,
+      climbable: true,
+      stepFriendly: true,
+    },
+    harvest: {
+      dropMaterialId: MaterialId.WOOD,
+      dropQty: 1,
+      harvestTimeSec: 1.2,
+      minStrength: 6,
+      depleteToMaterialId: MaterialId.AIR,
+    },
+    refinement: ['Vertical Climbing Access'],
+    description: 'Runged timber ladder allowing vertical ascent along walls and cliffs.',
+  }),
+
+  [MaterialId.TIMBER_BRIDGE]: defineMaterial({
+    id: MaterialId.TIMBER_BRIDGE,
+    key: 'timber_bridge',
+    name: 'Timber Bridge Deck',
+    category: 'constructed',
+    composition: { Cellulose: 0.54, Lignin: 0.30, Hemicellulose: 0.12, H2O: 0.04 },
+    density: 690,
+    unitVolume: 0.005,
+    hardness: 3.3,
+    toughness: 7.0,
+    structuralStrength: 74,
+    loadCapacity: 4,
+    friction: 0.9,
+    durability: 76,
+    thermalConductivity: 0.12,
+    combustibility: 0.8,
+    baseTemperatureC: 17,
+    moisture: 0.16,
+    nutrition: null,
+    visual: {
+      hex: '#9a7247',
+      roughness: 0.78,
+      metalness: 0,
+      atlasIndexTop: 18,
+      atlasIndexSide: 7,
+      atlasIndexBottom: 7,
+    },
+    behavior: {
+      solid: true,
+      fluid: false,
+      gravityAffected: false,
+      harvestable: true,
+      placeable: true,
+      edible: false,
+      drinkable: false,
+      walkThrough: false,
+      opaque: true,
+      stepFriendly: true,
+    },
+    harvest: {
+      dropMaterialId: MaterialId.WOOD,
+      dropQty: 1,
+      harvestTimeSec: 1.7,
+      minStrength: 10,
+      depleteToMaterialId: MaterialId.AIR,
+    },
+    refinement: ['River & Gorge Crossings'],
+    description: 'Braced timber decking capable of spanning streams and shallow ravines.',
+  }),
 };
 
 export const ALL_MATERIALS: MaterialDef[] = Object.values(MATERIALS);
@@ -1402,4 +1614,20 @@ export function isWalkThroughMaterial(id: MaterialId): boolean {
 
 export function isOpaqueMaterial(id: MaterialId): boolean {
   return getMaterial(id).behavior.opaque;
+}
+
+export function isClimbableMaterial(id: MaterialId): boolean {
+  return Boolean(getMaterial(id).behavior.climbable);
+}
+
+export function isStepFriendlyMaterial(id: MaterialId): boolean {
+  return Boolean(getMaterial(id).behavior.stepFriendly);
+}
+
+export function getMaterialFriction(id: MaterialId): number {
+  return getMaterial(id).friction;
+}
+
+export function getMaterialLoadCapacity(id: MaterialId): number {
+  return getMaterial(id).loadCapacity;
 }
