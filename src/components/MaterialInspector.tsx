@@ -1,5 +1,5 @@
 import React from 'react';
-import { X } from 'lucide-react';
+import { X, Home } from 'lucide-react';
 import type { SelectedBlockInfo } from '../rendering/sceneManager';
 import {
   MaterialId,
@@ -9,19 +9,31 @@ import {
 import { MAX_WATER_VOLUME } from '../simulation/world';
 import type { Stockpile } from '../simulation/inventory';
 import { getInventoryMassKg } from '../simulation/inventory';
+import type { Property } from '../simulation/housing';
+import { CURRENCY_SYMBOL } from '../simulation/economy';
 
 interface Props {
   block: SelectedBlockInfo;
   stockpile?: Stockpile | null;
+  property?: Property | null;
+  ownerHouseholdName?: string | null;
+  occupantNames?: string[];
   onClose: () => void;
 }
 
-export const MaterialInspector: React.FC<Props> = ({ block, stockpile, onClose }) => {
+export const MaterialInspector: React.FC<Props> = ({
+  block,
+  stockpile,
+  property,
+  ownerHouseholdName,
+  occupantNames = [],
+  onClose,
+}) => {
   const mat = getMaterial(block.materialId);
   const blockMassKg = computeBlockMassKg(block.materialId);
 
   return (
-    <div className="w-[330px] max-w-[calc(100vw-24px)] max-h-[calc(100vh-170px)] flex flex-col bg-[#11161be8] border border-white/12 rounded-lg text-slate-100 shadow-2xl overflow-hidden">
+    <div className="w-[340px] max-w-[calc(100vw-24px)] max-h-[calc(100vh-170px)] flex flex-col bg-[#11161be8] border border-white/12 rounded-lg text-slate-100 shadow-2xl overflow-hidden">
       <div className="px-4 py-3 border-b border-white/10 flex items-start justify-between gap-2">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
@@ -45,6 +57,68 @@ export const MaterialInspector: React.FC<Props> = ({ block, stockpile, onClose }
       </div>
 
       <div className="p-4 overflow-y-auto space-y-4 text-xs">
+        {/* Structure & Real Estate Card (if voxel belongs to a home, shelter, or market stall) */}
+        {property && (
+          <div className="p-3 rounded-md bg-white/[0.04] border border-white/12 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 font-medium text-white truncate">
+                <Home className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                <span className="truncate">{property.name}</span>
+              </div>
+              <span className="text-[11px] font-mono-num text-amber-300 shrink-0">
+                {Math.round(property.marketValue)} {CURRENCY_SYMBOL}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px]">
+              <div className="flex justify-between">
+                <span className="text-slate-400">Type</span>
+                <span className="capitalize text-slate-200">{property.type.replace(/_/g, ' ')}</span>
+              </div>
+              <div className="flex justify-between font-mono-num">
+                <span className="text-slate-400 font-sans">Built</span>
+                <span className="text-slate-200">
+                  {property.builtCount}/{property.blocks.length}
+                </span>
+              </div>
+              <div className="flex justify-between font-mono-num">
+                <span className="text-slate-400 font-sans">Condition</span>
+                <span className="text-slate-200">{Math.round(property.condition)}%</span>
+              </div>
+              <div className="flex justify-between font-mono-num">
+                <span className="text-slate-400 font-sans">Quality</span>
+                <span className="text-slate-200">{Math.round(property.quality)}/100</span>
+              </div>
+            </div>
+
+            <div className="pt-1.5 border-t border-white/8 space-y-1 text-[11px]">
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-400">Owner</span>
+                <span className="text-slate-200 truncate">{ownerHouseholdName ?? 'Communal'}</span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-400">Occupants</span>
+                <span className="text-slate-200 truncate">
+                  {occupantNames.length > 0 ? occupantNames.join(', ') : 'Vacant'}
+                </span>
+              </div>
+              {property.rooms.length > 0 && (
+                <div>
+                  <span className="text-slate-400">Rooms: </span>
+                  <span className="text-slate-300">
+                    {property.rooms.map((r) => r.label).join(' · ')}
+                  </span>
+                </div>
+              )}
+              {property.forSale && (
+                <div className="text-emerald-300 font-mono-num">
+                  Listed For Sale · Asking {Math.round(property.askingPrice)} {CURRENCY_SYMBOL}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
         <p className="text-slate-300 leading-relaxed">{mat.description}</p>
 
         {/* Physical Properties */}

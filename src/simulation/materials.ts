@@ -32,6 +32,9 @@ export enum MaterialId {
   TIMBER_PLANK = 20,
   STONE_BRICK = 21,
   STORAGE_CRATE = 22,
+  MARKET_STALL = 23,
+  // Growing flora
+  SAPLING = 24,
 }
 
 export type MaterialCategory = 'empty' | 'natural' | 'mineral' | 'biological' | 'fluid' | 'constructed';
@@ -1237,12 +1240,105 @@ export const MATERIALS: Record<MaterialId, MaterialDef> = {
     refinement: ['Shared Settlement Storage'],
     description: 'Reinforced timber crate housing shared settlement supplies.',
   }),
+
+  [MaterialId.MARKET_STALL]: defineMaterial({
+    id: MaterialId.MARKET_STALL,
+    key: 'market_stall',
+    name: 'Trading Stall',
+    category: 'constructed',
+    composition: { Cellulose: 0.52, Lignin: 0.24, LinenAwning: 0.18, IronFasteners: 0.06 },
+    density: 690,
+    unitVolume: 0.01,
+    hardness: 3.4,
+    toughness: 6.2,
+    structuralStrength: 62,
+    durability: 90,
+    thermalConductivity: 0.14,
+    combustibility: 0.78,
+    baseTemperatureC: 17,
+    moisture: 0.12,
+    nutrition: null,
+    visual: {
+      hex: '#b36b3e',
+      roughness: 0.76,
+      metalness: 0.04,
+      atlasIndexTop: 21,
+      atlasIndexSide: 21,
+      atlasIndexBottom: 18,
+    },
+    behavior: {
+      solid: true,
+      fluid: false,
+      gravityAffected: false,
+      harvestable: false,
+      placeable: true,
+      edible: false,
+      drinkable: false,
+      walkThrough: false,
+      opaque: true,
+    },
+    harvest: null,
+    refinement: ['Local Commerce & Price Discovery'],
+    description: 'Timber-framed trading stall erected where inhabitants exchange surplus goods.',
+  }),
+
+  [MaterialId.SAPLING]: defineMaterial({
+    id: MaterialId.SAPLING,
+    key: 'sapling',
+    name: 'Young Sapling',
+    category: 'biological',
+    composition: { Cellulose: 0.36, H2O: 0.54, Lignin: 0.06, Chlorophyll: 0.04 },
+    density: 380,
+    unitVolume: 0.002,
+    hardness: 0.6,
+    toughness: 1.1,
+    structuralStrength: 8,
+    durability: 10,
+    thermalConductivity: 0.25,
+    combustibility: 0.65,
+    baseTemperatureC: 18,
+    moisture: 0.72,
+    nutrition: null,
+    visual: {
+      hex: '#578f3c',
+      roughness: 0.86,
+      metalness: 0,
+      atlasIndexTop: 22,
+      atlasIndexSide: 22,
+      atlasIndexBottom: 7,
+    },
+    behavior: {
+      solid: false,
+      fluid: false,
+      gravityAffected: false,
+      harvestable: true,
+      placeable: true,
+      edible: false,
+      drinkable: false,
+      walkThrough: true,
+      opaque: true,
+    },
+    harvest: {
+      dropMaterialId: MaterialId.WOOD,
+      dropQty: 1,
+      harvestTimeSec: 0.8,
+      minStrength: 2,
+      depleteToMaterialId: MaterialId.AIR,
+    },
+    refinement: ['Allow to Mature into Hardwood Timber'],
+    description: 'Germinated tree seedling growing toward canopy maturity.',
+  }),
 };
 
 export const ALL_MATERIALS: MaterialDef[] = Object.values(MATERIALS);
 
 export const PLACEABLE_MATERIALS: MaterialDef[] = ALL_MATERIALS.filter(
-  (m) => m.behavior.placeable && m.id !== MaterialId.STORAGE_CRATE && m.id !== MaterialId.SEEDS
+  (m) =>
+    m.behavior.placeable &&
+    m.id !== MaterialId.STORAGE_CRATE &&
+    m.id !== MaterialId.MARKET_STALL &&
+    m.id !== MaterialId.SEEDS &&
+    m.id !== MaterialId.SAPLING
 );
 
 export function getMaterial(id: MaterialId): MaterialDef {
@@ -1258,6 +1354,34 @@ export function computeItemMassKg(id: MaterialId, quantity: number): number {
 /** Calculates mass in kg of a full 1 m³ voxel block. */
 export function computeBlockMassKg(id: MaterialId): number {
   return getMaterial(id).density;
+}
+
+/**
+ * Derives an authoritative baseline economic exchange value (in Settlement Marks ◈)
+ * directly from material physical properties: labor effort, nutritional utility, structural strength, and rarity.
+ */
+export function computeMaterialBaseValue(id: MaterialId): number {
+  const mat = getMaterial(id);
+  if (id === MaterialId.AIR || id === MaterialId.WATER) return 0;
+  let val = 1.5;
+  if (mat.nutrition) {
+    val += (mat.nutrition.calories / 120) * (0.8 + mat.nutrition.quality * 0.6);
+  }
+  if (mat.harvest) {
+    val += mat.harvest.harvestTimeSec * 1.15;
+  }
+  if (mat.category === 'mineral') {
+    val += 2.2 + mat.hardness * 0.55;
+  } else if (mat.category === 'constructed') {
+    val += 3.0 + mat.structuralStrength * 0.05;
+  } else if (id === MaterialId.SEEDS) {
+    val = 3.2;
+  } else if (id === MaterialId.WOOD) {
+    val = 3.6;
+  } else if (id === MaterialId.RAW_STONE) {
+    val = 4.2;
+  }
+  return Number(Math.max(1, val).toFixed(2));
 }
 
 export function isSolidMaterial(id: MaterialId): boolean {

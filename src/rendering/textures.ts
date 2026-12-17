@@ -284,6 +284,35 @@ export function createVoxelMaterials(maxAnisotropy: number, isSoftwareGl: boolea
     return [rgb[0] + slat, rgb[1] + slat, rgb[2] + slat];
   });
 
+  // 21: Market Trading Stall (striped crimson & cream linen awning over timber counter)
+  const awningRed = hexToRgb('#b64a3e');
+  const awningCream = hexToRgb('#ebe0c8');
+  drawTilePixels(ctx, 21, (px, py) => {
+    if (py < 11) {
+      const stripe = Math.floor(px / 4) % 2 === 0;
+      const shade = py === 10 ? -24 : 0;
+      const base = noisyRgb(stripe ? awningRed : awningCream, px, py, 211, 8);
+      return [base[0] + shade, base[1] + shade, base[2] + shade];
+    }
+    if (py < 15) {
+      return noisyRgb(crateFrame, px, py, 212, 8);
+    }
+    const slat = py % 6 === 0 ? -14 : 0;
+    const rgb = noisyRgb(plankBase, px, py, 213, 10);
+    return [rgb[0] + slat, rgb[1] + slat, rgb[2] + slat];
+  });
+
+  // 22: Young Sapling (fresh bright green shoots & slender brown stem)
+  const saplingLeaf = hexToRgb('#67aa44');
+  const saplingBright = hexToRgb('#8fcf5c');
+  drawTilePixels(ctx, 22, (px, py) => {
+    if (py > 18 && Math.abs(px - 16) <= 3) {
+      return noisyRgb(barkBase, px, py, 221, 10);
+    }
+    const bright = tileHash(Math.floor(px / 3), Math.floor(py / 3), 222) > 0.55;
+    return noisyRgb(bright ? saplingBright : saplingLeaf, px, py, 223, 14);
+  });
+
   const atlasTexture = new THREE.CanvasTexture(canvas);
   atlasTexture.colorSpace = THREE.SRGBColorSpace;
   atlasTexture.magFilter = THREE.NearestFilter;

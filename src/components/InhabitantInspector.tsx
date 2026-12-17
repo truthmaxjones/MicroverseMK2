@@ -1,18 +1,25 @@
 import React, { useState } from 'react';
-import { Eye, X, Crosshair } from 'lucide-react';
+import { Eye, X, Crosshair, GitFork } from 'lucide-react';
 import type { Inhabitant } from '../simulation/inhabitants';
 import { computeItemMassKg, getMaterial } from '../simulation/materials';
 import { getInventoryMassKg } from '../simulation/inventory';
+import type { Clan, Household } from '../simulation/society';
+import { CURRENCY_SYMBOL } from '../simulation/economy';
+import { dayToYear } from '../simulation/history';
 
 interface Props {
   inhabitant: Inhabitant;
   allInhabitants: Inhabitant[];
+  household?: Household | null;
+  clan?: Clan | null;
   isFollowing: boolean;
   onToggleFollow: () => void;
+  onSelectInhabitant: (id: string) => void;
+  onOpenGenealogy: () => void;
   onClose: () => void;
 }
 
-type InspectorTab = 'vitals' | 'inventory' | 'mind';
+type InspectorTab = 'vitals' | 'family' | 'inventory' | 'mind';
 
 function VitalRow({
   label,
@@ -48,15 +55,27 @@ function VitalRow({
 export const InhabitantInspector: React.FC<Props> = ({
   inhabitant,
   allInhabitants,
+  household,
+  clan,
   isFollowing,
   onToggleFollow,
+  onSelectInhabitant,
+  onOpenGenealogy,
   onClose,
 }) => {
   const [tab, setTab] = useState<InspectorTab>('vitals');
   const carriedMass = getInventoryMassKg(inhabitant.inventory);
 
+  const byId = (id: string | null) => (id ? allInhabitants.find((a) => a.id === id) ?? null : null);
+  const mother = byId(inhabitant.motherId);
+  const father = byId(inhabitant.fatherId);
+  const partner = byId(inhabitant.partnerId);
+  const children = inhabitant.childrenIds
+    .map((cid) => byId(cid))
+    .filter((c): c is Inhabitant => Boolean(c));
+
   return (
-    <div className="w-[340px] max-w-[calc(100vw-24px)] max-h-[calc(100vh-170px)] flex flex-col bg-[#11161be8] border border-white/12 rounded-lg text-slate-100 shadow-2xl overflow-hidden">
+    <div className="w-[356px] max-w-[calc(100vw-24px)] max-h-[calc(100vh-170px)] flex flex-col bg-[#11161be8] border border-white/12 rounded-lg text-slate-100 shadow-2xl overflow-hidden">
       {/* Header */}
       <div className="px-4 py-3 border-b border-white/10 flex items-start justify-between gap-2">
         <div className="min-w-0">
@@ -67,27 +86,50 @@ export const InhabitantInspector: React.FC<Props> = ({
             />
             <h2 className="text-sm font-semibold text-white truncate">{inhabitant.name}</h2>
           </div>
-          <div className="mt-0.5 text-xs text-slate-400 flex items-center gap-1.5">
+          <div className="mt-0.5 text-xs text-slate-400 flex flex-wrap items-center gap-1.5">
             <span className="capitalize">{inhabitant.sex}</span>
             <span aria-hidden="true">·</span>
-            <span className="font-mono-num">Age {inhabitant.ageYears}</span>
+            <span className="font-mono-num">Age {inhabitant.ageYears.toFixed(1)}</span>
             <span aria-hidden="true">·</span>
-            <span>{inhabitant.alive ? 'Living' : 'Deceased'}</span>
+            <span className="capitalize">{inhabitant.lifeStage}</span>
+            <span aria-hidden="true">·</span>
+            <span className="font-mono-num text-slate-300">G{inhabitant.generation}</span>
+            {!inhabitant.alive && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="text-rose-300">Deceased</span>
+              </>
+            )}
+          </div>
+          <div className="mt-1 text-[11px] text-slate-400 flex flex-wrap items-center gap-2">
+            <span className="capitalize text-slate-300">{inhabitant.economicRole}</span>
+            <span aria-hidden="true">·</span>
+            <span className="font-mono-num text-amber-300">
+              {Math.round(inhabitant.wallet)} {CURRENCY_SYMBOL}
+            </span>
+            {household && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="truncate text-slate-300">{household.name}</span>
+              </>
+            )}
           </div>
         </div>
         <div className="flex items-center gap-1 shrink-0">
-          <button
-            onClick={onToggleFollow}
-            title={isFollowing ? 'Stop following camera' : 'Follow with camera'}
-            className={`px-2.5 py-1.5 rounded text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap ${
-              isFollowing
-                ? 'bg-amber-500/20 text-amber-300 border border-amber-400/40'
-                : 'bg-white/6 text-slate-200 hover:bg-white/12 border border-white/10'
-            }`}
-          >
-            {isFollowing ? <Crosshair className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-            {isFollowing ? 'Following' : 'Follow'}
-          </button>
+          {inhabitant.alive && (
+            <button
+              onClick={onToggleFollow}
+              title={isFollowing ? 'Stop following camera' : 'Follow with camera'}
+              className={`px-2.5 py-1.5 rounded text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                isFollowing
+                  ? 'bg-amber-500/20 text-amber-300 border border-amber-400/40'
+                  : 'bg-white/6 text-slate-200 hover:bg-white/12 border border-white/10'
+              }`}
+            >
+              {isFollowing ? <Crosshair className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+              {isFollowing ? 'Following' : 'Follow'}
+            </button>
+          )}
           <button
             onClick={onClose}
             aria-label="Close inspector"
@@ -100,23 +142,42 @@ export const InhabitantInspector: React.FC<Props> = ({
 
       {/* Current Autonomous Activity Summary */}
       <div className="px-4 py-2.5 bg-white/[0.03] border-b border-white/10 text-xs space-y-1">
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-slate-400">Activity</span>
-          <span className="font-medium text-emerald-300 font-mono-num">
-            {inhabitant.currentAction} · {inhabitant.currentGoal.replace(/_/g, ' ')}
-          </span>
-        </div>
-        <p className="text-slate-300 leading-snug">{inhabitant.goalReason}</p>
-        {inhabitant.targetPos && (
-          <div className="text-[11px] text-slate-400 font-mono-num">
-            Target ({inhabitant.targetPos.x}, {inhabitant.targetPos.y}, {inhabitant.targetPos.z}) · Pos ({inhabitant.x.toFixed(1)}, {inhabitant.y.toFixed(1)}, {inhabitant.z.toFixed(1)})
+        {inhabitant.alive ? (
+          <>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-slate-400">Activity</span>
+              <span className="font-medium text-emerald-300 font-mono-num">
+                {inhabitant.currentAction} · {inhabitant.currentGoal.replace(/_/g, ' ')}
+              </span>
+            </div>
+            <p className="text-slate-300 leading-snug">{inhabitant.goalReason}</p>
+            {inhabitant.pregnancy && (
+              <div className="text-[11px] text-amber-300 font-mono-num">
+                Expecting child · {Math.round(inhabitant.pregnancy.progress * 100)}% gestation
+              </div>
+            )}
+            {inhabitant.targetPos && (
+              <div className="text-[11px] text-slate-400 font-mono-num">
+                Target ({inhabitant.targetPos.x}, {inhabitant.targetPos.y}, {inhabitant.targetPos.z}) · Pos ({inhabitant.x.toFixed(1)}, {inhabitant.y.toFixed(1)}, {inhabitant.z.toFixed(1)})
+              </div>
+            )}
+          </>
+        ) : (
+          <div className="text-slate-300 space-y-0.5">
+            <div>
+              Born Yr {dayToYear(inhabitant.birthDay)} (Day {inhabitant.birthDay}) · Died{' '}
+              {inhabitant.deathDay ? `Yr ${dayToYear(inhabitant.deathDay)} (Day ${inhabitant.deathDay})` : 'Unknown'}
+            </div>
+            {inhabitant.deathCause && (
+              <div className="text-[11px] text-rose-300">Cause: {inhabitant.deathCause}</div>
+            )}
           </div>
         )}
       </div>
 
       {/* Sub-tabs */}
       <div className="px-3 py-2 border-b border-white/10 flex items-center gap-1">
-        {(['vitals', 'inventory', 'mind'] as InspectorTab[]).map((t) => (
+        {(['vitals', 'family', 'inventory', 'mind'] as InspectorTab[]).map((t) => (
           <button
             key={t}
             onClick={() => setTab(t)}
@@ -126,7 +187,7 @@ export const InhabitantInspector: React.FC<Props> = ({
                 : 'text-slate-400 hover:text-slate-200 hover:bg-white/5'
             }`}
           >
-            {t === 'mind' ? 'AI & Memory' : t}
+            {t === 'mind' ? 'Mind' : t}
           </button>
         ))}
       </div>
@@ -170,6 +231,28 @@ export const InhabitantInspector: React.FC<Props> = ({
             </div>
 
             <div className="pt-3 border-t border-white/10">
+              <h3 className="text-slate-400 font-medium mb-2">Genetic Profile</h3>
+              <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 font-mono-num">
+                <div className="flex justify-between">
+                  <span className="text-slate-400 font-sans">Vigor</span>
+                  <span>{Math.round(inhabitant.genetics.vigor * 100)}%</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-400 font-sans">Fertility</span>
+                  <span>{Math.round(inhabitant.genetics.fertility * 100)}%</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-400 font-sans">Stature Pot.</span>
+                  <span>{inhabitant.genetics.staturePotentialM.toFixed(2)} m</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-400 font-sans">Strength Pot.</span>
+                  <span>{inhabitant.genetics.strengthPotential.toFixed(0)}</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="pt-3 border-t border-white/10">
               <h3 className="text-slate-400 font-medium mb-2">Nutritional Reserves</h3>
               <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 font-mono-num">
                 <div className="flex justify-between">
@@ -197,8 +280,116 @@ export const InhabitantInspector: React.FC<Props> = ({
           </>
         )}
 
+        {tab === 'family' && (
+          <>
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <h3 className="text-slate-400 font-medium">Household & Clan</h3>
+                <button
+                  onClick={onOpenGenealogy}
+                  className="px-2 py-1 rounded bg-white/8 hover:bg-white/14 text-slate-200 text-[11px] font-medium flex items-center gap-1 transition-colors"
+                >
+                  <GitFork className="w-3 h-3" />
+                  Genealogy Tree
+                </button>
+              </div>
+              <div className="grid grid-cols-1 gap-1.5 bg-white/[0.03] border border-white/8 rounded p-2.5">
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-400">Family Name</span>
+                  <span className="text-slate-100 font-medium">
+                    {inhabitant.name.split(' ').slice(1).join(' ') || 'Founding Line'}
+                  </span>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-400">Household</span>
+                  <span className="text-slate-200 truncate">{household ? household.name : 'Unassigned'}</span>
+                </div>
+                {household && (
+                  <div className="flex justify-between gap-2 font-mono-num">
+                    <span className="text-slate-400 font-sans">Household Treasury</span>
+                    <span className="text-amber-300">
+                      {Math.round(household.treasury)} {CURRENCY_SYMBOL}
+                    </span>
+                  </div>
+                )}
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-400">Clan</span>
+                  <span className="text-slate-200 truncate">{clan ? clan.name : 'No clan yet'}</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="pt-3 border-t border-white/10 space-y-2">
+              <h3 className="text-slate-400 font-medium">Lineage & Kinship</h3>
+
+              {[
+                { role: 'Mother', person: mother },
+                { role: 'Father', person: father },
+                { role: 'Partner', person: partner },
+              ].map(({ role, person }) => (
+                <div key={role} className="flex items-center justify-between py-1 border-b border-white/6">
+                  <span className="text-slate-400">{role}</span>
+                  {person ? (
+                    <button
+                      onClick={() => onSelectInhabitant(person.id)}
+                      className="text-emerald-300 hover:text-emerald-200 hover:underline flex items-center gap-1.5"
+                    >
+                      <span
+                        className="w-2 h-2 rounded-xs"
+                        style={{ backgroundColor: person.appearance.tunicHex }}
+                      />
+                      <span>
+                        {person.name} {!person.alive ? '(dec.)' : ''}
+                      </span>
+                    </button>
+                  ) : (
+                    <span className="text-slate-500">{inhabitant.generation === 1 && role !== 'Partner' ? 'Founder' : 'None'}</span>
+                  )}
+                </div>
+              ))}
+
+              <div className="pt-1">
+                <div className="flex items-center justify-between mb-1.5">
+                  <span className="text-slate-400">Children</span>
+                  <span className="font-mono-num text-slate-300">{children.length}</span>
+                </div>
+                {children.length === 0 ? (
+                  <p className="text-slate-500">No children recorded.</p>
+                ) : (
+                  <div className="space-y-1">
+                    {children.map((child) => (
+                      <button
+                        key={child.id}
+                        onClick={() => onSelectInhabitant(child.id)}
+                        className="w-full px-2 py-1.5 rounded bg-white/5 hover:bg-white/10 flex items-center justify-between text-left transition-colors"
+                      >
+                        <span className="flex items-center gap-1.5 text-slate-100">
+                          <span
+                            className="w-2 h-2 rounded-xs"
+                            style={{ backgroundColor: child.appearance.tunicHex }}
+                          />
+                          {child.name}
+                        </span>
+                        <span className="font-mono-num text-[11px] text-slate-400">
+                          {child.alive ? `${child.lifeStage} · ${child.ageYears.toFixed(1)}y` : 'deceased'}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </>
+        )}
+
         {tab === 'inventory' && (
           <>
+            <div className="flex items-center justify-between">
+              <span className="text-slate-400">Personal Wallet</span>
+              <span className="font-mono-num text-amber-300 font-medium">
+                {Math.round(inhabitant.wallet)} {CURRENCY_SYMBOL}
+              </span>
+            </div>
             <div className="flex items-center justify-between">
               <span className="text-slate-400">Carried Load</span>
               <span className="font-mono-num text-slate-200">
@@ -306,13 +497,18 @@ export const InhabitantInspector: React.FC<Props> = ({
             <div className="pt-3 border-t border-white/10">
               <h3 className="text-slate-400 font-medium mb-1.5">Social Ties</h3>
               <div className="space-y-1">
-                {Object.entries(inhabitant.relationships).map(([otherId, rel]) => {
+                {Object.entries(inhabitant.relationships).slice(0, 10).map(([otherId, rel]) => {
                   const peer = allInhabitants.find((a) => a.id === otherId);
                   if (!peer) return null;
                   return (
                     <div key={otherId} className="flex items-center justify-between text-[11px]">
-                      <span className="text-slate-200">{peer.name}</span>
-                      <span className="font-mono-num text-slate-400">
+                      <button
+                        onClick={() => onSelectInhabitant(peer.id)}
+                        className="text-slate-200 hover:text-emerald-300 hover:underline truncate"
+                      >
+                        {peer.name}
+                      </button>
+                      <span className="font-mono-num text-slate-400 shrink-0">
                         Trust {Math.round(rel.affinity * 100)}% · {rel.sharedDiscoveries} shared
                       </span>
                     </div>

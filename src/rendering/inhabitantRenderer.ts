@@ -12,6 +12,7 @@ export interface InhabitantMeshRig {
   rightLegPivot: THREE.Group;
   heldProp: THREE.Mesh;
   heldMat: THREE.MeshStandardMaterial;
+  hairMat: THREE.MeshStandardMaterial;
   selectionRing: THREE.Mesh;
   hitProxy: THREE.Mesh;
   dispose: () => void;
@@ -298,6 +299,7 @@ export function createInhabitantRig(agent: Inhabitant, shadowsEnabled: boolean):
     rightLegPivot,
     heldProp,
     heldMat,
+    hairMat,
     selectionRing,
     hitProxy,
     dispose: () => {
@@ -328,10 +330,30 @@ export function updateInhabitantRig(
   while (diff < -Math.PI) diff += Math.PI * 2;
   rig.bodyGroup.rotation.y += diff * (1 - Math.exp(-12 * Math.min(0.1, dt)));
 
-  // Reflect actual physical body height & mass build
-  const heightScale = agent.body.heightM / 1.72;
-  const massWidthScale = 0.86 + Math.min(0.32, Math.max(0, (agent.body.bodyMassKg - 50) / 110));
+  // Hide deceased inhabitants so past generations don't clutter the terrain
+  if (!agent.alive) {
+    rig.root.visible = false;
+    return;
+  }
+  rig.root.visible = true;
+
+  // Reflect actual physical body height & life-stage build
+  const heightScale = Math.max(0.36, agent.body.heightM / 1.72);
+  const massWidthScale =
+    agent.lifeStage === 'infant'
+      ? 0.44
+      : agent.lifeStage === 'child'
+      ? 0.64
+      : agent.lifeStage === 'adolescent'
+      ? 0.82
+      : 0.86 + Math.min(0.32, Math.max(0, (agent.body.bodyMassKg - 50) / 110));
   rig.bodyGroup.scale.set(massWidthScale, heightScale, massWidthScale);
+
+  if (agent.lifeStage === 'elder') {
+    rig.hairMat.color.set('#c8ccd0');
+  } else {
+    rig.hairMat.color.set(agent.appearance.hairHex);
+  }
 
   rig.selectionRing.visible = isSelected;
 
@@ -348,12 +370,6 @@ export function updateInhabitantRig(
   rig.bodyGroup.position.y = 0;
   rig.bodyGroup.rotation.x = 0;
 
-  if (!agent.alive) {
-    rig.bodyGroup.rotation.x = -Math.PI / 2;
-    rig.bodyGroup.position.y = 0.16;
-    return;
-  }
-
   switch (agent.currentAction) {
     case 'MOVE': {
       const swing = Math.sin(p) * 0.65;
@@ -366,7 +382,9 @@ export function updateInhabitantRig(
       break;
     }
     case 'HARVEST':
-    case 'BUILD': {
+    case 'BUILD':
+    case 'BUILD_PROPERTY':
+    case 'PLANT': {
       const chop = Math.sin(p * 2.4) * 0.85 - 0.55;
       rig.rightArmPivot.rotation.x = chop;
       rig.leftArmPivot.rotation.x = -0.35 + Math.cos(p * 2.4) * 0.25;
@@ -387,8 +405,7 @@ export function updateInhabitantRig(
       break;
     }
     case 'REST': {
-      // Resting seated/crouched posture
-      rig.bodyGroup.position.y = -0.24;
+      rig.bodyGroup.position.y = -0.24 * heightScale;
       rig.leftLegPivot.rotation.x = -1.1;
       rig.rightLegPivot.rotation.x = -1.1;
       rig.leftArmPivot.rotation.x = -0.45;
@@ -396,7 +413,9 @@ export function updateInhabitantRig(
       rig.headGroup.rotation.x = 0.18 + Math.sin(p * 0.5) * 0.05;
       break;
     }
-    case 'SOCIALIZE': {
+    case 'SOCIALIZE':
+    case 'TRADE':
+    case 'CARE': {
       rig.leftLegPivot.rotation.x = 0;
       rig.rightLegPivot.rotation.x = 0;
       rig.rightArmPivot.rotation.x = -0.55 + Math.sin(p * 1.8) * 0.22;
@@ -405,7 +424,6 @@ export function updateInhabitantRig(
       break;
     }
     default: {
-      // Idle gentle breathing & ambient glance
       rig.leftLegPivot.rotation.x = 0;
       rig.rightLegPivot.rotation.x = 0;
       rig.leftArmPivot.rotation.x = Math.sin(p * 0.6) * 0.05;

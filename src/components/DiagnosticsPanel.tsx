@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { X, Play } from 'lucide-react';
 import type { DiagnosticsSnapshot, SelfTestResult } from '../simulation/engine';
+import { CURRENCY_SYMBOL } from '../simulation/economy';
 
 interface Props {
   fps: number;
@@ -24,7 +25,7 @@ export const DiagnosticsPanel: React.FC<Props> = ({
   };
 
   return (
-    <div className="w-[340px] max-w-[calc(100vw-24px)] max-h-[calc(100vh-170px)] flex flex-col bg-[#11161be8] border border-white/12 rounded-lg text-slate-100 shadow-2xl overflow-hidden">
+    <div className="w-[350px] max-w-[calc(100vw-24px)] max-h-[calc(100vh-170px)] flex flex-col bg-[#11161be8] border border-white/12 rounded-lg text-slate-100 shadow-2xl overflow-hidden">
       <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between">
         <div>
           <h2 className="text-sm font-semibold text-white">Simulation Diagnostics</h2>
@@ -73,7 +74,7 @@ export const DiagnosticsPanel: React.FC<Props> = ({
             <span>{diagnostics.activePhysicsObjects}</span>
           </div>
           <div className="flex justify-between">
-            <span className="text-slate-400 font-sans">Agents</span>
+            <span className="text-slate-400 font-sans">Population</span>
             <span>
               {diagnostics.livingInhabitants}/{diagnostics.totalInhabitants}
             </span>
@@ -83,6 +84,48 @@ export const DiagnosticsPanel: React.FC<Props> = ({
             <span>
               {diagnostics.aiDecisionsTotal} / {diagnostics.aiDecisionsPerMin}
             </span>
+          </div>
+        </div>
+
+        {/* Civilization, Economy & Ecology */}
+        <div className="pt-3 border-t border-white/10">
+          <h3 className="text-slate-400 font-medium mb-2">Civilization, Economy & Ecology</h3>
+          <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 font-mono-num">
+            <div className="flex justify-between">
+              <span className="text-slate-400 font-sans">Households</span>
+              <span>{diagnostics.householdsCount}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-slate-400 font-sans">Clans</span>
+              <span>{diagnostics.clansCount}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-slate-400 font-sans">Properties</span>
+              <span>{diagnostics.propertiesCount}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-slate-400 font-sans">Markets</span>
+              <span>{diagnostics.marketsCount}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-slate-400 font-sans">Trades</span>
+              <span>{diagnostics.tradesCount}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-slate-400 font-sans">Money Supply</span>
+              <span className={diagnostics.moneyReconciled ? 'text-emerald-300' : 'text-rose-400'}>
+                {Math.round(diagnostics.totalCurrencySupply)} {CURRENCY_SYMBOL}{' '}
+                {diagnostics.moneyReconciled ? 'OK' : 'DRIFT'}
+              </span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-slate-400 font-sans">Tracked Plants</span>
+              <span>{diagnostics.trackedPlants}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-slate-400 font-sans">Dispersed Seeds</span>
+              <span>{diagnostics.dispersedSeeds}</span>
+            </div>
           </div>
         </div>
 

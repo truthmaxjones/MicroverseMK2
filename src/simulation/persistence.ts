@@ -1,13 +1,18 @@
 /**
  * Versioned IndexedDB persistence layer with automatic localStorage fallback.
- * Supports autosave + manual slots + settings persistence with schema migration.
+ * Supports autosave + manual slots + settings persistence with safe v1 -> v2 schema migration.
  */
 
 import type { DynamicObject, SerializedChunkMods } from './world';
-import type { Inhabitant } from './inhabitants';
+import { Inhabitant, hydrateInhabitantOp2 } from './inhabitants';
 import type { ShelterBlueprint, Stockpile } from './inventory';
+import type { SerializedHistoryState } from './history';
+import type { SerializedSocietyState } from './society';
+import type { SerializedEcologyState } from './ecology';
+import type { SerializedHousingState } from './housing';
+import type { SerializedEconomyState } from './economy';
 
-export const SAVE_SCHEMA_VERSION = 1;
+export const SAVE_SCHEMA_VERSION = 2;
 const DB_NAME = 'MicroverseMK2_Genesis_DB';
 const DB_VERSION = 1;
 const STORE_SAVES = 'saves';
@@ -44,6 +49,12 @@ export interface WorldSaveData {
   shelter: ShelterBlueprint;
   dynamicObjects: DynamicObject[];
   settings: SimulationSettings;
+  // Operation 2 persisted civilization state (optional on legacy v1 saves; safely migrated)
+  history?: SerializedHistoryState;
+  society?: SerializedSocietyState;
+  ecology?: SerializedEcologyState;
+  housing?: SerializedHousingState;
+  economy?: SerializedEconomyState;
 }
 
 export interface SaveSlotSummary {
@@ -55,6 +66,7 @@ export interface SaveSlotSummary {
   timeOfDay: number;
   livingCount: number;
   modifiedChunks: number;
+  schemaVersion: number;
 }
 
 function openDatabase(): Promise<IDBDatabase | null> {
@@ -78,11 +90,17 @@ function openDatabase(): Promise<IDBDatabase | null> {
   });
 }
 
+/**
+ * Safely migrates Genesis v1 saves (and future v2 saves) without wiping existing worlds.
+ */
 export function migrateSaveData(raw: any): WorldSaveData | null {
   if (!raw || typeof raw !== 'object') return null;
   if (!raw.worldSeed || !Array.isArray(raw.inhabitants)) return null;
 
-  // Forward-compatible migration pipeline
+  const hydratedInhabitants: Inhabitant[] = raw.inhabitants.map((a: any, idx: number) =>
+    hydrateInhabitantOp2(a, idx)
+  );
+
   const migrated: WorldSaveData = {
     schemaVersion: SAVE_SCHEMA_VERSION,
     slotId: raw.slotId ?? 'autosave',
@@ -94,16 +112,23 @@ export function migrateSaveData(raw: any): WorldSaveData | null {
     timeOfDay: Number(raw.timeOfDay ?? 8.5),
     simSpeed: Number(raw.simSpeed ?? 1),
     chunkModifications: Array.isArray(raw.chunkModifications) ? raw.chunkModifications : [],
-    inhabitants: raw.inhabitants,
+    inhabitants: hydratedInhabitants,
     stockpiles: Array.isArray(raw.stockpiles) ? raw.stockpiles : [],
     shelter: raw.shelter,
     dynamicObjects: Array.isArray(raw.dynamicObjects) ? raw.dynamicObjects : [],
     settings: { ...DEFAULT_SETTINGS, ...(raw.settings ?? {}) },
+    history: raw.history ?? undefined,
+    society: raw.society ?? undefined,
+    ecology: raw.ecology ?? undefined,
+    housing: raw.housing ?? undefined,
+    economy: raw.economy ?? undefined,
   };
   return migrated;
 }
 
-export async function saveWorldToSlot(data: WorldSaveData): Promise<{ ok: boolean; backend: 'indexeddb' | 'localstorage'; error?: string }> {
+export async function saveWorldToSlot(
+  data: WorldSaveData
+): Promise<{ ok: boolean; backend: 'indexeddb' | 'localstorage'; error?: string }> {
   const payload: WorldSaveData = {
     ...data,
     schemaVersion: SAVE_SCHEMA_VERSION,
@@ -120,7 +145,6 @@ export async function saveWorldToSlot(data: WorldSaveData): Promise<{ ok: boolea
         tx.onerror = () => reject(tx.error);
       });
       db.close();
-      // Also mirror lightweight summary or backup in localStorage if small enough
       try {
         localStorage.setItem(LS_PREFIX + payload.slotId, JSON.stringify(payload));
       } catch {
@@ -129,7 +153,6 @@ export async function saveWorldToSlot(data: WorldSaveData): Promise<{ ok: boolea
       return { ok: true, backend: 'indexeddb' };
     } catch (err) {
       db.close();
-      // Fall through to localStorage fallback
       console.warn('IndexedDB write failed, falling back to localStorage', err);
     }
   }
@@ -192,7 +215,6 @@ export async function listSaveSlots(): Promise<SaveSlotSummary[]> {
     }
   }
 
-  // Merge any localStorage-only saves
   try {
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i);
@@ -220,6 +242,7 @@ export async function listSaveSlots(): Promise<SaveSlotSummary[]> {
       timeOfDay: s.timeOfDay,
       livingCount: s.inhabitants.filter((a) => a.alive).length,
       modifiedChunks: s.chunkModifications.length,
+      schemaVersion: s.schemaVersion,
     }))
     .sort((a, b) => (a.savedAtIso < b.savedAtIso ? 1 : -1));
 }

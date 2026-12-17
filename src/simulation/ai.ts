@@ -25,6 +25,11 @@ import {
   transferItem,
 } from './inventory';
 import { VoxelWorld, Vec3i, MAX_WATER_VOLUME } from './world';
+import type { SocietySystem } from './society';
+import type { EcologySystem } from './ecology';
+import type { HousingSystem, Property } from './housing';
+import type { EconomySystem } from './economy';
+import type { HistoryLog } from './history';
 
 /**
  * Clean extension point for future advanced reasoning systems (e.g. strategic/cultural planning)
@@ -40,7 +45,13 @@ export interface AIContext {
   stockpiles: Stockpile[];
   shelter: ShelterBlueprint;
   tick: number;
+  dayCount?: number;
   timeOfDay: number; // 0..24
+  society?: SocietySystem;
+  ecology?: EcologySystem;
+  housing?: HousingSystem;
+  economy?: EconomySystem;
+  history?: HistoryLog;
   advisor?: ReasoningAdvisor;
   onDecision?: () => void;
 }
@@ -395,6 +406,76 @@ export function selectGoalAndPlan(agent: Inhabitant, ctx: AIContext): void {
     }
   }
 
+  // Life-stage dependent handling for infants (stay safely with mother or home, rest/drink/be fed)
+  if (agent.lifeStage === 'infant') {
+    const mother = ctx.inhabitants.find((m) => m.id === agent.motherId && m.alive);
+    const home = agent.householdId && ctx.housing
+      ? ctx.housing.getHouseholdHousingStatus(agent.householdId, ctx.inhabitants).homeProperty
+      : null;
+    const anchor = home
+      ? { x: home.origin.x + 2, y: home.origin.y, z: home.origin.z + 2 }
+      : mother
+      ? { x: Math.floor(mother.x), y: Math.round(mother.y), z: Math.floor(mother.z) }
+      : { x: shelter.origin.x + 2, y: shelter.origin.y, z: shelter.origin.z + 2 };
+
+    const distAnchor = Math.hypot(agent.x - anchor.x, agent.z - anchor.z);
+    if (distAnchor > 3.5 && world.isStandable(anchor.x, anchor.y, anchor.z)) {
+      agent.currentGoal = 'REST_RECOVER';
+      agent.goalReason = 'Staying close to family caretaker';
+      agent.plan = [{ type: 'MOVE', targetPos: anchor }, { type: 'REST', durationSec: 4.5 }];
+      agent.path = [];
+      agent.currentAction = 'MOVE';
+      return;
+    }
+    agent.currentGoal = 'REST_RECOVER';
+    agent.goalReason = 'Infant resting safely under family care';
+    agent.plan = [{ type: 'REST', durationSec: 5.0 }];
+    agent.path = [];
+    agent.currentAction = 'REST';
+    return;
+  }
+
+  const isChild = agent.lifeStage === 'child';
+  const hh = ctx.society?.getHousehold(agent.householdId);
+  const hhFood = hh ? getTotalEdibleCount(hh.inventory) : 0;
+  const carriedSeeds = getItemCount(agent.inventory, MaterialId.SEEDS);
+  const hhSeeds = hh ? getItemCount(hh.inventory, MaterialId.SEEDS) : 0;
+  const stockSeeds = stockpile ? getItemCount(stockpile.inventory, MaterialId.SEEDS) : 0;
+
+  // Find needy dependent child in own household or lineage
+  const needyChild = !isChild
+    ? ctx.inhabitants.find(
+        (c) =>
+          c.alive &&
+          (c.lifeStage === 'infant' || c.lifeStage === 'child') &&
+          (c.householdId === agent.householdId || c.motherId === agent.id || c.fatherId === agent.id) &&
+          (c.hunger > 45 || c.hydration < 55)
+      )
+    : undefined;
+
+  // Find active family home or market stall under construction
+  const myActiveHomeBuild: Property | undefined = !isChild && ctx.housing
+    ? ctx.housing.properties.find(
+        (p) =>
+          !p.completed &&
+          (p.type === 'cottage' || p.type === 'family_home') &&
+          (p.ownerHouseholdId === agent.householdId ||
+            (agent.clanId && ctx.society?.getHousehold(p.ownerHouseholdId)?.clanId === agent.clanId))
+      )
+    : undefined;
+
+  const activeMarketBuild: Property | undefined = !isChild && ctx.housing
+    ? ctx.housing.properties.find((p) => !p.completed && p.type === 'market_stall')
+    : undefined;
+
+  // Check trade opportunities (buying needed items or selling household surplus)
+  const canBuyListing = !isChild && ctx.economy && ctx.society
+    ? findAttractiveListingToBuy(agent, ctx)
+    : null;
+  const surplusToSell = !isChild && ctx.economy
+    ? findSurplusToList(agent, hh)
+    : null;
+
   // Score candidate goals using utility curves + personality + learned biases
   const scores: Record<AgentGoalType, number> = {
     ESCAPE_DANGER: 0,
@@ -410,6 +491,10 @@ export function selectGoalAndPlan(agent: Inhabitant, ctx: AIContext): void {
         : agent.hunger > 46
         ? 42 + (agent.hunger - 46) * 1.6
         : 0,
+    CARE_FOR_CHILD:
+      needyChild && (carriedFood > 0 || hhFood > 0 || stockFood > 0)
+        ? 86 + Math.max(0, needyChild.hunger - 45) * 1.1
+        : 0,
     REST_RECOVER:
       agent.energy < 22
         ? 92 + (22 - agent.energy) * 1.8
@@ -419,10 +504,36 @@ export function selectGoalAndPlan(agent: Inhabitant, ctx: AIContext): void {
         ? 36
         : 0,
     DEPOSIT_RESOURCES:
-      stockpile && (carryRatio > 0.55 || carriedWood >= 4 || carriedStone >= 3 || carriedFood >= 5)
+      !isChild &&
+      stockpile &&
+      (carryRatio > 0.55 || carriedWood >= 4 || carriedStone >= 3 || carriedFood >= 5)
         ? 46 + carryRatio * 34 + agent.personality.diligence * 12
         : 0,
+    BUILD_HOME: (() => {
+      if (!myActiveHomeBuild) return 0;
+      const nextBlock = myActiveHomeBuild.blocks.find((b) => !b.built);
+      if (!nextBlock) return 0;
+      const neededMat = nextBlock.costMaterialId;
+      const haveIt =
+        getItemCount(agent.inventory, neededMat) > 0 ||
+        (hh ? getItemCount(hh.inventory, neededMat) > 0 : false) ||
+        (stockpile ? getItemCount(stockpile.inventory, neededMat) > 0 : false);
+      if (!haveIt) return 0;
+      return 54 + agent.personality.diligence * 20 + agent.skills.building * 4;
+    })(),
+    BUILD_MARKET: (() => {
+      if (!activeMarketBuild) return 0;
+      const nextBlock = activeMarketBuild.blocks.find((b) => !b.built);
+      if (!nextBlock) return 0;
+      const neededMat = nextBlock.costMaterialId;
+      const haveIt =
+        getItemCount(agent.inventory, neededMat) > 0 ||
+        (stockpile ? getItemCount(stockpile.inventory, neededMat) > 0 : false);
+      if (!haveIt) return 0;
+      return 48 + agent.personality.sociability * 14 + agent.skills.building * 3;
+    })(),
     BUILD_SHELTER: (() => {
+      if (isChild) return 0;
       const nextBlock = findNextBuildableShelterBlock(shelter, world);
       if (!nextBlock) return 0;
       const neededMat = nextBlock.costMaterialId;
@@ -432,21 +543,31 @@ export function selectGoalAndPlan(agent: Inhabitant, ctx: AIContext): void {
       if (!haveIt) return 0;
       return 38 + agent.personality.diligence * 20 + agent.skills.building * 4;
     })(),
+    PLANT_SEED:
+      ctx.ecology && (carriedSeeds > 0 || hhSeeds > 0 || stockSeeds > 0)
+        ? (isChild ? 26 : 34) + agent.personality.curiosity * 14 + agent.skills.forestry * 4
+        : 0,
+    TRADE_GOODS:
+      !isChild && (canBuyListing || surplusToSell)
+        ? (canBuyListing ? 44 : 30) + agent.personality.sociability * 14 + agent.skills.trading * 4
+        : 0,
     GATHER_FOOD:
-      (stockFood < 12 ? 32 : 14) +
+      (stockFood + hhFood < 12 ? 32 : 14) +
       (carriedFood === 0 ? 12 : 0) +
       agent.personality.curiosity * 10 +
       getLearnedBias(agent, 'GATHER_FOOD'),
-    GATHER_WOOD:
-      (stockWood < 14 ? 30 : 12) +
-      agent.personality.diligence * 14 +
-      (agent.body.strength > 45 ? 8 : 0) +
-      getLearnedBias(agent, 'GATHER_WOOD'),
-    GATHER_STONE:
-      (stockStone < 10 ? 27 : 10) +
-      agent.personality.diligence * 12 +
-      (agent.body.strength > 48 ? 10 : 0) +
-      getLearnedBias(agent, 'GATHER_STONE'),
+    GATHER_WOOD: isChild
+      ? 0
+      : (stockWood < 14 || myActiveHomeBuild ? 32 : 12) +
+        agent.personality.diligence * 14 +
+        (agent.body.strength > 45 ? 8 : 0) +
+        getLearnedBias(agent, 'GATHER_WOOD'),
+    GATHER_STONE: isChild
+      ? 0
+      : (stockStone < 10 || myActiveHomeBuild ? 29 : 10) +
+        agent.personality.diligence * 12 +
+        (agent.body.strength > 48 ? 10 : 0) +
+        getLearnedBias(agent, 'GATHER_STONE'),
     SHARE_KNOWLEDGE: (() => {
       const lastSocial = agent.decisions.find((d) => d.goal === 'SHARE_KNOWLEDGE');
       if (lastSocial && tick - lastSocial.tick < 500) return 0;
@@ -454,7 +575,7 @@ export function selectGoalAndPlan(agent: Inhabitant, ctx: AIContext): void {
       if (!peer || agent.memory.foodSites.length + agent.memory.waterSites.length === 0) return 0;
       return 16 + agent.personality.sociability * 18;
     })(),
-    EXPLORE_TERRAIN: 16 + agent.personality.curiosity * 18 + agent.personality.boldness * 10,
+    EXPLORE_TERRAIN: (isChild ? 10 : 16) + agent.personality.curiosity * 18 + agent.personality.boldness * 10,
   };
 
   // Optional future reasoning advisor bias
@@ -713,6 +834,178 @@ function buildPlanForGoal(
     };
   }
 
+  if (goal === 'CARE_FOR_CHILD') {
+    const child = ctx.inhabitants.find(
+      (c) =>
+        c.alive &&
+        (c.lifeStage === 'infant' || c.lifeStage === 'child') &&
+        (c.householdId === agent.householdId || c.motherId === agent.id || c.fatherId === agent.id) &&
+        (c.hunger > 45 || c.hydration < 55)
+    );
+    if (!child) return null;
+    const childPos = { x: Math.floor(child.x), y: Math.round(child.y), z: Math.floor(child.z) };
+    const hh = ctx.society?.getHousehold(agent.householdId);
+    const hasOwnFood = Boolean(findFirstEdible(agent.inventory));
+    const hhEdible = hh ? findFirstEdible(hh.inventory) : null;
+    const stockEdible = stockpile ? findFirstEdible(stockpile.inventory) : null;
+    if (hasOwnFood || hhEdible) {
+      return {
+        reason: `Caring for and feeding ${child.name}`,
+        steps: [
+          { type: 'MOVE', targetPos: childPos },
+          { type: 'CARE', targetAgentId: child.id, durationSec: 1.5 },
+        ],
+      };
+    }
+    if (stockpile && stockEdible) {
+      return {
+        reason: `Fetching food to feed ${child.name}`,
+        steps: [
+          { type: 'MOVE', targetPos: stockpile.position },
+          { type: 'WITHDRAW', targetPos: stockpile.position, targetMaterialId: stockEdible.materialId },
+          { type: 'MOVE', targetPos: childPos },
+          { type: 'CARE', targetAgentId: child.id, durationSec: 1.5 },
+        ],
+      };
+    }
+    return null;
+  }
+
+  if (goal === 'BUILD_HOME' || goal === 'BUILD_MARKET') {
+    if (!ctx.housing) return null;
+    const prop =
+      goal === 'BUILD_MARKET'
+        ? ctx.housing.properties.find((p) => !p.completed && p.type === 'market_stall')
+        : ctx.housing.properties.find(
+            (p) =>
+              !p.completed &&
+              (p.type === 'cottage' || p.type === 'family_home') &&
+              (p.ownerHouseholdId === agent.householdId ||
+                (agent.clanId && ctx.society?.getHousehold(p.ownerHouseholdId)?.clanId === agent.clanId))
+          );
+    if (!prop) return null;
+    const nextBlock = prop.blocks.find((b) => !b.built);
+    if (!nextBlock) return null;
+    const neededMat = nextBlock.costMaterialId;
+    const hh = ctx.society?.getHousehold(agent.householdId);
+    const hasLocal =
+      getItemCount(agent.inventory, neededMat) > 0 ||
+      (hh ? getItemCount(hh.inventory, neededMat) > 0 : false);
+    const standPos = { x: nextBlock.x, y: Math.max(prop.origin.y, nextBlock.y - 1), z: nextBlock.z };
+    if (hasLocal) {
+      return {
+        reason: `Constructing ${prop.name}`,
+        steps: [
+          { type: 'MOVE', targetPos: standPos },
+          {
+            type: 'BUILD_PROPERTY',
+            propertyId: prop.id,
+            targetPos: { x: nextBlock.x, y: nextBlock.y, z: nextBlock.z },
+            targetMaterialId: nextBlock.materialId,
+            durationSec: 1.6,
+          },
+        ],
+      };
+    }
+    if (stockpile && getItemCount(stockpile.inventory, neededMat) > 0) {
+      return {
+        reason: `Fetching ${getMaterial(neededMat).name} to build ${prop.name}`,
+        steps: [
+          { type: 'MOVE', targetPos: stockpile.position },
+          { type: 'WITHDRAW', targetPos: stockpile.position, targetMaterialId: neededMat },
+          { type: 'MOVE', targetPos: standPos },
+          {
+            type: 'BUILD_PROPERTY',
+            propertyId: prop.id,
+            targetPos: { x: nextBlock.x, y: nextBlock.y, z: nextBlock.z },
+            targetMaterialId: nextBlock.materialId,
+            durationSec: 1.6,
+          },
+        ],
+      };
+    }
+    return null;
+  }
+
+  if (goal === 'PLANT_SEED') {
+    if (!ctx.ecology) return null;
+    const hh = ctx.society?.getHousehold(agent.householdId);
+    const hasSeed =
+      getItemCount(agent.inventory, MaterialId.SEEDS) > 0 ||
+      (hh ? getItemCount(hh.inventory, MaterialId.SEEDS) > 0 : false);
+    const species = tick % 3 === 0 ? 'berry_shrub' : 'hardwood_oak';
+    const site = ctx.ecology.findNearbyPlantingSite(world, agent.x, agent.z, species);
+    if (!site) return null;
+
+    if (hasSeed) {
+      return {
+        reason: `Planting ${species === 'hardwood_oak' ? 'oak tree' : 'berry shrub'} seed at (${site.x}, ${site.z})`,
+        steps: [
+          { type: 'MOVE', targetPos: site },
+          { type: 'PLANT', targetPos: site, targetMaterialId: MaterialId.SEEDS, durationSec: 1.5 },
+        ],
+      };
+    }
+    if (stockpile && getItemCount(stockpile.inventory, MaterialId.SEEDS) > 0) {
+      return {
+        reason: `Fetching seeds from stockpile for forestry planting`,
+        steps: [
+          { type: 'MOVE', targetPos: stockpile.position },
+          { type: 'WITHDRAW', targetPos: stockpile.position, targetMaterialId: MaterialId.SEEDS },
+          { type: 'MOVE', targetPos: site },
+          { type: 'PLANT', targetPos: site, targetMaterialId: MaterialId.SEEDS, durationSec: 1.5 },
+        ],
+      };
+    }
+    return null;
+  }
+
+  if (goal === 'TRADE_GOODS') {
+    if (!ctx.economy || !ctx.society) return null;
+    const buyTarget = findAttractiveListingToBuy(agent, ctx);
+    if (buyTarget) {
+      const seller = ctx.inhabitants.find((a) => a.id === buyTarget.sellerAgentId && a.alive);
+      if (seller) {
+        const meetPos = ctx.economy.markets[0]?.center ?? {
+          x: Math.floor(seller.x),
+          y: Math.round(seller.y),
+          z: Math.floor(seller.z),
+        };
+        return {
+          reason: `Buying ${getMaterial(buyTarget.materialId).name} from ${seller.name}`,
+          steps: [
+            { type: 'MOVE', targetPos: meetPos },
+            {
+              type: 'TRADE',
+              listingId: buyTarget.id,
+              targetAgentId: seller.id,
+              targetMaterialId: buyTarget.materialId,
+              durationSec: 1.3,
+            },
+          ],
+        };
+      }
+    }
+
+    const hh = ctx.society.getHousehold(agent.householdId);
+    const surplus = findSurplusToList(agent, hh);
+    if (surplus) {
+      const tradeSpot = ctx.economy.markets[0]?.center ?? (stockpile ? stockpile.position : { x: Math.floor(agent.x), y: Math.round(agent.y), z: Math.floor(agent.z) });
+      return {
+        reason: `Offering surplus ${getMaterial(surplus.materialId).name} for trade`,
+        steps: [
+          { type: 'MOVE', targetPos: tradeSpot },
+          {
+            type: 'TRADE',
+            targetMaterialId: surplus.materialId,
+            durationSec: 1.2,
+          },
+        ],
+      };
+    }
+    return null;
+  }
+
   if (goal === 'EXPLORE_TERRAIN') {
     const dest = pickExplorationPoint(agent, world, tick);
     return {
@@ -779,7 +1072,7 @@ export function stepInhabitantSimulation(agent: Inhabitant, ctx: AIContext, dt: 
       executeHarvestStep(agent, step, ctx, dt);
       break;
     case 'EAT':
-      executeEatStep(agent, step, dt);
+      executeEatStep(agent, step, dt, ctx);
       break;
     case 'DRINK':
       executeDrinkStep(agent, step, ctx, dt);
@@ -795,6 +1088,18 @@ export function stepInhabitantSimulation(agent: Inhabitant, ctx: AIContext, dt: 
       break;
     case 'BUILD':
       executeBuildStep(agent, step, ctx, dt);
+      break;
+    case 'BUILD_PROPERTY':
+      executeBuildPropertyStep(agent, step, ctx, dt);
+      break;
+    case 'CARE':
+      executeCareStep(agent, step, ctx, dt);
+      break;
+    case 'PLANT':
+      executePlantStep(agent, step, ctx, dt);
+      break;
+    case 'TRADE':
+      executeTradeStep(agent, step, ctx, dt);
       break;
     case 'SOCIALIZE':
       executeSocializeStep(agent, step, ctx, dt);
@@ -937,6 +1242,9 @@ function executeHarvestStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx:
     const harvest = matDef.harvest;
     // Actually remove resource from voxel world BEFORE adding to inventory (zero duplication!)
     world.setVoxel(target.x, target.y, target.z, harvest.depleteToMaterialId, true, 0);
+    ctx.ecology?.onBlockHarvested(target.x, target.y, target.z);
+    ctx.economy?.recordGathered(harvest.dropMaterialId, harvest.dropQty);
+    ctx.economy?.mintFromMineralExtraction(agent, harvest.dropMaterialId, harvest.dropQty);
 
     const added = addItemToInventory(agent.inventory, harvest.dropMaterialId, harvest.dropQty, 1.0);
     const leftover = harvest.dropQty - added;
@@ -956,7 +1264,8 @@ function executeHarvestStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx:
     }
 
     if (harvest.secondaryDropId && harvest.secondaryDropChance && Math.random() < harvest.secondaryDropChance) {
-      addItemToInventory(agent.inventory, harvest.secondaryDropId, 1, 1.0);
+      const secAdded = addItemToInventory(agent.inventory, harvest.secondaryDropId, 1, 1.0);
+      if (secAdded > 0) ctx.economy?.recordGathered(harvest.secondaryDropId, secAdded);
     }
 
     // Skill gain + observational learning by nearby agents
@@ -978,7 +1287,7 @@ function executeHarvestStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx:
   }
 }
 
-function executeEatStep(agent: Inhabitant, step: Inhabitant['plan'][0], dt: number): void {
+function executeEatStep(agent: Inhabitant, step: Inhabitant['plan'][0], dt: number, ctx?: AIContext): void {
   agent.vx = 0;
   agent.vz = 0;
   const foodItem = step.targetMaterialId
@@ -997,6 +1306,7 @@ function executeEatStep(agent: Inhabitant, step: Inhabitant['plan'][0], dt: numb
   step.progressSec = (step.progressSec ?? 0) + dt;
   if (step.progressSec >= (step.durationSec ?? 1.5)) {
     const ok = consumeFoodFromInventory(agent, foodItem.materialId);
+    if (ok) ctx?.economy?.recordConsumed(foodItem.materialId, 1);
     agent.heldMaterialId = null;
     agent.plan.shift();
     markLastDecisionOutcome(agent, ok ? 'success' : 'failed');
@@ -1059,18 +1369,28 @@ function executeDepositStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx:
 
   step.progressSec = (step.progressSec ?? 0) + dt;
   if (step.progressSec >= (step.durationSec ?? 0.9)) {
-    // Deposit all surplus construction/mineral items and keep 2 emergency food units
+    // Deposit part into household pantry first, overflow into settlement stockpile
+    const hh = ctx.society?.getHousehold(agent.householdId);
     const snapshot = [...agent.inventory.items];
     let depositedAny = false;
     for (const item of snapshot) {
-      if (isEdibleMaterial(item.materialId)) {
-        const keep = 2;
-        if (item.quantity > keep) {
-          const moved = transferItem(agent.inventory, stockpile.inventory, item.materialId, item.quantity - keep);
-          if (moved > 0) depositedAny = true;
+      const keep = isEdibleMaterial(item.materialId) ? 2 : item.materialId === MaterialId.SEEDS ? 1 : 0;
+      let surplus = item.quantity - keep;
+      if (surplus <= 0) continue;
+
+      if (hh) {
+        const hhHas = getItemCount(hh.inventory, item.materialId);
+        const wantInHh = Math.max(0, Math.min(surplus, 6 - hhHas));
+        if (wantInHh > 0) {
+          const toHh = transferItem(agent.inventory, hh.inventory, item.materialId, wantInHh);
+          if (toHh > 0) {
+            depositedAny = true;
+            surplus -= toHh;
+          }
         }
-      } else {
-        const moved = transferItem(agent.inventory, stockpile.inventory, item.materialId, item.quantity);
+      }
+      if (surplus > 0) {
+        const moved = transferItem(agent.inventory, stockpile.inventory, item.materialId, surplus);
         if (moved > 0) depositedAny = true;
       }
     }
@@ -1176,6 +1496,236 @@ function executeSocializeStep(agent: Inhabitant, step: Inhabitant['plan'][0], ct
     agent.plan.shift();
     markLastDecisionOutcome(agent, 'success');
   }
+}
+
+function executeBuildPropertyStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx: AIContext, dt: number): void {
+  if (!ctx.housing || !ctx.history || !step.propertyId) {
+    agent.plan.shift();
+    return;
+  }
+  const prop = ctx.housing.getProperty(step.propertyId);
+  if (!prop || prop.completed) {
+    agent.plan.shift();
+    return;
+  }
+
+  agent.vx = 0;
+  agent.vz = 0;
+  if (step.targetPos) {
+    agent.yaw = Math.atan2(step.targetPos.x + 0.5 - agent.x, step.targetPos.z + 0.5 - agent.z);
+  }
+  agent.heldMaterialId = step.targetMaterialId ?? MaterialId.WOOD;
+
+  step.progressSec = (step.progressSec ?? 0) + dt;
+  const duration = (step.durationSec ?? 1.6) / Math.max(0.5, agent.body.workOutputMultiplier);
+  if (step.progressSec >= Math.max(0.5, duration)) {
+    const hh = ctx.society?.getHousehold(agent.householdId);
+    const stockpile = getPrimaryStockpile(ctx);
+    const sources = [agent.inventory];
+    if (hh) sources.push(hh.inventory);
+    if (stockpile) sources.push(stockpile.inventory);
+
+    const res = ctx.housing.placeNextBlock({
+      prop,
+      world: ctx.world,
+      sourceInventories: sources,
+      builder: agent,
+      day: ctx.dayCount ?? 1,
+      tick: ctx.tick,
+      history: ctx.history,
+    });
+    if (res.placed) {
+      agent.skills.building = Number(Math.min(5, agent.skills.building + 0.08).toFixed(3));
+      agent.economicRole = 'builder';
+      markLastDecisionOutcome(agent, 'success');
+    } else {
+      markLastDecisionOutcome(agent, 'failed');
+    }
+    agent.heldMaterialId = null;
+    agent.plan.shift();
+  }
+}
+
+function executeCareStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx: AIContext, dt: number): void {
+  const child = ctx.inhabitants.find((c) => c.id === step.targetAgentId && c.alive);
+  if (!child) {
+    agent.plan.shift();
+    return;
+  }
+  agent.vx = 0;
+  agent.vz = 0;
+  agent.yaw = Math.atan2(child.x - agent.x, child.z - agent.z);
+
+  step.progressSec = (step.progressSec ?? 0) + dt;
+  if (step.progressSec >= (step.durationSec ?? 1.5)) {
+    const hh = ctx.society?.getHousehold(agent.householdId);
+    let fed = false;
+    const ownFood = findFirstEdible(agent.inventory);
+    if (ownFood && removeItemFromInventory(agent.inventory, ownFood.materialId, 1) === 1) {
+      fed = true;
+      ctx.economy?.recordConsumed(ownFood.materialId, 1);
+    } else if (hh) {
+      const hhFood = findFirstEdible(hh.inventory);
+      if (hhFood && removeItemFromInventory(hh.inventory, hhFood.materialId, 1) === 1) {
+        fed = true;
+        ctx.economy?.recordConsumed(hhFood.materialId, 1);
+      }
+    }
+
+    if (fed) {
+      child.hunger = Math.max(0, child.hunger - 42);
+      child.nutrition.qualityScore = Math.min(1, child.nutrition.qualityScore + 0.08);
+    }
+    child.hydration = Math.min(100, child.hydration + 35);
+    child.energy = Math.min(100, child.energy + 12);
+    markLastDecisionOutcome(agent, fed ? 'success' : 'failed');
+    agent.plan.shift();
+  }
+}
+
+function executePlantStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx: AIContext, dt: number): void {
+  if (!ctx.ecology || !ctx.history || !step.targetPos) {
+    agent.plan.shift();
+    return;
+  }
+  agent.vx = 0;
+  agent.vz = 0;
+  agent.heldMaterialId = MaterialId.SEEDS;
+  step.progressSec = (step.progressSec ?? 0) + dt;
+  if (step.progressSec >= (step.durationSec ?? 1.5)) {
+    const hh = ctx.society?.getHousehold(agent.householdId);
+    let tookSeed = removeItemFromInventory(agent.inventory, MaterialId.SEEDS, 1) === 1;
+    if (!tookSeed && hh) {
+      tookSeed = removeItemFromInventory(hh.inventory, MaterialId.SEEDS, 1) === 1;
+    }
+
+    if (tookSeed) {
+      const species = ctx.tick % 3 === 0 ? 'berry_shrub' : 'hardwood_oak';
+      const res = ctx.ecology.plantSeedByInhabitant({
+        world: ctx.world,
+        x: step.targetPos.x,
+        y: step.targetPos.y,
+        z: step.targetPos.z,
+        species,
+        agentId: agent.id,
+        agentName: agent.name,
+        day: ctx.dayCount ?? 1,
+        tick: ctx.tick,
+        history: ctx.history,
+      });
+      if (res.planted) {
+        agent.skills.forestry = Number(Math.min(5, agent.skills.forestry + 0.1).toFixed(3));
+        agent.economicRole = 'forester';
+        markLastDecisionOutcome(agent, 'success');
+      } else {
+        markLastDecisionOutcome(agent, 'failed');
+      }
+    } else {
+      markLastDecisionOutcome(agent, 'failed');
+    }
+    agent.heldMaterialId = null;
+    agent.plan.shift();
+  }
+}
+
+function executeTradeStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx: AIContext, dt: number): void {
+  if (!ctx.economy || !ctx.society || !ctx.housing || !ctx.history) {
+    agent.plan.shift();
+    return;
+  }
+  agent.vx = 0;
+  agent.vz = 0;
+  step.progressSec = (step.progressSec ?? 0) + dt;
+  if (step.progressSec < (step.durationSec ?? 1.2)) return;
+
+  if (step.listingId) {
+    const listing = ctx.economy.listings.find((l) => l.id === step.listingId);
+    const seller = listing ? ctx.inhabitants.find((a) => a.id === listing.sellerAgentId && a.alive) : undefined;
+    if (listing && seller) {
+      const qty = Math.min(listing.quantity, 2);
+      const res = ctx.economy.executeTrade({
+        buyer: agent,
+        seller,
+        materialId: listing.materialId,
+        quantity: qty,
+        unitPrice: listing.unitPrice,
+        society: ctx.society,
+        housing: ctx.housing,
+        world: ctx.world,
+        day: ctx.dayCount ?? 1,
+        tick: ctx.tick,
+        history: ctx.history,
+      });
+      if (res.success) {
+        listing.quantity -= qty;
+        if (listing.quantity <= 0) {
+          ctx.economy.listings = ctx.economy.listings.filter((l) => l.id !== listing.id);
+        }
+        markLastDecisionOutcome(agent, 'success');
+      } else {
+        markLastDecisionOutcome(agent, 'failed');
+      }
+    } else {
+      markLastDecisionOutcome(agent, 'failed');
+    }
+  } else if (step.targetMaterialId !== undefined) {
+    const listing = ctx.economy.postListing({
+      seller: agent,
+      materialId: step.targetMaterialId,
+      quantity: 2,
+      day: ctx.dayCount ?? 1,
+      society: ctx.society,
+    });
+    markLastDecisionOutcome(agent, listing ? 'success' : 'failed');
+  }
+
+  agent.plan.shift();
+}
+
+function findAttractiveListingToBuy(agent: Inhabitant, ctx: AIContext) {
+  if (!ctx.economy || !ctx.society) return null;
+  const hh = ctx.society.getHousehold(agent.householdId);
+  const liquid = agent.wallet + (hh ? hh.treasury : 0);
+  if (liquid < 2) return null;
+
+  const needFood = getTotalEdibleCount(agent.inventory) + (hh ? getTotalEdibleCount(hh.inventory) : 0) < 4;
+  const needWood = getItemCount(agent.inventory, MaterialId.WOOD) + (hh ? getItemCount(hh.inventory, MaterialId.WOOD) : 0) < 4;
+  const needStone = getItemCount(agent.inventory, MaterialId.RAW_STONE) + (hh ? getItemCount(hh.inventory, MaterialId.RAW_STONE) : 0) < 3;
+  const needSeeds = getItemCount(agent.inventory, MaterialId.SEEDS) === 0 && agent.skills.forestry >= 0.4;
+
+  for (const l of ctx.economy.listings) {
+    if (l.sellerAgentId === agent.id) continue;
+    if (agent.householdId && l.sellerHouseholdId === agent.householdId) continue;
+    if (l.quantity <= 0 || l.unitPrice > liquid) continue;
+    if (
+      (needFood && isEdibleMaterial(l.materialId)) ||
+      (needWood && l.materialId === MaterialId.WOOD) ||
+      (needStone && l.materialId === MaterialId.RAW_STONE) ||
+      (needSeeds && l.materialId === MaterialId.SEEDS)
+    ) {
+      return l;
+    }
+  }
+  return null;
+}
+
+function findSurplusToList(agent: Inhabitant, hh?: { inventory: Inhabitant['inventory'] }) {
+  const candidates: MaterialId[] = [
+    MaterialId.WOOD,
+    MaterialId.RAW_STONE,
+    MaterialId.BERRIES,
+    MaterialId.HARVESTED_CROP,
+    MaterialId.SEEDS,
+    MaterialId.CLAY,
+  ];
+  for (const mat of candidates) {
+    const total = getItemCount(agent.inventory, mat) + (hh ? getItemCount(hh.inventory, mat) : 0);
+    const keepThreshold = isEdibleMaterial(mat) ? 5 : 4;
+    if (total >= keepThreshold) {
+      return { materialId: mat, qty: Math.min(3, total - (keepThreshold - 2)) };
+    }
+  }
+  return null;
 }
 
 function broadcastObservationalLearning(actor: Inhabitant, harvestedMat: MaterialId, ctx: AIContext): void {
@@ -1310,11 +1860,12 @@ function findNearestDryGround(world: VoxelWorld, cx: number, cz: number): Vec3i 
 }
 
 function pickExplorationPoint(agent: Inhabitant, world: VoxelWorld, tick: number): Vec3i {
-  const angle = ((tick * 0.37 + agent.id.charCodeAt(8) * 1.9) % (Math.PI * 2));
+  const idCode = agent.id.charCodeAt(agent.id.length - 1) || 7;
+  const angle = ((tick * 0.37 + idCode * 1.9) % (Math.PI * 2));
   const dist = 8 + (tick % 10);
   const wx = Math.round(agent.x + Math.cos(angle) * dist);
   const wz = Math.round(agent.z + Math.sin(angle) * dist);
-  // Keep founders within a reasonable valley radius (~48m) so they build community rather than wandering into infinity
+  // Keep inhabitants within a reasonable valley radius (~48m) so they build community rather than wandering into infinity
   const clampedX = Math.max(-44, Math.min(44, wx));
   const clampedZ = Math.max(-44, Math.min(44, wz));
   const sy = world.getSurfaceY(clampedX, clampedZ);

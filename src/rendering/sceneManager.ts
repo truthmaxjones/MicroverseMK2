@@ -11,14 +11,6 @@ import {
   updateInhabitantRig,
 } from './inhabitantRenderer';
 
-export type PlayerTool =
-  | 'inspect'
-  | 'place'
-  | 'remove'
-  | 'drop'
-  | 'water'
-  | 'food';
-
 export interface SelectedBlockInfo {
   x: number;
   y: number;
@@ -86,11 +78,16 @@ export class MicroverseSceneManager {
   private dynamicMat: THREE.MeshStandardMaterial;
   private dynamicInstanced: THREE.InstancedMesh;
 
-  // Shelter blueprint subtle wireframe markers
+  // Construction blueprint subtle wireframe markers (shelter + family homes + market stalls)
   private blueprintGroup: THREE.Group;
   private blueprintEdgeGeo: THREE.EdgesGeometry;
   private blueprintLineMat: THREE.LineBasicMaterial;
-  private lastBuiltCount = -1;
+  private lastBlueprintHash = '';
+
+  // Toggleable Clan Territory Overlays (derived from real clan settlement footprints)
+  private territoryGroup: THREE.Group;
+  private lastTerritoryHash = '';
+  public showTerritories = true;
 
   // Clouds
   private cloudMesh: THREE.InstancedMesh;
@@ -103,17 +100,14 @@ export class MicroverseSceneManager {
   private sunDisc: THREE.Mesh;
   private fog: THREE.FogExp2;
 
-  // Interactive hover & raycasting
+  // Interactive hover & raycasting (Observer inspection only)
   private raycaster = new THREE.Raycaster();
   private pointerNdc = new THREE.Vector2();
   private hoverOutline: THREE.LineSegments;
-  private placePreview: THREE.Mesh;
   private pointerDownPos = { x: 0, y: 0 };
   private lastHoverTime = 0;
 
-  // Player control state
-  public activeTool: PlayerTool = 'inspect';
-  public activeMaterialId: MaterialId = MaterialId.WOOD;
+  // Player observer camera state
   public selectedInhabitantId: string | null = null;
   public followSelected = false;
   private cameraTargetOverride: THREE.Vector3 | null = null;
@@ -230,7 +224,7 @@ export class MicroverseSceneManager {
     this.dynamicInstanced.castShadow = !this.isSoftwareGl && engine.settings.shadowsEnabled;
     this.scene.add(this.dynamicInstanced);
 
-    // Subtle shelter blueprint outline markers
+    // Subtle construction blueprint outline markers
     this.blueprintGroup = new THREE.Group();
     this.blueprintEdgeGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(0.98, 0.98, 0.98));
     this.blueprintLineMat = new THREE.LineBasicMaterial({
@@ -239,6 +233,10 @@ export class MicroverseSceneManager {
       opacity: 0.32,
     });
     this.scene.add(this.blueprintGroup);
+
+    // Clan territory overlay group
+    this.territoryGroup = new THREE.Group();
+    this.scene.add(this.territoryGroup);
 
     // Atmospheric procedural voxel clouds (InstancedMesh)
     const cloudGeo = new THREE.BoxGeometry(1, 1, 1);
@@ -264,26 +262,14 @@ export class MicroverseSceneManager {
     }
     this.scene.add(this.cloudMesh);
 
-    // Block Hover Wireframe & Placement Preview
+    // Block Hover Wireframe for Observer Inspection
     const hoverEdges = new THREE.EdgesGeometry(new THREE.BoxGeometry(1.02, 1.02, 1.02));
     this.hoverOutline = new THREE.LineSegments(
       hoverEdges,
-      new THREE.LineBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.85 })
+      new THREE.LineBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.75 })
     );
     this.hoverOutline.visible = false;
     this.scene.add(this.hoverOutline);
-
-    this.placePreview = new THREE.Mesh(
-      new THREE.BoxGeometry(0.98, 0.98, 0.98),
-      new THREE.MeshBasicMaterial({
-        color: '#6ec987',
-        transparent: true,
-        opacity: 0.34,
-        depthWrite: false,
-      })
-    );
-    this.placePreview.visible = false;
-    this.scene.add(this.placePreview);
 
     // Build initial chunks & founding inhabitants
     this.rebuildAllVisuals();
@@ -353,11 +339,19 @@ export class MicroverseSceneManager {
       chunk.dirty = true;
     }
     this.syncDirtyChunks(64);
-    this.lastBuiltCount = -1;
+    this.lastBlueprintHash = '';
+    this.lastTerritoryHash = '';
     this.syncBlueprintVisuals();
+    this.syncTerritoryOverlays();
+  }
+
+  public setShowTerritories(show: boolean): void {
+    this.showTerritories = show;
+    this.territoryGroup.visible = show;
   }
 
   public focusOnWorldPoint(x: number, y: number, z: number): void {
+    this.followSelected = false;
     this.cameraTargetOverride = new THREE.Vector3(x, y, z);
   }
 
@@ -365,8 +359,27 @@ export class MicroverseSceneManager {
     const agent = this.engine.inhabitants.find((a) => a.id === id);
     if (!agent) return;
     this.selectedInhabitantId = id;
-    this.followSelected = follow;
+    this.followSelected = follow && agent.alive;
     this.cameraTargetOverride = new THREE.Vector3(agent.x, agent.y + 1.0, agent.z);
+  }
+
+  public focusOnHousehold(householdId: string): void {
+    const hh = this.engine.society.getHousehold(householdId);
+    if (!hh) return;
+    const home = this.engine.housing.getProperty(hh.homePropertyId);
+    if (home) {
+      this.focusOnWorldPoint(home.origin.x + home.width * 0.5, home.origin.y + 1, home.origin.z + home.depth * 0.5);
+      return;
+    }
+    const member = this.engine.inhabitants.find((a) => a.alive && a.householdId === householdId);
+    if (member) this.focusOnInhabitant(member.id, true);
+  }
+
+  public focusOnClan(clanId: string): void {
+    const clan = this.engine.society.getClan(clanId);
+    if (!clan) return;
+    const sy = this.engine.world.getSurfaceY(clan.territoryCenter.x, clan.territoryCenter.z);
+    this.focusOnWorldPoint(clan.territoryCenter.x, sy + 1, clan.territoryCenter.z);
   }
 
   public resetCameraToCamp(): void {
@@ -444,23 +457,91 @@ export class MicroverseSceneManager {
   }
 
   private syncBlueprintVisuals(): void {
-    const builtCount = this.engine.shelter.blocks.filter((b) => b.built).length;
-    if (builtCount === this.lastBuiltCount) return;
-    this.lastBuiltCount = builtCount;
+    const props = this.engine.housing.properties;
+    const hash = props.map((p) => `${p.id}:${p.builtCount}`).join('|');
+    if (hash === this.lastBlueprintHash) return;
+    this.lastBlueprintHash = hash;
 
     while (this.blueprintGroup.children.length > 0) {
       this.blueprintGroup.remove(this.blueprintGroup.children[0]);
     }
 
-    // Show next 8 unbuilt shelter blocks as subtle golden guide frames
+    // Show next few unbuilt blocks across active properties as subtle golden guide frames
     let shown = 0;
-    for (const b of this.engine.shelter.blocks) {
-      if (b.built) continue;
-      const line = new THREE.LineSegments(this.blueprintEdgeGeo, this.blueprintLineMat);
-      line.position.set(b.x + 0.5, b.y + 0.5, b.z + 0.5);
-      this.blueprintGroup.add(line);
-      shown++;
-      if (shown >= 8) break;
+    for (const prop of props) {
+      if (prop.completed) continue;
+      let perProp = 0;
+      for (const b of prop.blocks) {
+        if (b.built) continue;
+        const line = new THREE.LineSegments(this.blueprintEdgeGeo, this.blueprintLineMat);
+        line.position.set(b.x + 0.5, b.y + 0.5, b.z + 0.5);
+        this.blueprintGroup.add(line);
+        perProp++;
+        shown++;
+        if (perProp >= 6 || shown >= 20) break;
+      }
+      if (shown >= 20) break;
+    }
+  }
+
+  private syncTerritoryOverlays(): void {
+    this.territoryGroup.visible = this.showTerritories;
+    if (!this.showTerritories) return;
+
+    const clans = this.engine.society.clans;
+    const hash = clans
+      .map((c) => `${c.id}:${Math.round(c.territoryCenter.x)},${Math.round(c.territoryCenter.z)}:${Math.round(c.territoryRadius)}`)
+      .join('|');
+    if (hash === this.lastTerritoryHash) return;
+    this.lastTerritoryHash = hash;
+
+    while (this.territoryGroup.children.length > 0) {
+      const child = this.territoryGroup.children[0] as THREE.Mesh;
+      this.territoryGroup.remove(child);
+      child.geometry.dispose();
+      (child.material as THREE.Material).dispose();
+    }
+
+    for (const clan of clans) {
+      const sy = this.engine.world.getSurfaceY(clan.territoryCenter.x, clan.territoryCenter.z);
+      const r = Math.max(8, clan.territoryRadius);
+      const ringGeo = new THREE.RingGeometry(r - 0.42, r, 48);
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: clan.primaryHex,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.45,
+        depthWrite: false,
+      });
+      const ring = new THREE.Mesh(ringGeo, ringMat);
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.set(clan.territoryCenter.x, sy + 0.25, clan.territoryCenter.z);
+      this.territoryGroup.add(ring);
+    }
+  }
+
+  private syncInhabitantRigs(dt: number): void {
+    const enableShadows = !this.isSoftwareGl && this.engine.settings.shadowsEnabled;
+    let addedNew = false;
+
+    for (const agent of this.engine.inhabitants) {
+      let rig = this.inhabitantRigs.get(agent.id);
+      if (!rig && agent.alive) {
+        rig = createInhabitantRig(agent, enableShadows);
+        rig.root.position.set(agent.x, agent.y, agent.z);
+        rig.bodyGroup.rotation.y = agent.yaw;
+        this.scene.add(rig.root);
+        this.inhabitantRigs.set(agent.id, rig);
+        this.hitProxyList.push(rig.hitProxy);
+        addedNew = true;
+      }
+      if (rig) {
+        updateInhabitantRig(rig, agent, agent.id === this.selectedInhabitantId, dt);
+      }
+    }
+
+    if (addedNew) {
+      this.hitProxyList = Array.from(this.inhabitantRigs.values()).map((r) => r.hitProxy);
     }
   }
 
@@ -634,9 +715,12 @@ export class MicroverseSceneManager {
     const agentHits = this.raycaster.intersectObjects(this.hitProxyList, false);
     this.raycaster.layers.set(0);
 
-    if (agentHits.length > 0 && this.activeTool === 'inspect') {
+    if (agentHits.length > 0) {
       const id = agentHits[0].object.userData.inhabitantId as string | undefined;
-      if (id) return { inhabitantId: id };
+      if (id) {
+        const living = this.engine.inhabitants.find((a) => a.id === id && a.alive);
+        if (living) return { inhabitantId: id };
+      }
     }
 
     // 2. Raycast solid voxel chunk meshes
@@ -644,7 +728,6 @@ export class MicroverseSceneManager {
     if (terrainHits.length > 0) {
       const hit = terrainHits[0];
       const n = hit.face?.normal ?? new THREE.Vector3(0, 1, 0);
-      // Offset slightly inward to obtain the exact hit voxel coordinate
       const bx = Math.floor(hit.point.x - n.x * 0.02);
       const by = Math.floor(hit.point.y - n.y * 0.02);
       const bz = Math.floor(hit.point.z - n.z * 0.02);
@@ -658,12 +741,6 @@ export class MicroverseSceneManager {
           nz: Math.round(n.z),
         },
       };
-    }
-
-    // Also allow clicking inhabitant even if terrain didn't hit
-    if (agentHits.length > 0) {
-      const id = agentHits[0].object.userData.inhabitantId as string | undefined;
-      if (id) return { inhabitantId: id };
     }
 
     return {};
@@ -684,28 +761,8 @@ export class MicroverseSceneManager {
       const b = hit.blockHit;
       this.hoverOutline.position.set(b.x + 0.5, b.y + 0.5, b.z + 0.5);
       this.hoverOutline.visible = true;
-
-      if (
-        this.activeTool === 'place' ||
-        this.activeTool === 'water' ||
-        this.activeTool === 'food' ||
-        this.activeTool === 'drop'
-      ) {
-        this.placePreview.position.set(b.x + b.nx + 0.5, b.y + b.ny + 0.5, b.z + b.nz + 0.5);
-        const previewColor =
-          this.activeTool === 'water'
-            ? '#38a9d4'
-            : this.activeTool === 'food'
-            ? '#d44558'
-            : getMaterial(this.activeMaterialId).visual.hex;
-        (this.placePreview.material as THREE.MeshBasicMaterial).color.set(previewColor);
-        this.placePreview.visible = true;
-      } else {
-        this.placePreview.visible = false;
-      }
     } else {
       this.hoverOutline.visible = false;
-      this.placePreview.visible = false;
     }
   };
 
@@ -726,28 +783,12 @@ export class MicroverseSceneManager {
 
     if (!hit.blockHit) return;
     const b = hit.blockHit;
-    const px = b.x + b.nx;
-    const py = b.y + b.ny;
-    const pz = b.z + b.nz;
-
-    if (this.activeTool === 'inspect') {
-      const mat = this.engine.world.getVoxel(b.x, b.y, b.z);
-      const wVol = this.engine.world.getWaterLevel(b.x, b.y, b.z);
-      this.selectedInhabitantId = null;
-      this.followSelected = false;
-      this.callbacks.onSelectInhabitant(null);
-      this.callbacks.onSelectBlock({ x: b.x, y: b.y, z: b.z, materialId: mat, waterLevel: wVol });
-    } else if (this.activeTool === 'place') {
-      this.engine.playerPlaceBlock(px, py, pz, this.activeMaterialId);
-    } else if (this.activeTool === 'remove') {
-      this.engine.playerRemoveBlock(b.x, b.y, b.z);
-    } else if (this.activeTool === 'drop') {
-      this.engine.playerDropResource(px, py, pz, this.activeMaterialId, 3);
-    } else if (this.activeTool === 'water') {
-      this.engine.playerAddWater(px, py, pz);
-    } else if (this.activeTool === 'food') {
-      this.engine.playerPlantFood(px, py, pz);
-    }
+    const mat = this.engine.world.getVoxel(b.x, b.y, b.z);
+    const wVol = this.engine.world.getWaterLevel(b.x, b.y, b.z);
+    this.selectedInhabitantId = null;
+    this.followSelected = false;
+    this.callbacks.onSelectInhabitant(null);
+    this.callbacks.onSelectBlock({ x: b.x, y: b.y, z: b.z, materialId: mat, waterLevel: wVol });
   };
 
   private handleKeyDown = (e: KeyboardEvent) => {
@@ -816,17 +857,12 @@ export class MicroverseSceneManager {
       // 1. Advance fixed-timestep simulation
       this.engine.advanceFrame(realDt);
 
-      // 2. Sync dirty voxel chunks, blueprint frames, dynamic physics objects, and 6 inhabitant rigs
+      // 2. Sync dirty voxel chunks, blueprint frames, territories, dynamic objects, and inhabitant rigs
       this.syncDirtyChunks(this.isSoftwareGl ? 3 : 5);
       this.syncBlueprintVisuals();
+      this.syncTerritoryOverlays();
       this.syncDynamicObjects();
-
-      for (const agent of this.engine.inhabitants) {
-        const rig = this.inhabitantRigs.get(agent.id);
-        if (rig) {
-          updateInhabitantRig(rig, agent, agent.id === this.selectedInhabitantId, realDt);
-        }
-      }
+      this.syncInhabitantRigs(realDt);
 
       // 3. Animate water shader, sky, lighting, clouds, and camera
       this.waterUniforms.uTime.value += realDt * (this.engine.paused ? 0.25 : 1.0);
@@ -887,10 +923,13 @@ export class MicroverseSceneManager {
     this.blueprintLineMat.dispose();
     this.cloudMesh.geometry.dispose();
     (this.cloudMesh.material as THREE.Material).dispose();
+    for (const child of this.territoryGroup.children) {
+      const m = child as THREE.Mesh;
+      m.geometry.dispose();
+      (m.material as THREE.Material).dispose();
+    }
     this.hoverOutline.geometry.dispose();
     (this.hoverOutline.material as THREE.Material).dispose();
-    this.placePreview.geometry.dispose();
-    (this.placePreview.material as THREE.Material).dispose();
     this.controls.dispose();
     this.renderer.dispose();
     if (dom.parentElement === this.container) {

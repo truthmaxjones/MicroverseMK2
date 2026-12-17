@@ -1,0 +1,534 @@
+MICROVERSE MK2
+OPERATION 2 — GENERATIONS, FAMILY HOMES & THE EMERGENCE OF CIVILIZATION
+Implementation Prompt — Preserve Genesis, Expand the Living World
+
+PROJECT CONTEXT
+MICROVERSE MK2 is a fresh, independent living-world simulation. Operation 1 (GENESIS) established a working 3D voxel world, centralized material registry, deterministic chunk generation and streaming, basic physics and water flow, six unique adult founders (three male and three female), autonomous utility/goal-based agents, survival needs, inventories, gathering, a shared stockpile, a starter shelter, camera controls, inspectors, diagnostics, and versioned persistence.
+
+The user wants a living evolutionary sandbox inspired by the appeal of Minecraft and Civilization, but with autonomous inhabitants who learn, adapt, invent, reproduce, cooperate, compete, build families, develop economies, and create civilizations without being directed step-by-step by the player.
+
+THIS IS A CONTINUATION OF THE EXISTING PROJECT. DO NOT REBUILD IT.
+
+CORE VISION
+The world should evolve from six founders into generations of families, households, settlements, clans, and eventually complex civilizations. Individuals should have meaningful lives and personal motivations. Families should seek security, space, comfort, prosperity, and continuity. Clans should develop their own identity and pursue flourishing, influence, knowledge, and long-term survival. Markets and institutions should emerge from actual needs, surpluses, scarcity, exchange, and repeated behavior—not from arbitrary population thresholds or scripted decorative spawns.
+
+The simulation must remain grounded in its authoritative material system and physical rules. Every new system must be genuinely functional, interconnected, observable, persistent, and testable.
+
+NON-NEGOTIABLE PRESERVATION RULES
+1. Inspect the entire existing project and current implementation before changing anything. Identify actual files, architecture, data models, tests, and existing behaviors.
+2. Preserve all working Genesis systems and visual assets. Do not replace the engine, rewrite the world generator, redesign unrelated UI, or remove existing features.
+3. Extend existing systems through compatible modules and migrations. Reuse the existing MATERIALS registry as the single authority for material properties, mass, construction, inventory, and value inputs.
+4. Preserve the fixed 20Hz simulation timestep, decoupled rendering, deterministic seeded world generation, chunk streaming, current save/load behavior, and mobile-conscious performance.
+5. Do not create fake functionality: no buttons that do nothing, decorative markets with no transactions, family-tree mockups with no real relationships, invented statistics, or scripted progress that bypasses simulation.
+6. Do not call external language models every simulation frame. Agents may plan and experiment; the deterministic simulation validates and executes actions.
+7. Preserve existing founder identities and their established state. Do not silently reset an existing save. Provide a safe new-world path for testing.
+8. Before implementation, establish a baseline test run. After implementation, rerun all existing tests and add new acceptance tests. Report regressions honestly.
+9. Do not claim browser, WebGL, IndexedDB, mobile, or interaction testing unless it was actually performed.
+10. Implement a small, complete, playable first version of each in-scope system rather than a broad collection of disconnected placeholders.
+
+OPERATION 2 GOALS
+Build the foundation of a multigenerational society with:
+A. Genetics, reproduction, childhood, aging, lifespans, and death.
+B. Real family relationships, family trees, household identities, and naturally emerging clans.
+C. Natural plant reproduction, seed production, collection, storage, germination, and forest regeneration.
+D. Family housing priorities, room needs, home construction, upgrades, ownership, buying, and selling.
+E. Household-level economic records and meaningful wealth statistics.
+F. A first functional emergent exchange/market system driven by supply and demand.
+G. A Civilization Atlas interface to inspect population, families, properties, economy, inventions, buildings, and resources.
+H. Persistent history and event records so the world remembers how its societies developed.
+
+PHASE 1 — BIOLOGY, GENETICS & GENERATIONS
+
+1. Individual identity and life stages
+Extend each inhabitant with a persistent identity and life history. Track:
+- Biological sex where relevant to the existing reproduction model.
+- Genetic traits and inherited variation.
+- Birth date, current age, expected lifespan range, and life stage.
+- Childhood, adolescence, adulthood, and old age.
+- Health, nutrition, hydration, energy, physical development, and relevant existing stats.
+- Parent links, children, siblings, partners, and other kinship links.
+- Personality, preferences, memories, skills, and relationships.
+- Cause and date of death when applicable.
+
+Do not make every individual genetically or behaviorally identical. Inheritance should combine parental traits with bounded natural variation. Traits should influence observable outcomes without making destiny deterministic.
+
+2. Reproduction and family formation
+Implement a biologically and socially coherent first version of reproduction:
+- Compatible adult individuals may form relationships and choose to have children according to their preferences, social context, health, resources, and living conditions.
+- Reproduction must not be guaranteed or happen on a fixed timer.
+- Pregnancy, birth, recovery, infant care, and child development must be represented in the simulation at an appropriate level of detail.
+- Parents and other household members should respond to childcare needs.
+- Children require food, safety, suitable housing, care, and time to mature.
+- Family planning should be influenced by health, household resources, stability, relationships, and individual preferences.
+- Do not create children as fully grown agents. Children must progress through life stages.
+- Population growth must be bounded by actual food, space, health, and environmental conditions.
+
+3. Aging and lifespans
+Implement simulation-time aging, life-stage transitions, age-related needs and capabilities, natural mortality, and death. Avoid arbitrary sudden deaths. Death should update household membership, inheritance, leadership eligibility, and genealogy without deleting historical identity.
+
+4. Family and household model
+A family is a real social and economic unit, not merely a visual grouping. Support:
+- Parents, children, dependents, partners, extended relatives, and household membership changes.
+- Household needs, food reserves, shared property, income, expenses, savings, debts if supported, and living standards.
+- Family relationships, bonds, conflicts, caregiving, and inheritance.
+- Individuals may leave a household, establish a new one, marry or partner across family lines, and form new households as appropriate.
+- Keep individual ownership and household ownership distinguishable.
+
+PHASE 2 — FAMILY TREES, CLANS & LINEAGE
+
+1. Genealogy data
+Build a real graph of family relationships. Record parent-child links, partnerships, siblings, adoptions if supported, household membership, births, deaths, and lineage connections. Prevent impossible or duplicate parentage and circular relationship errors.
+
+2. Organized family-tree interface
+Create a visually polished, interactive Genealogy tab:
+- Show the original founders and all descendants in organized generations.
+- Display individual portrait/avatar, name, age, lifespan status, partner, children, and key lineage information.
+- Allow zooming, panning, expanding/collapsing generations, and selecting an individual.
+- Make large trees navigable and performant; do not render every node at full detail simultaneously.
+- Clearly distinguish living, deceased, unknown, adopted, and partnership relationships where applicable.
+- Selecting an individual should open their existing inspector or a compatible detail view.
+- Support filtering by family, clan, generation, living/deceased, and relationship.
+- Make the layout attractive and readable on desktop and mobile.
+
+3. Natural clan emergence
+Do not automatically create six permanent clans just because there are six founders. Families and clans are different concepts.
+- Families grow from actual kinship and household relationships.
+- Clans may emerge naturally from extended family networks, shared identity, common settlement, leadership, traditions, and mutual obligations.
+- A clan can contain multiple related households and families.
+- Membership may change through marriage, adoption, migration, alliance, or other simulated social processes.
+- Give each clan a distinct generated name, emblem, colors, origin story, and historical identity. Names and symbols must be persistent and unique enough to avoid confusing duplicates.
+- Clan identity should emerge and evolve; do not hardcode a fixed ideology or profession.
+- Record clan founding, membership changes, leaders, territory claims, and important events.
+
+4. Clan ambitions and relationships foundation
+Every clan should have an evolving collective objective to become more secure, prosperous, capable, influential, and enduring. Different clans may prioritize different paths based on their members, history, environment, leadership, and opportunities.
+Prepare extensible systems for cooperation, competition, diplomacy, alliances, rivalries, trade, and eventual conflict. In this operation implement meaningful identity, shared goals, and relationship records without pretending that full government or warfare is complete.
+
+PHASE 3 — NATURAL PLANT REPRODUCTION & SEED ECONOMY
+
+Trees and plants must be living populations, not permanent scenery or infinite harvest nodes.
+
+1. Species biology
+Extend plant data with species-specific:
+- Growth stages and mature size.
+- Reproductive age and reproductive season or conditions.
+- Seed, fruit, nut, or other reproductive output as appropriate to the species.
+- Seed quantity ranges and viability.
+- Environmental requirements for germination and growth.
+- Soil, moisture, sunlight, temperature, and space requirements.
+- Lifespan, damage, disease or decline where appropriate.
+- Natural dispersal behavior.
+
+2. Seed lifecycle
+Implement a complete first seed lifecycle:
+- Mature trees and plants periodically produce species-appropriate seeds under valid conditions.
+- Seeds can fall, be dispersed, or be carried by animals when those systems exist.
+- Seeds can become world items and be collected into inventories or storage.
+- Seeds retain species identity and relevant genetic variation.
+- Germination requires suitable conditions and time.
+- Seedlings grow through life stages into mature plants.
+- Failed germination is possible and must have understandable environmental causes.
+- Harvesting must not leave the world with impossible instant regeneration.
+- Trees should not produce unlimited seeds or be harvested infinitely.
+
+3. Autonomous forestry and planting
+Inhabitants should discover and learn to collect, store, plant, protect, and manage seeds.
+- They may plant trees near settlements, establish orchards, replant harvested areas, and protect useful groves.
+- Their decisions should respond to wood demand, food needs, future building plans, and local ecology.
+- They should learn sustainable harvesting over time, but mistakes and overharvesting must be possible.
+- Maintain natural forest regeneration even when inhabitants do not intervene.
+
+4. Performance
+Do not simulate every leaf or seed as an expensive independent object. Use species-level population data, deterministic growth updates, chunk-aware simulation, and detailed simulation near active settlements. Preserve meaningful individual seeds when collected or actively managed.
+
+PHASE 4 — FAMILY HOUSING, ROOMS & REAL ESTATE
+
+Housing is a high-priority family need, not an optional decorative construction project.
+
+1. Housing need and planning
+Each household should evaluate:
+- Number and ages of household members.
+- Privacy and sleeping arrangements.
+- Childcare and dependent needs.
+- Safety from weather, predators, and hostile threats.
+- Available space, materials, labor, and household wealth.
+- Proximity to food, water, work, family, and markets.
+- Current home condition, capacity, comfort, and security.
+
+Families should actively seek suitable homes. They may construct a home, improve an existing home, buy a property, sell and relocate, or share accommodation temporarily when necessary. Do not force every household into identical housing.
+
+2. Functional rooms
+Buildings need a room/space model rather than only a block count. Implement a practical first version of room detection or room definitions that can be validated against the voxel structure.
+Support functional spaces such as:
+- Parent/adult sleeping room.
+- Separate child sleeping spaces when household size and resources allow.
+- Shared living area.
+- Food preparation and storage.
+- General storage.
+- Workshop or work area.
+- Guest or flexible space where appropriate.
+
+Rooms should have actual capacity, access, and purpose. Do not require every small shelter to contain every room. A home can be basic and cramped, then improve as the household prospers.
+
+3. Construction and upgrades
+Households should plan and construct homes using existing gathering, inventory, pathfinding, construction, and material systems.
+- Construction consumes actual materials and labor.
+- Block mass and material properties must remain accurate.
+- Homes need structural integrity, durability, condition, and repair.
+- Quality should reflect materials, workmanship, size, room layout, safety, comfort, and maintenance.
+- Families may expand, renovate, furnish, repair, or rebuild.
+- Growth in household size should create pressure for more rooms and space.
+- Construction should not magically complete without labor or materials.
+
+4. Property ownership and transactions
+Implement a first real property system:
+- Properties have persistent IDs, location, owner (individual or household), occupants, structure, rooms, condition, quality, capacity, and estimated market value.
+- Families can own a home; ownership must be separate from occupancy.
+- Families may offer a property for sale, evaluate listings, negotiate or accept a fair transaction, buy a suitable home, and sell their existing property.
+- Transactions transfer ownership and money/assets atomically. Never duplicate property or currency.
+- A home cannot be sold if ownership is unclear or the transaction would create invalid occupancy/ownership.
+- A seller should consider whether they have somewhere safe to move.
+- Buyers should consider affordability, location, size, quality, condition, and household needs.
+- Vacant homes may be listed and purchased.
+- Renting and landlord systems may be designed as future extensions, but do not create fake rental functionality if it is not implemented.
+- Market values should respond to location, condition, size, materials, quality, demand, supply, and access to services. Do not assign arbitrary fixed values unrelated to the world.
+
+5. Housing priority in AI
+Housing should be a high-priority household goal alongside immediate survival. Prioritize urgent shelter for exposed or unsafe families, then adequate sleeping space, then improvement and comfort. Avoid having all agents abandon food, water, or safety to build houses. Goals must be balanced through utility and planning.
+
+PHASE 5 — HOUSEHOLD WEALTH & EMERGENT ECONOMY
+
+The economy must be based on actual ownership, goods, production, needs, scarcity, and exchange. Do not create wealth by simply assigning numbers to households.
+
+1. Household and individual accounts
+Implement persistent economic records:
+- Individual and household balances.
+- Owned goods and inventories.
+- Property and other assets.
+- Income and expenditures.
+- Business ownership or participation when supported.
+- Debts and obligations only if they have complete, testable transaction rules.
+- Inheritance and succession.
+- Household economic status and living standards.
+
+2. Money and exchange
+Introduce a simple, consistent first medium of exchange if the project does not already have one. Define its issuance, ownership, transfer, and persistence rules. Alternatively, begin with barter if that fits the existing design better, but choose one coherent first implementation and document the decision.
+- No infinite money.
+- No free goods.
+- No duplicate transactions.
+- Every trade must have a buyer, seller, goods, quantities, agreed price/value, and atomic transfer.
+- Goods have real quantities and mass.
+- Agents must be able to compare the value of goods they need with goods they can offer.
+- Prices and values should respond to actual local conditions.
+- Keep the system extensible for currencies, credit, taxes, banking, and government later, but do not fake these systems now.
+
+3. Markets emerge from supply and demand
+Markets must NOT appear because the settlement reaches a hardcoded population threshold or because a scripted event says to spawn one.
+Markets should emerge from repeated economic behavior:
+- Producers have surplus goods.
+- Other households have unmet needs.
+- Individuals recognize opportunities to exchange.
+- Traders and buyers converge at convenient accessible locations.
+- Repeated exchange may lead to regular trading places, stalls, and eventually permanent market buildings.
+- Market locations should be selected based on accessibility, settlement layout, roads/paths, safety, and proximity to producers and consumers.
+- Market stalls and buildings consume real materials and labor.
+- A market is functional only if it supports real listings, inventory, transactions, and price discovery.
+- Different merchants may compete to sell similar goods.
+- Families and businesses may specialize based on demand and available resources.
+
+4. Supply and demand mechanics
+Prices should adapt to:
+- Quantity offered and quantity demanded.
+- Available local stock and stored reserves.
+- Household purchasing power.
+- Substitutes and alternative goods.
+- Transportation and storage costs.
+- Spoilage and perishability.
+- Seasonal production.
+- Distance and trade access.
+- Competition among sellers.
+
+Examples the simulation should naturally support:
+- A poor harvest reduces food availability and increases food prices.
+- A strong harvest increases supply and may lower prices.
+- A nearby ore discovery creates opportunities for miners and smiths.
+- A growing settlement increases demand for housing, tools, food, and services.
+- A new trade connection brings goods into a region and changes local prices.
+- A household may become wealthy by producing something scarce and useful.
+- A household may become poor through crop failure, poor decisions, illness, or loss of assets.
+
+Avoid unstable price oscillations and exploit loops. Use bounded, explainable price updates, transaction validation, and tests.
+
+5. First functional business behavior
+Implement a small but real first version of producers, buyers, and merchants. Agents may:
+- Identify surplus beyond household reserves.
+- Identify essential unmet needs.
+- Offer goods for exchange.
+- Seek better prices or more reliable supply.
+- Transport goods to a suitable trading location.
+- Buy goods they actually need and can afford.
+- Store goods for future use when appropriate.
+- Choose not to trade if terms are unfavorable.
+
+Do not implement a huge menu of fake professions. Make a small set of economic roles emerge from actual behavior and remain flexible.
+
+PHASE 6 — CIVILIZATION ATLAS & POPULATION STATISTICS
+
+Create a polished Civilization Atlas entry point that fits the existing visual style. It should be a real data-driven interface, not static sample cards.
+
+Provide navigable sections:
+
+A. POPULATION
+- Total living population.
+- Births, deaths, growth rate, age distribution, life stages.
+- Population by clan and family.
+- Household counts and average household size.
+- Population by wealth/living-standard class.
+- Show counts and percentages, calculated from actual records.
+
+B. GENEALOGY
+- Interactive multi-generation family trees.
+- Founder origins and descendants.
+- Family/clan filters and individual selection.
+- Living/deceased distinctions and lifespan records.
+
+C. REAL ESTATE
+- Total properties.
+- Owned, occupied, vacant, and listed properties.
+- Property ownership by household/clan.
+- Average home size, room count, condition, quality, and value.
+- Recent purchases and sales.
+- Housing shortages and overcrowding.
+
+D. ECONOMY
+- Total currency or exchange value, with clear definition.
+- Household wealth distribution.
+- Income and expenditure.
+- Trade volume and number of transactions.
+- Goods prices and price history.
+- Supply, demand, stock, and shortages for important goods.
+- Businesses, merchants, and market locations when they genuinely exist.
+- Economic inequality and household economic mobility.
+
+E. INVENTIONS
+- Actual recorded discoveries and inventions.
+- Inventors and contributing individuals.
+- Date/era and clan/family association.
+- Materials and knowledge used.
+- Current adoption and known applications.
+Do not inflate invention counts with routine actions or duplicate discoveries.
+
+F. BUILDINGS & INFRASTRUCTURE
+- Building counts by type.
+- Homes, rooms, storage, workshops, shelters, markets, and other actual structures.
+- Construction and demolition history.
+- Material usage, condition, ownership, and location.
+- Roads and routes when implemented.
+
+G. RESOURCES
+- Current quantities and reserves.
+- Production, gathering, consumption, trade, and spoilage.
+- Resource distribution by settlement/clan.
+- Ecological indicators where available, including tree population and regeneration.
+
+H. CLANS
+- Clan name, emblem, founding lineage, population, territory, households, wealth, assets, leadership, goals, and history.
+- Keep unassigned individuals and newly forming groups visible rather than forcing immediate clan membership.
+
+Statistics must be derived from authoritative simulation state. Define every metric clearly, update it from real events, and avoid double-counting shared household assets, communal property, inventories, or money.
+
+Population wealth classes may include impoverished, working, middle, wealthy, and elite categories, but thresholds must be configurable and based on a documented measure such as net worth and/or disposable resources adjusted for household size. Display the actual thresholds and avoid presenting class as a fixed percentage target.
+
+PHASE 7 — CIVILIZATION MEMORY & HISTORY
+
+Build a persistent event-history foundation:
+- Births, deaths, partnerships, household formation, migration, and clan emergence.
+- Tree/seed discoveries and planting milestones.
+- Home construction, expansion, purchase, sale, and destruction.
+- Inventions and important learning milestones.
+- First trades, merchant activity, market emergence, and major price changes.
+- Important resource shortages, harvests, and settlement milestones.
+
+Each event should record a timestamp or simulation date, involved individuals/households/clans, location, event type, and concise factual description. Events must be generated from real simulation outcomes, not fabricated narration.
+
+The history interface should support filtering by date, clan, family, individual, and event category. Preserve history after death and save/load.
+
+PHASE 8 — AI AUTONOMY, PRIORITIES & FAIRNESS
+
+Update agent planning so these systems interact coherently.
+
+Agents should consider:
+- Immediate survival and health.
+- Family and dependent care.
+- Housing safety and adequacy.
+- Work and household income.
+- Food reserves and production.
+- Property needs and affordability.
+- Social relationships and clan obligations.
+- Long-term household and clan goals.
+- Individual personality, knowledge, memory, morality, and preferences.
+
+Do not make agents omniscient. They should make decisions using observations, memory, available information, and imperfect beliefs. Allow mistakes, conflicting goals, negotiation, and learning.
+
+Preserve individual free will as an emergent behavior: agents are autonomous decision-makers with different preferences and priorities, not puppets executing one clan script. The player does not directly command them.
+
+Clans should aspire to become prosperous, advanced, secure, influential, and enduring, but pursue different strategies. Full government, warfare, advanced diplomacy, and military systems are future expansions; create clean extension points without claiming they are complete.
+
+PHASE 9 — PLAYER ROLE & CONTROLS
+
+The player is an observer and limited benefactor, not a terrain editor or direct commander.
+
+Remove or disable player-facing terrain modification tools such as Place Block, Remove Block, Add Water, and Plant Food. Do not remove internal simulation APIs needed by autonomous agents, procedural generation, or diagnostics. Do not accidentally break camera controls or existing inspection.
+
+Player capabilities:
+- Freely move the camera through the world.
+- Orbit, zoom, and pan smoothly.
+- Follow any individual.
+- Follow a household, family, clan, or settlement where practical.
+- Select an individual, home, business, market, building, or clan to inspect.
+- View clan territories and settlement boundaries as overlays derived from actual settlement, resource use, influence, and control—not arbitrary painted borders.
+- Inspect genealogy and civilization statistics.
+- Pause and change simulation speed.
+- Save and load worlds.
+
+Benefactor system:
+- Allow the player to select a clan and deliver a care package of resources.
+- A care package must be a clearly recorded intervention with a source, destination, contents, quantities, and simulation event.
+- It must add actual items to a real inventory or designated clan/household stockpile.
+- Recipients decide autonomously how to use, store, distribute, trade, or waste the resources.
+- Do not make the player choose how agents must use the resources.
+- Avoid duplication exploits and make interventions visible in history.
+
+If the care-package UI is implemented in this operation, it must be functional. If it is deferred, preserve a clear data/API design and report it as deferred rather than presenting a nonfunctional control.
+
+PHASE 10 — PERSISTENCE, PERFORMANCE & SAVE MIGRATIONS
+
+Extend the current versioned save schema safely.
+Persist:
+- Individual identities, genetics, ages, life stages, relationships, births, deaths.
+- Households, family trees, clan identities, membership, and history.
+- Plant species state, seed populations, collected seeds, planted seeds, and growth stages.
+- Homes, rooms, ownership, occupants, condition, and property listings.
+- Household accounts, money, assets, goods, businesses, market listings, and transactions.
+- Civilization statistics and historical events.
+- New AI memories, plans, and knowledge as appropriate.
+
+Requirements:
+- Existing saves must load safely with defaults/migrations for new fields.
+- Never silently wipe an existing world.
+- New-world initialization must create the existing six founders and initialize new systems correctly.
+- Autosave and manual save slots must continue to work.
+- Save/load roundtrip must preserve ownership and prevent duplicate assets or money.
+- Chunk data remains deterministic with modified voxel deltas persisted as before.
+
+Performance:
+- Preserve fixed timestep and render/simulation separation.
+- Avoid full-world scans every tick.
+- Use event-driven updates, spatial indexes, cached aggregates, and scheduled simulation tasks.
+- Use simplified distant simulation while preserving important households, clans, inventories, and historical events.
+- Avoid expensive genealogy rendering for every descendant at once.
+- Avoid runaway population growth, seed proliferation, market listing counts, and history memory use.
+- Establish sensible configurable population and simulation budgets without arbitrarily killing or deleting inhabitants.
+- Keep the game responsive on mobile-class hardware at the intended baseline settings.
+
+PHASE 11 — TESTING & ACCEPTANCE CRITERIA
+
+First run all existing Genesis tests and record the baseline. Then add automated tests for every applicable requirement.
+
+BIOLOGY & GENEALOGY
+- Six original founders remain intact in existing saves.
+- New-world founder population remains exactly three male and three female adults.
+- Parent-child relationships are valid and persistent.
+- Births create new dependent individuals, not adult agents.
+- Aging and life-stage transitions work.
+- Death preserves identity and genealogy.
+- Genetic inheritance produces plausible variation and no invalid values.
+- Family trees correctly represent multiple generations and partnerships.
+- Clan membership and lineage persist without forcing all families into one clan.
+
+PLANTS
+- Mature trees produce species-appropriate seeds under valid conditions.
+- Seeds can be collected and stored.
+- Seeds germinate only under suitable conditions.
+- Seedlings grow and can mature.
+- Inappropriate conditions can prevent germination.
+- Harvesting and regeneration do not create infinite resources.
+- Chunk unload/reload preserves relevant plant modifications.
+
+HOUSING
+- A family with inadequate shelter develops a housing goal.
+- Homes are constructed using actual materials and labor.
+- Room capacity and household needs are evaluated.
+- Larger families can seek expansion or relocation.
+- Home ownership and occupancy are distinct.
+- Property purchase and sale transfer ownership and money exactly once.
+- Buyers cannot purchase unaffordable homes.
+- Sellers do not abandon dependents without a valid housing plan.
+- Housing quality/value reflects actual property characteristics.
+
+ECONOMY & MARKETS
+- Goods have real quantities and ownership.
+- Transactions transfer goods and payment atomically.
+- No duplication or negative inventory/money bugs.
+- Surplus and unmet needs can motivate offers and purchases.
+- Supply/demand changes can affect prices.
+- A market emerges from repeated actual exchange behavior, not a population threshold.
+- Market structures require materials and labor.
+- Trade and price data persist after save/load.
+- Economic statistics reconcile with underlying accounts and inventories.
+- Wealth classes are calculated from actual household data.
+
+UI & PLAYER
+- Genealogy tab renders real relationships and can select individuals.
+- Civilization Atlas statistics match simulation state.
+- Real Estate and Economy sections show actual records.
+- Camera can freely move and follow individuals.
+- Player terrain-editing controls are absent/disabled without breaking simulation internals.
+- Care-package intervention, if included, changes real inventories and records an event.
+- UI remains usable on narrow/mobile screens.
+
+REGRESSION & SOAK TESTS
+- All existing Genesis tests continue to pass.
+- Deterministic world generation remains deterministic.
+- Existing physics, water, inventory, A* pathfinding, chunk persistence, and save/load continue working.
+- Run a long multi-generation simulation soak test with six founders and their descendants.
+- Track births, deaths, family formation, housing demand, construction, plant reproduction, seed germination, trades, money supply, inventories, market activity, and errors.
+- Test several different seeds and environmental conditions.
+- Report simulation duration, tick count, population trajectory, resource balances, major events, performance, and failures.
+- Ensure no runaway reproduction, infinite wealth, infinite seeds, impossible property ownership, or deadlocked households.
+
+IMPLEMENTATION APPROACH
+1. Inspect and map current code before editing.
+2. Provide a concise architecture plan identifying which existing modules will be extended and which new modules are needed.
+3. Implement shared data models and event/persistence foundations first.
+4. Implement biology and genealogy.
+5. Implement seed reproduction and natural plant regeneration.
+6. Implement household needs, rooms, housing construction, and ownership.
+7. Implement accounts, transactions, supply/demand, and emergent markets.
+8. Implement Civilization Atlas and history UI using real data.
+9. Update autonomous AI planning and player observer controls.
+10. Add migrations, diagnostics, acceptance tests, and soak tests.
+11. Run the production build and TypeScript checks.
+12. Fix regressions before declaring completion.
+
+Do not stop after creating interfaces or data structures. Connect the systems end-to-end and demonstrate their behavior through tests.
+
+FINAL REPORT REQUIRED
+When finished, provide:
+1. Exact files created and modified.
+2. Systems genuinely implemented and how they interact.
+3. Systems only partially implemented or deferred, with reasons.
+4. Save-schema changes and migration behavior.
+5. Existing Genesis regression results.
+6. New acceptance-test results, including failures.
+7. Multi-generation soak-test results with measured metrics.
+8. Performance observations and known limits.
+9. Browser/manual testing actually performed versus not performed.
+10. Clear instructions for starting a new test world and testing births, genealogy, seeds, family housing, property transactions, markets, statistics, camera following, and save/load.
+
+DEFINITION OF SUCCESS
+Operation 2 succeeds only when MICROVERSE MK2 has moved beyond six agents surviving in a valley and become the beginning of a persistent, multigenerational society.
+
+The inhabitants should begin creating families. Families should need homes, improve them, and potentially buy and sell them. Trees should reproduce through seeds. Households should produce and exchange goods. Markets should form from real supply and demand. Clans should emerge from social and family history. The player should be able to observe all of this through clear, attractive, data-driven interfaces without directly editing the terrain or commanding inhabitants.
+
+Make the world feel evolutionary, consequential, and alive. Preserve the working foundation. Build the next layer carefully, test it honestly, and make every system matter.

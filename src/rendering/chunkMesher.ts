@@ -264,10 +264,14 @@ export function buildChunkGeometry(world: VoxelWorld, chunk: Chunk): ChunkGeomet
 
         const def = getMaterial(mat);
 
-        // Sculpt berry bushes & edible wild plants as organic recessed shrub clusters
-        if (mat === MaterialId.BERRY_BUSH || mat === MaterialId.WILD_PLANT) {
-          const inset = mat === MaterialId.BERRY_BUSH ? 0.14 : 0.24;
-          const height = mat === MaterialId.BERRY_BUSH ? 0.76 : 0.52;
+        // Sculpt berry bushes, edible wild plants, and young saplings as organic recessed botanical clusters
+        if (
+          mat === MaterialId.BERRY_BUSH ||
+          mat === MaterialId.WILD_PLANT ||
+          mat === MaterialId.SAPLING
+        ) {
+          const inset = mat === MaterialId.SAPLING ? 0.30 : mat === MaterialId.BERRY_BUSH ? 0.14 : 0.24;
+          const height = mat === MaterialId.SAPLING ? 0.72 : mat === MaterialId.BERRY_BUSH ? 0.76 : 0.52;
           const uvRect = getAtlasUVBounds(def.visual.atlasIndexTop);
           for (const f of FACES) {
             if (f.faceType === 'bottom') continue;
@@ -292,7 +296,8 @@ export function buildChunkGeometry(world: VoxelWorld, chunk: Chunk): ChunkGeomet
           if (
             isOpaqueMaterial(neighbor) &&
             neighbor !== MaterialId.BERRY_BUSH &&
-            neighbor !== MaterialId.WILD_PLANT
+            neighbor !== MaterialId.WILD_PLANT &&
+            neighbor !== MaterialId.SAPLING
           ) {
             continue;
           }

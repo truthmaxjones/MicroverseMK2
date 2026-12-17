@@ -1,31 +1,28 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import {
   Activity,
+  BookOpen,
   ChevronDown,
   ChevronUp,
   Compass,
-  Droplets,
-  Hammer,
+  Gift,
+  GitFork,
+  Map,
   Menu,
-  MousePointerClick,
-  PackagePlus,
   Pause,
-  Pickaxe,
   Play,
   Save,
-  Sprout,
 } from 'lucide-react';
 import {
   SimulationEngine,
   SimSpeed,
   DiagnosticsSnapshot,
+  CarePackageResult,
   formatTimeOfDay,
   getDayPhaseLabel,
 } from './simulation/engine';
-import {
-  MaterialId,
-  PLACEABLE_MATERIALS,
-} from './simulation/materials';
+import { MaterialId } from './simulation/materials';
+import { CURRENCY_SYMBOL } from './simulation/economy';
 import {
   SimulationSettings,
   SaveSlotSummary,
@@ -38,39 +35,13 @@ import {
 } from './simulation/persistence';
 import {
   MicroverseSceneManager,
-  PlayerTool,
   SelectedBlockInfo,
 } from './rendering/sceneManager';
 import { InhabitantInspector } from './components/InhabitantInspector';
 import { MaterialInspector } from './components/MaterialInspector';
 import { DiagnosticsPanel } from './components/DiagnosticsPanel';
 import { MainMenuModal } from './components/MainMenuModal';
-
-const TOOL_BUTTONS: Array<{ id: PlayerTool; label: string; icon: React.FC<{ className?: string }> }> = [
-  { id: 'inspect', label: 'Inspect', icon: MousePointerClick },
-  { id: 'place', label: 'Place Block', icon: Hammer },
-  { id: 'remove', label: 'Remove', icon: Pickaxe },
-  { id: 'drop', label: 'Drop Item', icon: PackagePlus },
-  { id: 'water', label: 'Add Water', icon: Droplets },
-  { id: 'food', label: 'Plant Food', icon: Sprout },
-];
-
-const PALETTE_MATERIALS = PLACEABLE_MATERIALS.filter((m) =>
-  [
-    MaterialId.WOOD,
-    MaterialId.TIMBER_PLANK,
-    MaterialId.STONE,
-    MaterialId.STONE_BRICK,
-    MaterialId.SOIL,
-    MaterialId.FERTILE_SOIL,
-    MaterialId.SAND,
-    MaterialId.CLAY,
-    MaterialId.IRON_ORE,
-    MaterialId.COPPER_ORE,
-    MaterialId.COAL,
-    MaterialId.QUARTZ,
-  ].includes(m.id)
-);
+import { CivilizationAtlas, AtlasTab } from './components/CivilizationAtlas';
 
 export default function App() {
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
@@ -87,13 +58,14 @@ export default function App() {
   const [simSpeed, setSimSpeed] = useState<SimSpeed>(1);
   const [settings, setSettings] = useState<SimulationSettings>(() => loadSavedSettings());
 
-  // Player tools & selection
-  const [activeTool, setActiveTool] = useState<PlayerTool>('inspect');
-  const [activeMaterialId, setActiveMaterialId] = useState<MaterialId>(MaterialId.WOOD);
+  // Observer inspection, Civilization Atlas & territory overlay
   const [selectedInhabitantId, setSelectedInhabitantId] = useState<string | null>(null);
   const [selectedBlock, setSelectedBlock] = useState<SelectedBlockInfo | null>(null);
   const [isFollowing, setIsFollowing] = useState(false);
   const [showDiagnostics, setShowDiagnostics] = useState(false);
+  const [showTerritories, setShowTerritories] = useState(true);
+  const [atlasOpen, setAtlasOpen] = useState(false);
+  const [atlasTab, setAtlasTab] = useState<AtlasTab>('population');
   const [dockCollapsed, setDockCollapsed] = useState(false);
 
   // Main menu & saves
@@ -106,7 +78,7 @@ export default function App() {
     setToast(msg);
     window.setTimeout(() => {
       setToast((prev) => (prev === msg ? null : prev));
-    }, 2600);
+    }, 3000);
   }, []);
 
   const refreshSaves = useCallback(async () => {
@@ -143,9 +115,10 @@ export default function App() {
       onContextLost: () => setContextLost(true),
     });
     sceneRef.current = sceneMgr;
+    sceneMgr.setShowTerritories(true);
     setUiReady(true);
 
-    // Automatically restore previous autosave on refresh so player changes & founders persist!
+    // Automatically restore previous autosave on refresh (with Genesis v1 -> v2 migration!)
     let cancelled = false;
     (async () => {
       const existingAutosave = await loadWorldFromSlot('autosave');
@@ -196,10 +169,16 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [settings.autoSaveIntervalSec, refreshSaves]);
 
-  // Keyboard shortcuts (Space: pause, H: toggle dock, Esc: close menu/inspector)
+  // Keyboard shortcuts (Space: pause, H: toggle dock, A: toggle atlas, Esc: close modals/inspector)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement
+      ) {
+        return;
+      }
       if (e.code === 'Space') {
         e.preventDefault();
         if (engineRef.current) {
@@ -209,7 +188,8 @@ export default function App() {
       } else if (e.code === 'KeyH') {
         setDockCollapsed((c) => !c);
       } else if (e.code === 'Escape') {
-        if (menuOpen) setMenuOpen(false);
+        if (atlasOpen) setAtlasOpen(false);
+        else if (menuOpen) setMenuOpen(false);
         else if (selectedInhabitantId || selectedBlock || showDiagnostics) {
           setSelectedInhabitantId(null);
           setSelectedBlock(null);
@@ -225,15 +205,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [menuOpen, selectedInhabitantId, selectedBlock, showDiagnostics]);
-
-  // Keep SceneManager tool & material synced
-  useEffect(() => {
-    if (sceneRef.current) {
-      sceneRef.current.activeTool = activeTool;
-      sceneRef.current.activeMaterialId = activeMaterialId;
-    }
-  }, [activeTool, activeMaterialId]);
+  }, [atlasOpen, menuOpen, selectedInhabitantId, selectedBlock, showDiagnostics]);
 
   const handleSpeedChange = (speed: SimSpeed) => {
     const eng = engineRef.current;
@@ -243,12 +215,60 @@ export default function App() {
     if (speed > 0) setSimSpeed(speed);
   };
 
-  const handleSelectFounderFromDock = (id: string) => {
+  const openAtlas = (tab: AtlasTab) => {
+    setAtlasTab(tab);
+    setAtlasOpen(true);
+  };
+
+  const handleToggleTerritories = () => {
+    const next = !showTerritories;
+    setShowTerritories(next);
+    sceneRef.current?.setShowTerritories(next);
+  };
+
+  const handleFocusInhabitant = (id: string) => {
     setSelectedInhabitantId(id);
     setSelectedBlock(null);
     setShowDiagnostics(false);
-    setIsFollowing(true);
-    sceneRef.current?.focusOnInhabitant(id, true);
+    setAtlasOpen(false);
+    const agent = engineRef.current?.inhabitants.find((a) => a.id === id);
+    if (agent?.alive) {
+      setIsFollowing(true);
+      sceneRef.current?.focusOnInhabitant(id, true);
+    } else {
+      setIsFollowing(false);
+    }
+  };
+
+  const handleFocusHousehold = (hhId: string) => {
+    setAtlasOpen(false);
+    sceneRef.current?.focusOnHousehold(hhId);
+  };
+
+  const handleFocusClan = (clanId: string) => {
+    setAtlasOpen(false);
+    sceneRef.current?.focusOnClan(clanId);
+  };
+
+  const handleFocusPoint = (x: number, y: number, z: number) => {
+    setAtlasOpen(false);
+    sceneRef.current?.focusOnWorldPoint(x, y, z);
+  };
+
+  const handleDeliverCarePackage = (
+    clanId: string | null,
+    items: Array<{ materialId: MaterialId; quantity: number }>
+  ): CarePackageResult => {
+    const eng = engineRef.current;
+    if (!eng) {
+      return { delivered: false, totalItemsAdded: 0, recipientLabel: '', reason: 'Engine not initialized.' };
+    }
+    const res = eng.deliverCarePackage(clanId, items);
+    if (res.delivered) {
+      setHudTick((n) => n + 1);
+      showToast(`Care package (${res.totalItemsAdded} items) delivered to ${res.recipientLabel}`);
+    }
+    return res;
   };
 
   const handleQuickSave = async () => {
@@ -289,9 +309,10 @@ export default function App() {
     setSelectedInhabitantId(null);
     setSelectedBlock(null);
     setMenuOpen(false);
+    setAtlasOpen(false);
     setMenuNotice(null);
     setHudTick((n) => n + 1);
-    showToast(`Loaded "${loaded.label}" (Day ${loaded.dayCount})`);
+    showToast(`Loaded "${loaded.label}" (Yr ${engineRef.current.getYear()} · Day ${loaded.dayCount})`);
   };
 
   const handleContinueLatest = async () => {
@@ -306,13 +327,13 @@ export default function App() {
     eng.resetWithNewSeed(seed);
     mgr.rebuildAllVisuals();
     mgr.resetCameraToCamp();
-    // Immediately write fresh autosave so refreshing keeps the new world
     const data = eng.exportSaveData('autosave', 'Autosave');
     await saveWorldToSlot(data);
     await refreshSaves();
     setSelectedInhabitantId(null);
     setSelectedBlock(null);
     setMenuOpen(false);
+    setAtlasOpen(false);
     setMenuNotice(null);
     setHudTick((n) => n + 1);
     showToast(`Generated new world · Seed ${seed}`);
@@ -337,9 +358,29 @@ export default function App() {
   const eng = engineRef.current;
   const diag: DiagnosticsSnapshot | null = eng ? eng.getDiagnostics() : null;
   const inhabitants = eng?.inhabitants ?? [];
+  const livingInhabitants = inhabitants.filter((a) => a.alive);
   const selectedInhabitant = selectedInhabitantId
     ? inhabitants.find((a) => a.id === selectedInhabitantId) ?? null
     : null;
+  const selectedHousehold =
+    selectedInhabitant && eng ? eng.society.getHousehold(selectedInhabitant.householdId) ?? null : null;
+  const selectedClan =
+    selectedInhabitant && eng ? eng.society.getClan(selectedInhabitant.clanId) ?? null : null;
+
+  const selectedProperty =
+    selectedBlock && eng
+      ? eng.housing.findPropertyAtVoxel(selectedBlock.x, selectedBlock.y, selectedBlock.z) ?? null
+      : null;
+  const selectedPropertyOwner =
+    selectedProperty && selectedProperty.ownerHouseholdId && eng
+      ? eng.society.getHousehold(selectedProperty.ownerHouseholdId)?.name ?? null
+      : null;
+  const selectedPropertyOccupants =
+    selectedProperty && eng
+      ? selectedProperty.occupantHouseholdIds
+          .map((hid) => eng.society.getHousehold(hid)?.name)
+          .filter((n): n is string => Boolean(n))
+      : [];
 
   // Keep hudTick referenced so TypeScript doesn't flag unused
   void hudTick;
@@ -369,38 +410,44 @@ export default function App() {
       {/* Top Minimal HUD Bar */}
       {uiReady && eng && diag && (
         <header className="pointer-events-none fixed top-0 inset-x-0 z-20 p-3 flex flex-wrap items-center justify-between gap-2">
-          {/* World & Population Summary (Zero-Pill clean unboxed metadata) */}
+          {/* World & Civilization Summary (Zero-Pill clean unboxed metadata) */}
           <div className="pointer-events-auto flex items-center gap-3 px-3.5 py-2 rounded-lg bg-[#11161be6] border border-white/12 text-xs">
             <span className="font-semibold tracking-tight text-white whitespace-nowrap">
               MICROVERSE MK2
             </span>
             <span className="text-white/20" aria-hidden="true">|</span>
             <div className="flex items-center gap-2 text-slate-300 font-mono-num whitespace-nowrap">
+              <span>Yr {eng.getYear()}</span>
+              <span aria-hidden="true" className="text-slate-500">·</span>
               <span>Day {eng.dayCount}</span>
               <span aria-hidden="true" className="text-slate-500">·</span>
               <span>{formatTimeOfDay(eng.timeOfDay)}</span>
-              <span aria-hidden="true" className="text-slate-500">·</span>
-              <span className="font-sans text-slate-300">{getDayPhaseLabel(eng.timeOfDay)}</span>
+              <span aria-hidden="true" className="hidden sm:inline text-slate-500">·</span>
+              <span className="hidden sm:inline font-sans text-slate-300">
+                {getDayPhaseLabel(eng.timeOfDay)}
+              </span>
             </div>
-            <span className="hidden sm:inline text-white/20" aria-hidden="true">|</span>
-            <div className="hidden sm:flex items-center gap-2 text-slate-300 font-mono-num whitespace-nowrap">
-              <span>Pop {diag.livingInhabitants}/{diag.totalInhabitants}</span>
+            <span className="hidden md:inline text-white/20" aria-hidden="true">|</span>
+            <div className="hidden md:flex items-center gap-2 text-slate-300 font-mono-num whitespace-nowrap">
+              <span>Pop {diag.livingInhabitants}</span>
               <span aria-hidden="true" className="text-slate-500">·</span>
-              <span>Wood {diag.stockpileResources.wood}</span>
+              <span>Homes {diag.propertiesCount}</span>
               <span aria-hidden="true" className="text-slate-500">·</span>
-              <span>Stone {diag.stockpileResources.stone}</span>
+              <span>Clans {diag.clansCount}</span>
               <span aria-hidden="true" className="text-slate-500">·</span>
-              <span>Food {diag.stockpileResources.food}</span>
+              <span className="text-amber-300">
+                {Math.round(diag.totalCurrencySupply)} {CURRENCY_SYMBOL}
+              </span>
             </div>
-            <span className="hidden lg:inline text-white/20" aria-hidden="true">|</span>
-            <div className="hidden lg:flex items-center gap-2 text-slate-400 font-mono-num whitespace-nowrap">
+            <span className="hidden xl:inline text-white/20" aria-hidden="true">|</span>
+            <div className="hidden xl:flex items-center gap-2 text-slate-400 font-mono-num whitespace-nowrap">
               <span>Seed {eng.world.seed}</span>
               <span aria-hidden="true" className="text-slate-600">·</span>
-              <span>Shelter {diag.shelterProgress.built}/{diag.shelterProgress.total}</span>
+              <span>Markets {diag.marketsCount}</span>
             </div>
           </div>
 
-          {/* Right Controls: Simulation Speed + Diagnostics + Menu */}
+          {/* Right Controls: Simulation Speed + Atlas + Diagnostics + Menu */}
           <div className="pointer-events-auto flex items-center gap-1.5 px-2 py-1.5 rounded-lg bg-[#11161be6] border border-white/12">
             <div className="flex items-center gap-0.5 pr-1.5 border-r border-white/10">
               <button
@@ -417,7 +464,7 @@ export default function App() {
               >
                 {paused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
               </button>
-              {([0.5, 1, 2, 4] as SimSpeed[]).map((spd) => (
+              {([0.5, 1, 2, 4, 8] as SimSpeed[]).map((spd) => (
                 <button
                   key={spd}
                   onClick={() => handleSpeedChange(spd)}
@@ -431,6 +478,14 @@ export default function App() {
                 </button>
               ))}
             </div>
+
+            <button
+              onClick={() => openAtlas('population')}
+              className="px-2.5 py-1.5 rounded text-xs font-medium bg-emerald-600/20 hover:bg-emerald-600/35 text-emerald-200 border border-emerald-500/30 flex items-center gap-1.5 transition-colors whitespace-nowrap"
+            >
+              <BookOpen className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Atlas</span>
+            </button>
 
             <button
               onClick={() => {
@@ -447,7 +502,7 @@ export default function App() {
               }`}
             >
               <Activity className="w-3.5 h-3.5" />
-              <span className="hidden md:inline">Diagnostics</span>
+              <span className="hidden lg:inline">Diagnostics</span>
             </button>
 
             <button
@@ -472,6 +527,8 @@ export default function App() {
             <InhabitantInspector
               inhabitant={selectedInhabitant}
               allInhabitants={inhabitants}
+              household={selectedHousehold}
+              clan={selectedClan}
               isFollowing={isFollowing}
               onToggleFollow={() => {
                 const next = !isFollowing;
@@ -481,6 +538,8 @@ export default function App() {
                   if (next) sceneRef.current.focusOnInhabitant(selectedInhabitant.id, true);
                 }
               }}
+              onSelectInhabitant={handleFocusInhabitant}
+              onOpenGenealogy={() => openAtlas('genealogy')}
               onClose={() => {
                 setSelectedInhabitantId(null);
                 setIsFollowing(false);
@@ -496,6 +555,9 @@ export default function App() {
             <MaterialInspector
               block={selectedBlock}
               stockpile={eng.stockpiles[0] ?? null}
+              property={selectedProperty}
+              ownerHouseholdName={selectedPropertyOwner}
+              occupantNames={selectedPropertyOccupants}
               onClose={() => setSelectedBlock(null)}
             />
           )}
@@ -519,10 +581,10 @@ export default function App() {
         </div>
       )}
 
-      {/* Unified Collapsible Bottom Control Dock */}
+      {/* Unified Collapsible Bottom Observer & Benefactor Dock */}
       {uiReady && eng && (
         <div
-          className={`fixed left-1/2 -translate-x-1/2 z-20 flex flex-col items-center max-w-[min(940px,95vw)] transition-transform duration-200 ${
+          className={`fixed left-1/2 -translate-x-1/2 z-20 flex flex-col items-center max-w-[min(960px,95vw)] transition-transform duration-200 ${
             dockCollapsed ? 'bottom-0 translate-y-[calc(100%-32px)]' : 'bottom-3 translate-y-0'
           }`}
         >
@@ -532,32 +594,47 @@ export default function App() {
             className="px-3.5 py-1 rounded-t-md bg-[#11161be6] border border-b-0 border-white/12 text-[11px] font-medium text-slate-300 hover:text-white flex items-center gap-1.5 transition-colors whitespace-nowrap"
           >
             {dockCollapsed ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-            {dockCollapsed ? 'Show Controls' : 'Hide Controls'}
+            {dockCollapsed ? 'Show Observer Bar' : 'Hide Observer Bar'}
           </button>
 
           {/* Dock Panel */}
           <div className="w-full px-3 py-2.5 rounded-lg bg-[#11161be8] border border-white/12 shadow-2xl space-y-2">
-            {/* Row 1: God-Mode Tools + Camera Camp + Quick Save */}
+            {/* Row 1: Observer Navigation, Atlas Shortcuts, Territory Overlay & Benefactor Care Package */}
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-1 overflow-x-auto">
-                {TOOL_BUTTONS.map((t) => {
-                  const Icon = t.icon;
-                  const active = activeTool === t.id;
-                  return (
-                    <button
-                      key={t.id}
-                      onClick={() => setActiveTool(t.id)}
-                      className={`px-2.5 py-1.5 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
-                        active
-                          ? 'bg-emerald-600 text-white'
-                          : 'bg-white/5 text-slate-300 hover:bg-white/12 hover:text-white'
-                      }`}
-                    >
-                      <Icon className="w-3.5 h-3.5" />
-                      <span>{t.label}</span>
-                    </button>
-                  );
-                })}
+              <div className="flex items-center gap-1.5 overflow-x-auto">
+                <button
+                  onClick={() => openAtlas('population')}
+                  className="px-2.5 py-1.5 rounded-md bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/30 text-emerald-200 text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <BookOpen className="w-3.5 h-3.5" />
+                  <span>Civilization Atlas</span>
+                </button>
+                <button
+                  onClick={() => openAtlas('genealogy')}
+                  className="px-2.5 py-1.5 rounded-md bg-white/6 hover:bg-white/12 text-slate-200 text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <GitFork className="w-3.5 h-3.5" />
+                  <span>Genealogy</span>
+                </button>
+                <button
+                  onClick={handleToggleTerritories}
+                  className={`px-2.5 py-1.5 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+                    showTerritories
+                      ? 'bg-sky-600/25 text-sky-200 border border-sky-400/35'
+                      : 'bg-white/6 text-slate-300 hover:bg-white/12'
+                  }`}
+                >
+                  <Map className="w-3.5 h-3.5" />
+                  <span>Territories</span>
+                </button>
+                <button
+                  onClick={() => openAtlas('clans')}
+                  title="Send a benefactor care package to an emergent clan or settlement"
+                  className="px-2.5 py-1.5 rounded-md bg-amber-500/18 hover:bg-amber-500/28 border border-amber-400/30 text-amber-200 text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Gift className="w-3.5 h-3.5" />
+                  <span>Care Package</span>
+                </button>
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">
@@ -580,63 +657,61 @@ export default function App() {
               </div>
             </div>
 
-            {/* Row 2: Material Selector (only when placing or dropping) OR Quick 6-Founder Strip */}
-            {(activeTool === 'place' || activeTool === 'drop') ? (
-              <div className="pt-2 border-t border-white/10 flex items-center gap-1.5 overflow-x-auto">
-                <span className="text-[11px] text-slate-400 pr-1 whitespace-nowrap shrink-0">
-                  Material:
-                </span>
-                {PALETTE_MATERIALS.map((mat) => (
+            {/* Row 2: Scrollable Living Residents Strip */}
+            <div className="pt-2 border-t border-white/10 flex items-center gap-1.5 overflow-x-auto">
+              <span className="text-[11px] text-slate-400 pr-1 whitespace-nowrap shrink-0 font-mono-num">
+                Living ({livingInhabitants.length}):
+              </span>
+              {livingInhabitants.map((agent) => {
+                const selected = selectedInhabitantId === agent.id;
+                const alert = agent.hunger > 75 || agent.hydration < 25 || agent.health < 50;
+                const stageTag =
+                  agent.lifeStage === 'infant'
+                    ? 'inf'
+                    : agent.lifeStage === 'child'
+                    ? 'chd'
+                    : agent.lifeStage === 'adolescent'
+                    ? 'ado'
+                    : agent.currentAction.toLowerCase();
+                return (
                   <button
-                    key={mat.id}
-                    onClick={() => setActiveMaterialId(mat.id)}
+                    key={agent.id}
+                    onClick={() => handleFocusInhabitant(agent.id)}
                     className={`px-2.5 py-1 rounded text-xs flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
-                      activeMaterialId === mat.id
-                        ? 'bg-white/18 text-white border border-white/30'
-                        : 'bg-white/5 text-slate-300 hover:bg-white/10 border border-transparent'
+                      selected
+                        ? 'bg-amber-500/22 text-amber-200 border border-amber-400/45'
+                        : 'bg-white/5 text-slate-200 hover:bg-white/12 border border-transparent'
                     }`}
                   >
                     <span
-                      className="w-2.5 h-2.5 rounded-xs border border-white/20 shrink-0"
-                      style={{ backgroundColor: mat.visual.hex }}
+                      className="w-2 h-2 rounded-xs shrink-0"
+                      style={{ backgroundColor: agent.appearance.tunicHex }}
                     />
-                    <span>{mat.name}</span>
+                    <span>{agent.name.split(' ')[0]}</span>
+                    <span className={`text-[11px] font-mono-num ${alert ? 'text-amber-400' : 'text-slate-400'}`}>
+                      {stageTag}
+                    </span>
                   </button>
-                ))}
-              </div>
-            ) : (
-              <div className="pt-2 border-t border-white/10 flex items-center gap-1.5 overflow-x-auto">
-                <span className="text-[11px] text-slate-400 pr-1 whitespace-nowrap shrink-0">
-                  Founders:
-                </span>
-                {inhabitants.map((agent) => {
-                  const selected = selectedInhabitantId === agent.id;
-                  const alert = agent.hunger > 75 || agent.hydration < 25 || agent.health < 50;
-                  return (
-                    <button
-                      key={agent.id}
-                      onClick={() => handleSelectFounderFromDock(agent.id)}
-                      className={`px-2.5 py-1 rounded text-xs flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
-                        selected
-                          ? 'bg-amber-500/22 text-amber-200 border border-amber-400/45'
-                          : 'bg-white/5 text-slate-200 hover:bg-white/12 border border-transparent'
-                      }`}
-                    >
-                      <span
-                        className="w-2 h-2 rounded-xs shrink-0"
-                        style={{ backgroundColor: agent.appearance.tunicHex }}
-                      />
-                      <span>{agent.name.split(' ')[0]}</span>
-                      <span className={`text-[11px] font-mono-num ${alert ? 'text-amber-400' : 'text-slate-400'}`}>
-                        {agent.currentAction.toLowerCase()}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
+                );
+              })}
+            </div>
           </div>
         </div>
+      )}
+
+      {/* Civilization Atlas Modal */}
+      {eng && (
+        <CivilizationAtlas
+          isOpen={atlasOpen}
+          initialTab={atlasTab}
+          engine={eng}
+          onClose={() => setAtlasOpen(false)}
+          onFocusInhabitant={handleFocusInhabitant}
+          onFocusHousehold={handleFocusHousehold}
+          onFocusClan={handleFocusClan}
+          onFocusPoint={handleFocusPoint}
+          onDeliverCarePackage={handleDeliverCarePackage}
+        />
       )}
 
       {/* Main Menu Modal */}

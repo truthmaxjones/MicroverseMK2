@@ -13,6 +13,49 @@ import type { Vec3i } from './world';
 
 export type Sex = 'female' | 'male';
 
+export type LifeStage = 'infant' | 'child' | 'adolescent' | 'adult' | 'elder';
+
+export type EconomicRole =
+  | 'dependent'
+  | 'forager'
+  | 'woodcutter'
+  | 'miner'
+  | 'builder'
+  | 'forester'
+  | 'merchant'
+  | 'caretaker';
+
+export interface GeneticsProfile {
+  /** 0.7..1.3 vitality & lifespan factor */
+  vigor: number;
+  /** 0.8..1.2 metabolic efficiency */
+  metabolism: number;
+  /** 1.54..1.94 adult target height in meters */
+  staturePotentialM: number;
+  /** 28..75 natural adult strength baseline */
+  strengthPotential: number;
+  /** 0.2..0.95 inherited personality predispositions */
+  curiosityGene: number;
+  diligenceGene: number;
+  sociabilityGene: number;
+  cautionGene: number;
+  boldnessGene: number;
+  /** 0.35..0.95 reproductive fertility */
+  fertility: number;
+  /** 0..1 continuous skin tone blend index */
+  skinToneIndex: number;
+  /** 0..1 hair darkness index */
+  hairToneIndex: number;
+}
+
+export interface PregnancyState {
+  fatherId: string;
+  conceivedDay: number;
+  dueDay: number;
+  /** 0..1 gestation progress */
+  progress: number;
+}
+
 export type AgentGoalType =
   | 'SATISFY_HUNGER'
   | 'SATISFY_THIRST'
@@ -22,6 +65,11 @@ export type AgentGoalType =
   | 'GATHER_STONE'
   | 'DEPOSIT_RESOURCES'
   | 'BUILD_SHELTER'
+  | 'BUILD_HOME'
+  | 'CARE_FOR_CHILD'
+  | 'PLANT_SEED'
+  | 'TRADE_GOODS'
+  | 'BUILD_MARKET'
   | 'SHARE_KNOWLEDGE'
   | 'EXPLORE_TERRAIN'
   | 'ESCAPE_DANGER';
@@ -36,6 +84,10 @@ export type AgentActionType =
   | 'DEPOSIT'
   | 'WITHDRAW'
   | 'BUILD'
+  | 'BUILD_PROPERTY'
+  | 'CARE'
+  | 'PLANT'
+  | 'TRADE'
   | 'SOCIALIZE'
   | 'PICKUP';
 
@@ -76,6 +128,8 @@ export interface AgentSkills {
   mining: number;
   building: number;
   navigation: number;
+  forestry: number;
+  trading: number;
 }
 
 export interface AgentAppearance {
@@ -119,6 +173,10 @@ export interface ActionStep {
   targetPos?: Vec3i;
   targetMaterialId?: MaterialId;
   targetAgentId?: string;
+  propertyId?: string;
+  listingId?: string;
+  targetPropertyId?: string;
+  targetListingId?: string;
   durationSec?: number;
   progressSec?: number;
   blueprintIndex?: number;
@@ -130,6 +188,28 @@ export interface Inhabitant {
   sex: Sex;
   ageYears: number;
   alive: boolean;
+
+  // Operation 2: Identity, Genetics, Life Stage & Genealogy
+  birthDay: number;
+  expectedLifespanYears: number;
+  lifeStage: LifeStage;
+  deathDay: number | null;
+  deathCause: string | null;
+  generation: number;
+  motherId: string | null;
+  fatherId: string | null;
+  adoptedByIds: string[];
+  partnerId: string | null;
+  formerPartnerIds: string[];
+  childrenIds: string[];
+  householdId: string | null;
+  clanId: string | null;
+  genetics: GeneticsProfile;
+  pregnancy: PregnancyState | null;
+  lastBirthDay: number;
+  /** Personal currency balance in Settlement Marks (◈) */
+  wallet: number;
+  economicRole: EconomicRole;
 
   // Spatial physics state
   x: number;
@@ -323,12 +403,55 @@ export function createFoundingInhabitants(
     // Give each founder a tiny realistic starting ration (2 wild berries)
     addItemToInventory(inv, MaterialId.BERRIES, 2, 1.0);
 
+    const skinToneMap = [0.22, 0.36, 0.78, 0.16, 0.24, 0.56];
+    const hairToneMap = [0.72, 0.85, 0.94, 0.28, 0.92, 0.88];
+    const genetics: GeneticsProfile = {
+      vigor: Number((0.92 + (idx % 3) * 0.08).toFixed(2)),
+      metabolism: Number((0.94 + ((idx + 1) % 3) * 0.06).toFixed(2)),
+      staturePotentialM: tpl.heightM,
+      strengthPotential: tpl.strength,
+      curiosityGene: tpl.personality.curiosity,
+      diligenceGene: tpl.personality.diligence,
+      sociabilityGene: tpl.personality.sociability,
+      cautionGene: tpl.personality.caution,
+      boldnessGene: tpl.personality.boldness,
+      fertility: Number((0.68 + (idx % 3) * 0.09).toFixed(2)),
+      skinToneIndex: skinToneMap[idx] ?? 0.4,
+      hairToneIndex: hairToneMap[idx] ?? 0.7,
+    };
+
     return {
       id: tpl.id,
       name: tpl.name,
       sex: tpl.sex,
       ageYears: tpl.ageYears,
       alive: true,
+      birthDay: Math.round(1 - tpl.ageYears * 12),
+      expectedLifespanYears: Math.round(64 + genetics.vigor * 14),
+      lifeStage: computeLifeStage(tpl.ageYears),
+      deathDay: null,
+      deathCause: null,
+      generation: 1,
+      motherId: null,
+      fatherId: null,
+      adoptedByIds: [],
+      partnerId: null,
+      formerPartnerIds: [],
+      childrenIds: [],
+      householdId: null,
+      clanId: null,
+      genetics,
+      pregnancy: null,
+      lastBirthDay: -100,
+      wallet: 20, // Modest founding pouch (6 * 20 = 120 ◈ total initial supply)
+      economicRole:
+        idx === 0 || idx === 4
+          ? 'forager'
+          : idx === 1 || idx === 3
+          ? 'builder'
+          : idx === 5
+          ? 'woodcutter'
+          : 'forester',
       x,
       y,
       z,
@@ -338,7 +461,7 @@ export function createFoundingInhabitants(
       yaw: idx * 1.05,
       grounded: true,
       health: 100,
-      hunger: 18 + idx * 4, // slightly staggered needs so behavior starts organically varied
+      hunger: 18 + idx * 4,
       hydration: 82 - idx * 3,
       energy: 92 - idx * 2,
       stamina: 100,
@@ -365,6 +488,8 @@ export function createFoundingInhabitants(
         mining: 1.0 + (tpl.personality.diligence > 0.85 ? 0.2 : 0),
         building: 1.0,
         navigation: 1.0 + (tpl.personality.boldness > 0.8 ? 0.2 : 0),
+        forestry: 1.0 + (tpl.personality.curiosity > 0.75 ? 0.15 : 0),
+        trading: 1.0 + (tpl.personality.sociability > 0.75 ? 0.2 : 0),
       },
       inventory: inv,
       currentGoal: 'EXPLORE_TERRAIN',
@@ -402,6 +527,84 @@ export function createFoundingInhabitants(
   }
 
   return founders;
+}
+
+export function computeLifeStage(ageYears: number): LifeStage {
+  if (ageYears < 2) return 'infant';
+  if (ageYears < 10) return 'child';
+  if (ageYears < 16) return 'adolescent';
+  if (ageYears < 58) return 'adult';
+  return 'elder';
+}
+
+/**
+ * Safely migrates a Genesis v1 Inhabitant record into a full Operation 2 Inhabitant
+ * without losing identity, stats, inventory, memories, or relationships.
+ */
+export function hydrateInhabitantOp2(raw: any, currentDay = 1): Inhabitant {
+  const ageYears = Number(raw.ageYears ?? 25);
+  const personality = raw.personality ?? {
+    curiosity: 0.65,
+    diligence: 0.7,
+    sociability: 0.65,
+    caution: 0.6,
+    boldness: 0.6,
+  };
+  const body = raw.body ?? {
+    heightM: 1.72,
+    bodyMassKg: 68,
+    muscleMassKg: 28,
+    fatMassKg: 15,
+    strength: 42,
+    workOutputMultiplier: 1.0,
+  };
+  const genetics: GeneticsProfile = raw.genetics ?? {
+    vigor: 1.0,
+    metabolism: 1.0,
+    staturePotentialM: body.heightM || 1.72,
+    strengthPotential: body.strength || 42,
+    curiosityGene: personality.curiosity,
+    diligenceGene: personality.diligence,
+    sociabilityGene: personality.sociability,
+    cautionGene: personality.caution,
+    boldnessGene: personality.boldness,
+    fertility: 0.75,
+    skinToneIndex: 0.4,
+    hairToneIndex: 0.7,
+  };
+
+  return {
+    ...raw,
+    ageYears,
+    birthDay: raw.birthDay ?? Math.round(currentDay - ageYears * 12),
+    expectedLifespanYears: raw.expectedLifespanYears ?? Math.round(64 + genetics.vigor * 14),
+    lifeStage: raw.lifeStage ?? computeLifeStage(ageYears),
+    deathDay: raw.deathDay ?? null,
+    deathCause: raw.deathCause ?? null,
+    generation: raw.generation ?? 1,
+    motherId: raw.motherId ?? null,
+    fatherId: raw.fatherId ?? null,
+    adoptedByIds: Array.isArray(raw.adoptedByIds) ? raw.adoptedByIds : [],
+    partnerId: raw.partnerId ?? null,
+    formerPartnerIds: Array.isArray(raw.formerPartnerIds) ? raw.formerPartnerIds : [],
+    childrenIds: Array.isArray(raw.childrenIds) ? raw.childrenIds : [],
+    householdId: raw.householdId ?? null,
+    clanId: raw.clanId ?? null,
+    genetics,
+    pregnancy: raw.pregnancy ?? null,
+    lastBirthDay: raw.lastBirthDay ?? -100,
+    wallet: typeof raw.wallet === 'number' ? raw.wallet : 20,
+    economicRole: raw.economicRole ?? (ageYears < 10 ? 'dependent' : 'forager'),
+    skills: {
+      foraging: raw.skills?.foraging ?? 1.0,
+      woodcutting: raw.skills?.woodcutting ?? 1.0,
+      mining: raw.skills?.mining ?? 1.0,
+      building: raw.skills?.building ?? 1.0,
+      navigation: raw.skills?.navigation ?? 1.0,
+      forestry: raw.skills?.forestry ?? 1.0,
+      trading: raw.skills?.trading ?? 1.0,
+    },
+  };
 }
 
 export function computeCarryCapacityKg(strength: number, bodyMassKg: number): number {

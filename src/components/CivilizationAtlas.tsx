@@ -1,0 +1,1244 @@
+import React, { useMemo, useState } from 'react';
+import {
+  X,
+  BookOpen,
+  Users,
+  GitFork,
+  Home,
+  Coins,
+  Lightbulb,
+  Building2,
+  Trees,
+  Shield,
+  ScrollText,
+  Gift,
+  ZoomIn,
+  ZoomOut,
+  RotateCcw,
+  Crosshair,
+} from 'lucide-react';
+import type { SimulationEngine, CarePackageResult } from '../simulation/engine';
+import { MaterialId, getMaterial } from '../simulation/materials';
+import { dayToYear, HistoryCategory } from '../simulation/history';
+import { getItemCount } from '../simulation/inventory';
+import type { ClanEmblemId } from '../simulation/society';
+
+export type AtlasTab =
+  | 'population'
+  | 'genealogy'
+  | 'real_estate'
+  | 'economy'
+  | 'inventions'
+  | 'buildings'
+  | 'resources'
+  | 'clans'
+  | 'history';
+
+interface Props {
+  isOpen: boolean;
+  initialTab: AtlasTab;
+  engine: SimulationEngine;
+  onClose: () => void;
+  onFocusInhabitant: (id: string) => void;
+  onFocusHousehold: (hhId: string) => void;
+  onFocusClan: (clanId: string) => void;
+  onFocusPoint: (x: number, y: number, z: number) => void;
+  onDeliverCarePackage: (
+    clanId: string | null,
+    items: Array<{ materialId: MaterialId; quantity: number }>
+  ) => CarePackageResult;
+}
+
+const TABS: Array<{ id: AtlasTab; label: string; icon: React.FC<{ className?: string }> }> = [
+  { id: 'population', label: 'Population', icon: Users },
+  { id: 'genealogy', label: 'Genealogy', icon: GitFork },
+  { id: 'real_estate', label: 'Real Estate', icon: Home },
+  { id: 'economy', label: 'Economy', icon: Coins },
+  { id: 'inventions', label: 'Inventions', icon: Lightbulb },
+  { id: 'buildings', label: 'Buildings', icon: Building2 },
+  { id: 'resources', label: 'Resources', icon: Trees },
+  { id: 'clans', label: 'Clans & Aid', icon: Shield },
+  { id: 'history', label: 'History', icon: ScrollText },
+];
+
+function ClanEmblemSvg({ emblem, primary, secondary }: { emblem: ClanEmblemId; primary: string; secondary: string }) {
+  return (
+    <svg width="28" height="28" viewBox="0 0 28 28" className="shrink-0">
+      <rect x="2" y="2" width="24" height="24" rx="4" fill={primary} stroke={secondary} strokeWidth="1.5" />
+      {emblem === 'oak' && <path d="M14 7c3 0 5 2 5 5 0 2-1.5 3.5-3.5 4V21h-3v-5c-2-.5-3.5-2-3.5-4 0-3 2-5 5-5z" fill={secondary} />}
+      {emblem === 'river' && <path d="M6 11c2.5-2 5.5 2 8 0s5.5 2 8 0M6 17c2.5-2 5.5 2 8 0s5.5 2 8 0" stroke={secondary} strokeWidth="2.2" fill="none" strokeLinecap="round" />}
+      {emblem === 'hearth' && <path d="M14 7c2.5 3 4 5.5 4 8a4 4 0 1 1-8 0c0-2.5 1.5-5 4-8z" fill={secondary} />}
+      {emblem === 'peak' && <path d="M6 20l6-11 4 7 2-3 4 7H6z" fill={secondary} />}
+      {emblem === 'sun' && <circle cx="14" cy="14" r="5" fill={secondary} />}
+      {emblem === 'anvil' && <path d="M7 12h14l-2 4h-3v4h-4v-4H9l-2-4z" fill={secondary} />}
+      {emblem === 'wheat' && <path d="M14 6v16M14 10l-4-2M14 10l4-2M14 14l-4-2M14 14l4-2" stroke={secondary} strokeWidth="2" strokeLinecap="round" />}
+      {emblem === 'star' && <path d="M14 6l2.3 5 5.2.6-3.9 3.6 1 5.2-4.6-2.6-4.6 2.6 1-5.2-3.9-3.6 5.2-.6z" fill={secondary} />}
+    </svg>
+  );
+}
+
+function PriceSparkline({ history }: { history: Array<{ day: number; price: number }> }) {
+  if (history.length < 2) {
+    return <span className="text-[11px] text-slate-500 font-mono-num">—</span>;
+  }
+  const vals = history.map((h) => h.price);
+  const min = Math.min(...vals) * 0.92;
+  const max = Math.max(...vals) * 1.08;
+  const span = Math.max(0.1, max - min);
+  const w = 72;
+  const h = 20;
+  const pts = vals
+    .map((v, i) => {
+      const x = (i / Math.max(1, vals.length - 1)) * w;
+      const y = h - ((v - min) / span) * h;
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    })
+    .join(' ');
+  const rising = vals[vals.length - 1] >= vals[0];
+  return (
+    <svg width={w} height={h} className="overflow-visible">
+      <polyline
+        fill="none"
+        stroke={rising ? '#5ec28f' : '#e08b5a'}
+        strokeWidth="1.5"
+        points={pts}
+      />
+    </svg>
+  );
+}
+
+export const CivilizationAtlas: React.FC<Props> = ({
+  isOpen,
+  initialTab,
+  engine,
+  onClose,
+  onFocusInhabitant,
+  onFocusHousehold,
+  onFocusClan,
+  onFocusPoint,
+  onDeliverCarePackage,
+}) => {
+  const [tab, setTab] = useState<AtlasTab>(initialTab);
+
+  // Sync tab whenever caller re-opens Atlas to a specific section
+  React.useEffect(() => {
+    if (isOpen) setTab(initialTab);
+  }, [isOpen, initialTab]);
+
+  // Genealogy pan/zoom & filter state
+  const [genZoom, setGenZoom] = useState(1);
+  const [genPan, setGenPan] = useState({ x: 24, y: 24 });
+  const [genDragging, setGenDragging] = useState(false);
+  const [genDragStart, setGenDragStart] = useState({ x: 0, y: 0 });
+  const [genClanFilter, setGenClanFilter] = useState<string>('all');
+  const [genStatusFilter, setGenStatusFilter] = useState<'all' | 'living' | 'deceased'>('all');
+  const [genSearch, setGenSearch] = useState('');
+
+  // History filter state
+  const [histCategory, setHistCategory] = useState<HistoryCategory | 'all'>('all');
+  const [histClan, setHistClan] = useState<string>('all');
+  const [histQuery, setHistQuery] = useState('');
+
+  // Benefactor Care Package form state
+  const [careTargetClanId, setCareTargetClanId] = useState<string>('settlement');
+  const [careBerries, setCareBerries] = useState(8);
+  const [careWood, setCareWood] = useState(8);
+  const [careStone, setCareStone] = useState(6);
+  const [careSeeds, setCareSeeds] = useState(4);
+  const [careNotice, setCareNotice] = useState<string | null>(null);
+
+  const data = useMemo(() => (isOpen ? engine.getCivilizationAtlasData() : null), [isOpen, engine, engine.tick]);
+
+  if (!isOpen || !data) return null;
+
+  const sym = data.currencySymbol;
+
+  // Compute Genealogy layout coordinates per generation
+  const filteredPeople = data.inhabitants.filter((p) => {
+    if (genClanFilter !== 'all' && (p.clanId ?? 'none') !== genClanFilter) return false;
+    if (genStatusFilter === 'living' && !p.alive) return false;
+    if (genStatusFilter === 'deceased' && p.alive) return false;
+    if (genSearch.trim() && !p.name.toLowerCase().includes(genSearch.trim().toLowerCase())) return false;
+    return true;
+  });
+
+  const byGen = new Map<number, typeof filteredPeople>();
+  for (const p of filteredPeople) {
+    const arr = byGen.get(p.generation) ?? [];
+    arr.push(p);
+    byGen.set(p.generation, arr);
+  }
+  const genNums = Array.from(byGen.keys()).sort((a, b) => a - b);
+  const nodePos = new Map<string, { x: number; y: number }>();
+  const cardW = 166;
+  const cardH = 68;
+  const gapX = 24;
+  const gapY = 66;
+  genNums.forEach((g, rowIdx) => {
+    const row = byGen.get(g) ?? [];
+    row.forEach((person, colIdx) => {
+      nodePos.set(person.id, {
+        x: colIdx * (cardW + gapX) + 16,
+        y: rowIdx * (cardH + gapY) + 16,
+      });
+    });
+  });
+
+  const handleSendCarePackage = () => {
+    const items = [
+      { materialId: MaterialId.BERRIES, quantity: careBerries },
+      { materialId: MaterialId.WOOD, quantity: careWood },
+      { materialId: MaterialId.RAW_STONE, quantity: careStone },
+      { materialId: MaterialId.SEEDS, quantity: careSeeds },
+    ].filter((i) => i.quantity > 0);
+    const res = onDeliverCarePackage(careTargetClanId === 'settlement' ? null : careTargetClanId, items);
+    setCareNotice(
+      res.delivered
+        ? `Delivered ${res.totalItemsAdded} resources to ${res.recipientLabel}. Logged in History.`
+        : `Could not deliver: ${res.reason ?? 'unknown error'}`
+    );
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3 sm:p-5">
+      <div className="w-full max-w-6xl h-[min(86vh,780px)] flex flex-col bg-[#10151bf7] border border-white/14 rounded-lg text-slate-100 shadow-2xl overflow-hidden">
+        {/* Atlas Header */}
+        <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <BookOpen className="w-4 h-4 text-emerald-400 shrink-0" />
+            <h2 className="text-sm font-semibold text-white tracking-tight truncate">
+              Civilization Atlas
+            </h2>
+            <span className="text-xs text-slate-400 font-mono-num whitespace-nowrap">
+              Year {data.year} · Day {data.dayCount} · {data.livingCount} living · {data.clans.length} clans · Supply {data.moneyAudit.actual.toFixed(0)}{sym}
+            </span>
+          </div>
+          <button
+            onClick={onClose}
+            aria-label="Close Civilization Atlas"
+            className="p-1.5 rounded text-slate-400 hover:text-white hover:bg-white/10 transition-colors"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Section Tabs */}
+        <div className="px-3 py-2 border-b border-white/10 flex items-center gap-1 overflow-x-auto bg-white/[0.02]">
+          {TABS.map((t) => {
+            const Icon = t.icon;
+            const active = tab === t.id;
+            return (
+              <button
+                key={t.id}
+                onClick={() => setTab(t.id)}
+                className={`px-2.5 py-1.5 rounded text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+                  active
+                    ? 'bg-emerald-600 text-white'
+                    : 'text-slate-300 hover:bg-white/8 hover:text-white'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                <span>{t.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Main Scrollable Content */}
+        <div className="flex-1 overflow-y-auto p-4 text-xs space-y-5">
+          {/* 1. POPULATION & WEALTH CLASSES */}
+          {tab === 'population' && (
+            <>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="p-3 rounded bg-white/[0.03] border border-white/8">
+                  <div className="text-slate-400">Living Population</div>
+                  <div className="text-xl font-semibold font-mono-num text-white mt-0.5">{data.livingCount}</div>
+                  <div className="text-[11px] text-slate-400 font-mono-num">
+                    {data.deceasedCount} deceased · {data.generationsCount} gen
+                  </div>
+                </div>
+                <div className="p-3 rounded bg-white/[0.03] border border-white/8">
+                  <div className="text-slate-400">Births / Deaths</div>
+                  <div className="text-xl font-semibold font-mono-num text-white mt-0.5">
+                    +{data.totalBirths} / -{data.totalDeaths}
+                  </div>
+                  <div className="text-[11px] text-slate-400 font-mono-num">
+                    Net {data.totalBirths - data.totalDeaths >= 0 ? '+' : ''}{data.totalBirths - data.totalDeaths} since Day 1
+                  </div>
+                </div>
+                <div className="p-3 rounded bg-white/[0.03] border border-white/8">
+                  <div className="text-slate-400">Active Households</div>
+                  <div className="text-xl font-semibold font-mono-num text-white mt-0.5">{data.activeHouseholds.length}</div>
+                  <div className="text-[11px] text-slate-400 font-mono-num">
+                    Avg {(data.livingCount / Math.max(1, data.activeHouseholds.length)).toFixed(1)} per home
+                  </div>
+                </div>
+                <div className="p-3 rounded bg-white/[0.03] border border-white/8">
+                  <div className="text-slate-400">Avg Household Net Worth</div>
+                  <div className="text-xl font-semibold font-mono-num text-emerald-300 mt-0.5">
+                    {data.avgHouseholdWealth.toFixed(1)}{sym}
+                  </div>
+                  <div className="text-[11px] text-slate-400 font-mono-num">
+                    Total {data.totalNetWorth.toFixed(1)}{sym}
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="p-3.5 rounded bg-white/[0.025] border border-white/8 space-y-2.5">
+                  <h3 className="font-semibold text-white">Life-Stage Demographics</h3>
+                  {Object.entries(data.lifeStageCounts).map(([stage, count]) => {
+                    const pct = data.livingCount > 0 ? Math.round((count / data.livingCount) * 100) : 0;
+                    return (
+                      <div key={stage} className="space-y-1">
+                        <div className="flex justify-between font-mono-num">
+                          <span className="capitalize font-sans text-slate-300">{stage}</span>
+                          <span>{count} ({pct}%)</span>
+                        </div>
+                        <div className="h-1.5 bg-white/8 rounded-sm overflow-hidden">
+                          <div className="h-full bg-emerald-500" style={{ width: `${pct}%` }} />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="p-3.5 rounded bg-white/[0.025] border border-white/8 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <h3 className="font-semibold text-white">Wealth Class Distribution</h3>
+                    <span className="text-[11px] text-slate-400">Reconciled Household Net Worth</span>
+                  </div>
+                  <div className="divide-y divide-white/8">
+                    {data.wealthClassCounts.map((wc) => (
+                      <div key={wc.id} className="py-1.5 flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className="w-2.5 h-2.5 rounded-xs shrink-0" style={{ backgroundColor: wc.colorHex }} />
+                          <span className="text-slate-200 font-medium">{wc.label}</span>
+                          <span className="text-[11px] text-slate-400 font-mono-num">
+                            {wc.minNetWorth === -Infinity
+                              ? `< ${Math.ceil(wc.maxNetWorth)}${sym}`
+                              : wc.maxNetWorth === Infinity
+                              ? `>= ${wc.minNetWorth}${sym}`
+                              : `${wc.minNetWorth}–${Math.floor(wc.maxNetWorth)}${sym}`}
+                          </span>
+                        </div>
+                        <div className="font-mono-num text-slate-200">
+                          {wc.households} hh · {wc.people} ppl
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <h3 className="font-semibold text-white">Active Residents ({data.livingCount})</h3>
+                <div className="overflow-x-auto border border-white/8 rounded">
+                  <table className="w-full text-left border-collapse">
+                    <thead className="bg-white/[0.04] text-slate-400">
+                      <tr>
+                        <th className="py-2 px-3 font-medium">Name</th>
+                        <th className="py-2 px-3 font-medium">Stage / Age</th>
+                        <th className="py-2 px-3 font-medium">Household</th>
+                        <th className="py-2 px-3 font-medium">Role</th>
+                        <th className="py-2 px-3 font-medium">Wallet</th>
+                        <th className="py-2 px-3 font-medium">Activity</th>
+                        <th className="py-2 px-3 font-medium text-right">Focus</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/8">
+                      {data.inhabitants
+                        .filter((a) => a.alive)
+                        .map((a) => {
+                          const hh = engine.society.getHousehold(a.householdId);
+                          return (
+                            <tr key={a.id} className="hover:bg-white/[0.03]">
+                              <td className="py-2 px-3 font-medium text-white">
+                                <span className="inline-block w-2 h-2 rounded-xs mr-2" style={{ backgroundColor: a.appearance.tunicHex }} />
+                                {a.name}
+                                <span className="text-[11px] text-slate-500 ml-1.5 font-mono-num">G{a.generation}</span>
+                              </td>
+                              <td className="py-2 px-3 font-mono-num text-slate-300 capitalize">
+                                {a.lifeStage} · {Math.floor(a.ageYears)}y
+                              </td>
+                              <td className="py-2 px-3 text-slate-300">{hh?.name ?? '—'}</td>
+                              <td className="py-2 px-3 text-slate-300 capitalize">{a.economicRole}</td>
+                              <td className="py-2 px-3 font-mono-num text-emerald-300">{a.wallet.toFixed(1)}{sym}</td>
+                              <td className="py-2 px-3 text-slate-300 truncate max-w-[180px]">{a.goalReason}</td>
+                              <td className="py-2 px-3 text-right">
+                                <button
+                                  onClick={() => {
+                                    onFocusInhabitant(a.id);
+                                    onClose();
+                                  }}
+                                  className="px-2 py-1 rounded bg-white/8 hover:bg-white/16 text-slate-200 inline-flex items-center gap-1"
+                                >
+                                  <Crosshair className="w-3 h-3" />
+                                  View
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </>
+          )}
+
+          {/* 2. INTERACTIVE MULTI-GENERATION GENEALOGY TREE */}
+          {tab === 'genealogy' && (
+            <div className="space-y-3 h-full flex flex-col">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    value={genSearch}
+                    onChange={(e) => setGenSearch(e.target.value)}
+                    placeholder="Search name..."
+                    className="px-2.5 py-1.5 rounded bg-white/6 border border-white/12 text-xs text-white placeholder:text-slate-500 w-36"
+                  />
+                  <select
+                    value={genClanFilter}
+                    onChange={(e) => setGenClanFilter(e.target.value)}
+                    className="px-2.5 py-1.5 rounded bg-[#161c24] border border-white/12 text-xs text-slate-200"
+                  >
+                    <option value="all">All Lineages / Clans</option>
+                    <option value="none">Unassigned Families</option>
+                    {data.clans.map((c) => (
+                      <option key={c.id} value={c.id}>{c.name}</option>
+                    ))}
+                  </select>
+                  <select
+                    value={genStatusFilter}
+                    onChange={(e) => setGenStatusFilter(e.target.value as any)}
+                    className="px-2.5 py-1.5 rounded bg-[#161c24] border border-white/12 text-xs text-slate-200"
+                  >
+                    <option value="all">Living & Deceased</option>
+                    <option value="living">Living Only</option>
+                    <option value="deceased">Deceased Only</option>
+                  </select>
+                </div>
+                <div className="flex items-center gap-1">
+                  <button
+                    onClick={() => setGenZoom((z) => Math.max(0.55, Number((z - 0.15).toFixed(2))))}
+                    className="p-1.5 rounded bg-white/8 hover:bg-white/16 text-slate-200"
+                    title="Zoom out"
+                  >
+                    <ZoomOut className="w-3.5 h-3.5" />
+                  </button>
+                  <span className="px-2 font-mono-num text-slate-300">{Math.round(genZoom * 100)}%</span>
+                  <button
+                    onClick={() => setGenZoom((z) => Math.min(1.6, Number((z + 0.15).toFixed(2))))}
+                    className="p-1.5 rounded bg-white/8 hover:bg-white/16 text-slate-200"
+                    title="Zoom in"
+                  >
+                    <ZoomIn className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    onClick={() => {
+                      setGenZoom(1);
+                      setGenPan({ x: 24, y: 24 });
+                    }}
+                    className="p-1.5 rounded bg-white/8 hover:bg-white/16 text-slate-200"
+                    title="Reset view"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              <div
+                onPointerDown={(e) => {
+                  setGenDragging(true);
+                  setGenDragStart({ x: e.clientX - genPan.x, y: e.clientY - genPan.y });
+                }}
+                onPointerMove={(e) => {
+                  if (!genDragging) return;
+                  setGenPan({ x: e.clientX - genDragStart.x, y: e.clientY - genDragStart.y });
+                }}
+                onPointerUp={() => setGenDragging(false)}
+                onPointerLeave={() => setGenDragging(false)}
+                className="relative flex-1 min-h-[420px] rounded border border-white/10 bg-[#0b0f14] overflow-hidden cursor-grab active:cursor-grabbing select-none"
+              >
+                <div
+                  style={{
+                    transform: `translate(${genPan.x}px, ${genPan.y}px) scale(${genZoom})`,
+                    transformOrigin: '0 0',
+                  }}
+                  className="absolute inset-0"
+                >
+                  {/* SVG Relationship Connectors */}
+                  <svg width="2400" height="1400" className="absolute top-0 left-0 pointer-events-none">
+                    {/* Partner bonds */}
+                    {filteredPeople.map((p) => {
+                      if (!p.partnerId || p.id > p.partnerId) return null;
+                      const a = nodePos.get(p.id);
+                      const b = nodePos.get(p.partnerId);
+                      if (!a || !b) return null;
+                      return (
+                        <line
+                          key={`partner-${p.id}-${p.partnerId}`}
+                          x1={a.x + cardW / 2}
+                          y1={a.y + cardH / 2}
+                          x2={b.x + cardW / 2}
+                          y2={b.y + cardH / 2}
+                          stroke="#e6b85c"
+                          strokeWidth="2"
+                          strokeDasharray="4 3"
+                          opacity="0.7"
+                        />
+                      );
+                    })}
+                    {/* Parent -> Child ancestry curves */}
+                    {filteredPeople.map((child) => {
+                      const cPos = nodePos.get(child.id);
+                      if (!cPos) return null;
+                      const parents = [child.motherId, child.fatherId].filter(Boolean) as string[];
+                      return parents.map((pid) => {
+                        const pPos = nodePos.get(pid);
+                        if (!pPos) return null;
+                        const x1 = pPos.x + cardW / 2;
+                        const y1 = pPos.y + cardH;
+                        const x2 = cPos.x + cardW / 2;
+                        const y2 = cPos.y;
+                        const midY = (y1 + y2) * 0.5;
+                        return (
+                          <path
+                            key={`kin-${pid}-${child.id}`}
+                            d={`M ${x1} ${y1} C ${x1} ${midY}, ${x2} ${midY}, ${x2} ${y2}`}
+                            fill="none"
+                            stroke="#6e8ca6"
+                            strokeWidth="1.6"
+                            opacity="0.75"
+                          />
+                        );
+                      });
+                    })}
+                  </svg>
+
+                  {/* Generation Row Nodes */}
+                  {filteredPeople.map((p) => {
+                    const pos = nodePos.get(p.id);
+                    if (!pos) return null;
+                    const clan = engine.society.getClan(p.clanId);
+                    return (
+                      <button
+                        key={p.id}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onFocusInhabitant(p.id);
+                          onClose();
+                        }}
+                        style={{ left: pos.x, top: pos.y, width: cardW, height: cardH }}
+                        className={`absolute p-2.5 rounded border text-left transition-colors ${
+                          p.alive
+                            ? 'bg-[#151c24] border-white/15 hover:border-emerald-400/70'
+                            : 'bg-[#12151a] border-white/8 opacity-65 hover:opacity-95'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="font-semibold text-white truncate">{p.name}</span>
+                          <span className="text-[10px] font-mono-num text-slate-400">G{p.generation}</span>
+                        </div>
+                        <div className="text-[11px] text-slate-400 font-mono-num mt-0.5">
+                          {p.sex === 'female' ? 'F' : 'M'} · {Math.floor(p.ageYears)}y · {p.alive ? p.lifeStage : `Died D${p.deathDay}`}
+                        </div>
+                        <div className="text-[10px] text-slate-400 truncate mt-0.5 flex items-center gap-1">
+                          {clan ? (
+                            <>
+                              <span className="w-2 h-2 rounded-xs inline-block" style={{ backgroundColor: clan.primaryHex }} />
+                              <span>{clan.name}</span>
+                            </>
+                          ) : (
+                            <span>Unassigned</span>
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="absolute bottom-2 right-3 text-[11px] text-slate-500 pointer-events-none">
+                  Drag to pan · Click any resident to inspect · Gold dashed = Partners · Blue = Parent-Child
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* 3. REAL ESTATE */}
+          {tab === 'real_estate' && (
+            <>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="p-3 rounded bg-white/[0.03] border border-white/8">
+                  <div className="text-slate-400">Total Properties</div>
+                  <div className="text-xl font-semibold font-mono-num text-white mt-0.5">{data.properties.length}</div>
+                </div>
+                <div className="p-3 rounded bg-white/[0.03] border border-white/8">
+                  <div className="text-slate-400">Listed For Sale</div>
+                  <div className="text-xl font-semibold font-mono-num text-amber-300 mt-0.5">
+                    {data.properties.filter((p) => p.forSale).length}
+                  </div>
+                </div>
+                <div className="p-3 rounded bg-white/[0.03] border border-white/8">
+                  <div className="text-slate-400">Homeless / Overcrowded</div>
+                  <div className="text-xl font-semibold font-mono-num text-rose-300 mt-0.5">
+                    {data.householdWealth.filter((h) => !h.housingStatus.hasHome || h.housingStatus.overcrowded).length} hh
+                  </div>
+                </div>
+                <div className="p-3 rounded bg-white/[0.03] border border-white/8">
+                  <div className="text-slate-400">Completed Sales</div>
+                  <div className="text-xl font-semibold font-mono-num text-emerald-300 mt-0.5">
+                    {data.propertyTransactions.length}
+                  </div>
+                </div>
+              </div>
+
+              <div className="overflow-x-auto border border-white/8 rounded">
+                <table className="w-full text-left border-collapse">
+                  <thead className="bg-white/[0.04] text-slate-400">
+                    <tr>
+                      <th className="py-2 px-3 font-medium">Property</th>
+                      <th className="py-2 px-3 font-medium">Owner / Occupants</th>
+                      <th className="py-2 px-3 font-medium">Rooms</th>
+                      <th className="py-2 px-3 font-medium">Built / Cond / Qual</th>
+                      <th className="py-2 px-3 font-medium">Valuation</th>
+                      <th className="py-2 px-3 font-medium">Status</th>
+                      <th className="py-2 px-3 font-medium text-right">Locate</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/8">
+                    {data.properties.map((p) => {
+                      const owner = engine.society.getHousehold(p.ownerHouseholdId);
+                      const pct = Math.round((p.builtCount / Math.max(1, p.blocks.length)) * 100);
+                      return (
+                        <tr key={p.id} className="hover:bg-white/[0.03]">
+                          <td className="py-2 px-3">
+                            <div className="font-medium text-white">{p.name}</div>
+                            <div className="text-[11px] text-slate-400 capitalize font-mono-num">
+                              {p.type.replace(/_/g, ' ')} · {p.width}×{p.depth}m
+                            </div>
+                          </td>
+                          <td className="py-2 px-3 text-slate-300">
+                            <div>Owner: {owner?.name ?? 'Communal'}</div>
+                            <div className="text-[11px] text-slate-400">
+                              Occupants: {p.occupantHouseholdIds.length > 0
+                                ? p.occupantHouseholdIds.map((id) => engine.society.getHousehold(id)?.name ?? id).join(', ')
+                                : 'Vacant'}
+                            </div>
+                          </td>
+                          <td className="py-2 px-3 text-slate-300">
+                            {p.rooms.map((r) => r.label).join(' · ')}
+                          </td>
+                          <td className="py-2 px-3 font-mono-num text-slate-300">
+                            {pct}% · C:{Math.round(p.condition)}% · Q:{Math.round(p.quality)}
+                          </td>
+                          <td className="py-2 px-3 font-mono-num text-emerald-300">{p.marketValue.toFixed(1)}{sym}</td>
+                          <td className="py-2 px-3 font-mono-num">
+                            {p.forSale ? (
+                              <span className="text-amber-300">For Sale ({p.askingPrice.toFixed(1)}{sym})</span>
+                            ) : p.completed ? (
+                              <span className="text-emerald-400">Complete</span>
+                            ) : (
+                              <span className="text-sky-300">Building</span>
+                            )}
+                          </td>
+                          <td className="py-2 px-3 text-right">
+                            <button
+                              onClick={() => {
+                                onFocusPoint(p.origin.x + p.width * 0.5, p.origin.y + 1, p.origin.z + p.depth * 0.5);
+                                onClose();
+                              }}
+                              className="px-2 py-1 rounded bg-white/8 hover:bg-white/16 text-slate-200"
+                            >
+                              Jump
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              {data.propertyTransactions.length > 0 && (
+                <div className="space-y-2">
+                  <h3 className="font-semibold text-white">Recent Property Transactions</h3>
+                  <div className="divide-y divide-white/8 border border-white/8 rounded">
+                    {data.propertyTransactions.slice(-10).reverse().map((tx) => (
+                      <div key={tx.id} className="px-3 py-2 flex items-center justify-between gap-2">
+                        <div>
+                          <span className="text-white font-medium">{tx.propertyName}</span>
+                          <span className="text-slate-400">
+                            {' '}bought by {engine.society.getHousehold(tx.buyerHouseholdId)?.name ?? tx.buyerHouseholdId}
+                            {tx.sellerHouseholdId ? ` from ${engine.society.getHousehold(tx.sellerHouseholdId)?.name ?? tx.sellerHouseholdId}` : ''}
+                          </span>
+                        </div>
+                        <span className="font-mono-num text-emerald-300">
+                          {tx.price.toFixed(1)}{sym} · Day {tx.day}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+
+          {/* 4. ECONOMY & EMERGENT MARKETS */}
+          {tab === 'economy' && (
+            <>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="p-3 rounded bg-white/[0.03] border border-white/8">
+                  <div className="text-slate-400">Currency Supply ({sym})</div>
+                  <div className="text-xl font-semibold font-mono-num text-white mt-0.5">
+                    {data.moneyAudit.actual.toFixed(1)}{sym}
+                  </div>
+                  <div className={`text-[11px] font-mono-num ${data.moneyAudit.reconciled ? 'text-emerald-400' : 'text-rose-400'}`}>
+                    {data.moneyAudit.reconciled ? 'Reconciled (0 drift)' : `Drift ${data.moneyAudit.drift}`}
+                  </div>
+                </div>
+                <div className="p-3 rounded bg-white/[0.03] border border-white/8">
+                  <div className="text-slate-400">Emergent Markets</div>
+                  <div className="text-xl font-semibold font-mono-num text-white mt-0.5">{data.markets.length}</div>
+                  <div className="text-[11px] text-slate-400">{data.listings.length} active listings</div>
+                </div>
+                <div className="p-3 rounded bg-white/[0.03] border border-white/8">
+                  <div className="text-slate-400">Completed Trades</div>
+                  <div className="text-xl font-semibold font-mono-num text-emerald-300 mt-0.5">{data.totalTradesCount}</div>
+                  <div className="text-[11px] text-slate-400 font-mono-num">Vol {data.totalTradeValue.toFixed(1)}{sym}</div>
+                </div>
+                <div className="p-3 rounded bg-white/[0.03] border border-white/8">
+                  <div className="text-slate-400">Total Net Worth</div>
+                  <div className="text-xl font-semibold font-mono-num text-white mt-0.5">{data.totalNetWorth.toFixed(1)}{sym}</div>
+                  <div className="text-[11px] text-slate-400">Liquid + Property + Goods</div>
+                </div>
+              </div>
+
+              {/* Dynamic Good Prices & Sparklines */}
+              <div className="space-y-2">
+                <h3 className="font-semibold text-white">Market Prices & Supply / Demand</h3>
+                <div className="overflow-x-auto border border-white/8 rounded">
+                  <table className="w-full text-left border-collapse">
+                    <thead className="bg-white/[0.04] text-slate-400">
+                      <tr>
+                        <th className="py-2 px-3 font-medium">Good</th>
+                        <th className="py-2 px-3 font-medium">Base</th>
+                        <th className="py-2 px-3 font-medium">Current</th>
+                        <th className="py-2 px-3 font-medium">Trend</th>
+                        <th className="py-2 px-3 font-medium">Stock / Demand</th>
+                        <th className="py-2 px-3 font-medium">Traded</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/8 font-mono-num">
+                      {data.goods.map((g) => {
+                        const mat = getMaterial(g.materialId);
+                        const shortage = g.stockQty < g.demandQty * 0.45;
+                        return (
+                          <tr key={g.materialId} className="hover:bg-white/[0.03]">
+                            <td className="py-2 px-3 font-sans text-white font-medium flex items-center gap-2">
+                              <span className="w-2.5 h-2.5 rounded-xs shrink-0" style={{ backgroundColor: mat.visual.hex }} />
+                              {mat.name}
+                            </td>
+                            <td className="py-2 px-3 text-slate-400">{g.basePrice.toFixed(1)}{sym}</td>
+                            <td className={`py-2 px-3 font-semibold ${shortage ? 'text-amber-300' : 'text-emerald-300'}`}>
+                              {g.currentPrice.toFixed(2)}{sym}
+                            </td>
+                            <td className="py-2 px-3"><PriceSparkline history={g.priceHistory} /></td>
+                            <td className="py-2 px-3 text-slate-300">
+                              {g.stockQty} / {g.demandQty.toFixed(0)}
+                              {shortage && <span className="ml-1.5 text-amber-400 font-sans">Shortage</span>}
+                            </td>
+                            <td className="py-2 px-3 text-slate-300">{g.tradedVolume}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {/* Household Wealth & Mobility */}
+              <div className="space-y-2">
+                <h3 className="font-semibold text-white">Household Net Worth & Class Mobility</h3>
+                <div className="overflow-x-auto border border-white/8 rounded">
+                  <table className="w-full text-left border-collapse">
+                    <thead className="bg-white/[0.04] text-slate-400">
+                      <tr>
+                        <th className="py-2 px-3 font-medium">Household</th>
+                        <th className="py-2 px-3 font-medium">Class (Mobility)</th>
+                        <th className="py-2 px-3 font-medium">Liquid {sym}</th>
+                        <th className="py-2 px-3 font-medium">Property</th>
+                        <th className="py-2 px-3 font-medium">Inventory</th>
+                        <th className="py-2 px-3 font-medium">Net Worth</th>
+                        <th className="py-2 px-3 font-medium">In / Out</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/8 font-mono-num">
+                      {data.householdWealth.map((row) => (
+                        <tr key={row.household.id} className="hover:bg-white/[0.03]">
+                          <td className="py-2 px-3 font-sans">
+                            <button
+                              onClick={() => {
+                                onFocusHousehold(row.household.id);
+                                onClose();
+                              }}
+                              className="text-white font-medium hover:text-emerald-300 text-left"
+                            >
+                              {row.household.name}
+                            </button>
+                            <div className="text-[11px] text-slate-400">{row.members.length} members</div>
+                          </td>
+                          <td className="py-2 px-3 font-sans">
+                            <span style={{ color: row.wealthClass.colorHex }} className="font-medium">
+                              {row.wealthClass.label}
+                            </span>
+                            {row.household.initialWealthClass && row.household.initialWealthClass !== row.wealthClass.label && (
+                              <span className="text-[11px] text-slate-400 ml-1">
+                                (from {row.household.initialWealthClass})
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-2 px-3 text-slate-200">{row.liquidMarks.toFixed(1)}{sym}</td>
+                          <td className="py-2 px-3 text-slate-300">{row.propertyEquity.toFixed(1)}{sym}</td>
+                          <td className="py-2 px-3 text-slate-300">{row.inventoryValue.toFixed(1)}{sym}</td>
+                          <td className="py-2 px-3 text-emerald-300 font-semibold">{row.netWorth.toFixed(1)}{sym}</td>
+                          <td className="py-2 px-3 text-slate-400">
+                            +{row.household.incomeTotal.toFixed(0)} / -{row.household.expenseTotal.toFixed(0)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {/* Emergent Markets & Recent Trades */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="p-3.5 rounded bg-white/[0.025] border border-white/8 space-y-2">
+                  <h3 className="font-semibold text-white">Emergent Marketplaces ({data.markets.length})</h3>
+                  {data.markets.length === 0 ? (
+                    <p className="text-slate-400">
+                      No permanent marketplace yet. Markets emerge organically after repeated clustered trades between households.
+                    </p>
+                  ) : (
+                    data.markets.map((m) => (
+                      <div key={m.id} className="p-2.5 rounded bg-white/[0.03] border border-white/8 flex items-center justify-between">
+                        <div>
+                          <div className="text-white font-medium">{m.name}</div>
+                          <div className="text-[11px] text-slate-400 font-mono-num">
+                            Formed Day {m.formedDay} · {m.tradeCount} trades · {m.totalVolumeValue.toFixed(1)}{sym}
+                          </div>
+                        </div>
+                        <button
+                          onClick={() => {
+                            onFocusPoint(m.center.x, m.center.y + 1, m.center.z);
+                            onClose();
+                          }}
+                          className="px-2 py-1 rounded bg-white/8 hover:bg-white/16 text-slate-200"
+                        >
+                          Locate
+                        </button>
+                      </div>
+                    ))
+                  )}
+                </div>
+
+                <div className="p-3.5 rounded bg-white/[0.025] border border-white/8 space-y-2">
+                  <h3 className="font-semibold text-white">Recent Completed Trades</h3>
+                  {data.trades.length === 0 ? (
+                    <p className="text-slate-400">No trades executed yet.</p>
+                  ) : (
+                    <div className="divide-y divide-white/8 max-h-48 overflow-y-auto">
+                      {data.trades.slice(-10).reverse().map((t) => {
+                        const buyer = engine.inhabitants.find((a) => a.id === t.buyerAgentId);
+                        const seller = engine.inhabitants.find((a) => a.id === t.sellerAgentId);
+                        return (
+                          <div key={t.id} className="py-1.5 flex items-center justify-between gap-2">
+                            <span className="text-slate-300 truncate">
+                              {buyer?.name ?? t.buyerAgentId} bought {t.quantity}× {getMaterial(t.materialId).name} from {seller?.name ?? t.sellerAgentId}
+                            </span>
+                            <span className="font-mono-num text-emerald-300 shrink-0">{t.totalPrice.toFixed(1)}{sym}</span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </>
+          )}
+
+          {/* 5. INVENTIONS & DISCOVERIES */}
+          {tab === 'inventions' && (
+            <div className="space-y-3">
+              <p className="text-slate-400">
+                Only real, emergent discoveries achieved through inhabitant actions are recorded here.
+              </p>
+              {data.inventions.length === 0 ? (
+                <div className="p-8 text-center text-slate-400 border border-white/8 rounded">
+                  No inventions or cultural milestones discovered yet. Watch residents plant seeds, build multi-room family homes, or establish trade.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {data.inventions.map((inv) => (
+                    <div key={inv.id} className="p-3.5 rounded bg-white/[0.03] border border-white/10 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="font-semibold text-white">{inv.name}</h3>
+                        <span className="text-[11px] font-mono-num text-emerald-300 capitalize">
+                          {inv.category} · Yr {dayToYear(inv.day)} D{inv.day}
+                        </span>
+                      </div>
+                      <p className="text-slate-300 leading-relaxed">{inv.description}</p>
+                      <div className="pt-1 text-[11px] text-slate-400 flex flex-wrap items-center justify-between gap-2">
+                        <span>Inventor: <span className="text-slate-200">{inv.inventorName}</span></span>
+                        <span className="font-mono-num">Adoptions: {inv.adoptionCount}</span>
+                      </div>
+                      <div className="text-[11px] text-slate-400">
+                        Materials: {inv.materialsUsed.map((m) => getMaterial(m).name).join(', ')}
+                      </div>
+                      <div className="text-[11px] text-emerald-200/80">{inv.impact}</div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* 6. BUILDINGS & INFRASTRUCTURE */}
+          {tab === 'buildings' && (
+            <div className="space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {data.stockpiles.map((sp) => (
+                  <div key={sp.id} className="p-3.5 rounded bg-white/[0.03] border border-white/10 space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-white">{sp.name}</span>
+                      <span className="text-[11px] font-mono-num text-amber-300">Stockpile</span>
+                    </div>
+                    <div className="text-[11px] text-slate-400 font-mono-num">
+                      Loc ({sp.position.x}, {sp.position.y}, {sp.position.z}) · {sp.inventory.items.length} item stacks
+                    </div>
+                    <button
+                      onClick={() => {
+                        onFocusPoint(sp.position.x, sp.position.y + 1, sp.position.z);
+                        onClose();
+                      }}
+                      className="px-2.5 py-1 rounded bg-white/8 hover:bg-white/16 text-slate-200"
+                    >
+                      Focus Camera
+                    </button>
+                  </div>
+                ))}
+                {data.properties.map((p) => {
+                  const pct = Math.round((p.builtCount / Math.max(1, p.blocks.length)) * 100);
+                  return (
+                    <div key={p.id} className="p-3.5 rounded bg-white/[0.03] border border-white/10 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-white truncate">{p.name}</span>
+                        <span className="text-[11px] font-mono-num text-emerald-300">{pct}%</span>
+                      </div>
+                      <div className="text-[11px] text-slate-400 font-mono-num">
+                        {p.type.replace(/_/g, ' ')} · {p.width}×{p.depth}×{p.height} · Cond {Math.round(p.condition)}%
+                      </div>
+                      <div className="text-[11px] text-slate-300">
+                        Rooms: {p.rooms.map((r) => r.label).join(', ')}
+                      </div>
+                      <button
+                        onClick={() => {
+                          onFocusPoint(p.origin.x + p.width * 0.5, p.origin.y + 1, p.origin.z + p.depth * 0.5);
+                          onClose();
+                        }}
+                        className="px-2.5 py-1 rounded bg-white/8 hover:bg-white/16 text-slate-200"
+                      >
+                        Focus Camera
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* 7. RESOURCES & ECOLOGY */}
+          {tab === 'resources' && (
+            <>
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+                <div className="p-3 rounded bg-white/[0.03] border border-white/8">
+                  <div className="text-slate-400">Mature Oaks</div>
+                  <div className="text-lg font-semibold font-mono-num text-white">{data.ecology.matureTrees}</div>
+                </div>
+                <div className="p-3 rounded bg-white/[0.03] border border-white/8">
+                  <div className="text-slate-400">Young Saplings</div>
+                  <div className="text-lg font-semibold font-mono-num text-emerald-300">{data.ecology.saplings}</div>
+                </div>
+                <div className="p-3 rounded bg-white/[0.03] border border-white/8">
+                  <div className="text-slate-400">Berry Shrubs</div>
+                  <div className="text-lg font-semibold font-mono-num text-rose-300">{data.ecology.berryShrubs}</div>
+                </div>
+                <div className="p-3 rounded bg-white/[0.03] border border-white/8">
+                  <div className="text-slate-400">Dispersed Seeds</div>
+                  <div className="text-lg font-semibold font-mono-num text-amber-300">{data.ecology.dispersedSeeds}</div>
+                </div>
+                <div className="p-3 rounded bg-white/[0.03] border border-white/8">
+                  <div className="text-slate-400">Germinated / Failed</div>
+                  <div className="text-lg font-semibold font-mono-num text-white">
+                    {data.ecology.stats.germinated} / {data.ecology.stats.failed}
+                  </div>
+                </div>
+              </div>
+
+              <div className="p-3.5 rounded bg-white/[0.025] border border-white/8 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="font-semibold text-white">Seed Germination Ecology Breakdown</h3>
+                  <span className="text-[11px] font-mono-num text-slate-400">
+                    Seeds produced: {data.ecology.stats.seedsProducedTotal} · Planted by residents: {data.ecology.stats.plantedByInhabitants} · Trees matured: {data.ecology.stats.treesMatured}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 font-mono-num text-[11px]">
+                  {Object.entries(data.ecology.stats.failureReasons).map(([reason, count]) => (
+                    <div key={reason} className="p-2 rounded bg-white/[0.03] flex justify-between">
+                      <span className="text-slate-400 font-sans">{reason.replace(/_/g, ' ')}</span>
+                      <span className="text-slate-200">{count}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="overflow-x-auto border border-white/8 rounded">
+                <table className="w-full text-left border-collapse">
+                  <thead className="bg-white/[0.04] text-slate-400">
+                    <tr>
+                      <th className="py-2 px-3 font-medium">Resource</th>
+                      <th className="py-2 px-3 font-medium">Stockpile</th>
+                      <th className="py-2 px-3 font-medium">Households</th>
+                      <th className="py-2 px-3 font-medium">Total Stock</th>
+                      <th className="py-2 px-3 font-medium">Gathered</th>
+                      <th className="py-2 px-3 font-medium">Consumed</th>
+                      <th className="py-2 px-3 font-medium">Traded</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/8 font-mono-num">
+                    {data.goods.map((g) => {
+                      const mat = getMaterial(g.materialId);
+                      const spQty = data.stockpiles.reduce((s, sp) => s + getItemCount(sp.inventory, g.materialId), 0);
+                      const hhQty = data.activeHouseholds.reduce((s, h) => s + getItemCount(h.inventory, g.materialId), 0);
+                      return (
+                        <tr key={g.materialId} className="hover:bg-white/[0.03]">
+                          <td className="py-2 px-3 font-sans text-white font-medium">{mat.name}</td>
+                          <td className="py-2 px-3 text-slate-300">{spQty}</td>
+                          <td className="py-2 px-3 text-slate-300">{hhQty}</td>
+                          <td className="py-2 px-3 text-emerald-300 font-semibold">{g.stockQty}</td>
+                          <td className="py-2 px-3 text-slate-300">{g.gatheredTotal}</td>
+                          <td className="py-2 px-3 text-slate-300">{g.consumedTotal}</td>
+                          <td className="py-2 px-3 text-slate-300">{g.tradedVolume}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+
+          {/* 8. CLANS & BENEFACTOR CARE PACKAGES */}
+          {tab === 'clans' && (
+            <div className="space-y-4">
+              {/* Benefactor Care Package Panel */}
+              <div className="p-4 rounded bg-emerald-950/25 border border-emerald-500/25 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Gift className="w-4 h-4 text-emerald-400" />
+                    <h3 className="font-semibold text-white">Benefactor Care Package</h3>
+                  </div>
+                  <span className="text-[11px] text-slate-400">
+                    Observer aid · Recipients decide autonomously how to use, store, or trade delivered supplies
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-6 gap-2.5 items-end">
+                  <div className="sm:col-span-2">
+                    <label className="block text-[11px] text-slate-400 mb-1">Recipient</label>
+                    <select
+                      value={careTargetClanId}
+                      onChange={(e) => setCareTargetClanId(e.target.value)}
+                      className="w-full px-2.5 py-1.5 rounded bg-[#151c24] border border-white/14 text-xs text-white"
+                    >
+                      <option value="settlement">Founding Settlement Stockpile</option>
+                      {data.clans.map((c) => (
+                        <option key={c.id} value={c.id}>{c.name} ({c.memberIds.length} members)</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-slate-400 mb-1">Berries</label>
+                    <input type="number" min={0} max={24} value={careBerries} onChange={(e) => setCareBerries(Math.max(0, Math.min(24, Number(e.target.value))))} className="w-full px-2 py-1.5 rounded bg-[#151c24] border border-white/14 font-mono-num text-white" />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-slate-400 mb-1">Wood</label>
+                    <input type="number" min={0} max={24} value={careWood} onChange={(e) => setCareWood(Math.max(0, Math.min(24, Number(e.target.value))))} className="w-full px-2 py-1.5 rounded bg-[#151c24] border border-white/14 font-mono-num text-white" />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-slate-400 mb-1">Stone</label>
+                    <input type="number" min={0} max={24} value={careStone} onChange={(e) => setCareStone(Math.max(0, Math.min(24, Number(e.target.value))))} className="w-full px-2 py-1.5 rounded bg-[#151c24] border border-white/14 font-mono-num text-white" />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-slate-400 mb-1">Seeds</label>
+                    <input type="number" min={0} max={16} value={careSeeds} onChange={(e) => setCareSeeds(Math.max(0, Math.min(16, Number(e.target.value))))} className="w-full px-2 py-1.5 rounded bg-[#151c24] border border-white/14 font-mono-num text-white" />
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] text-emerald-300">{careNotice ?? 'Supplies enter real stockpiles/pantries and influence local prices.'}</span>
+                  <button
+                    onClick={handleSendCarePackage}
+                    className="px-3.5 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-medium transition-colors"
+                  >
+                    Send Care Package
+                  </button>
+                </div>
+              </div>
+
+              {/* Emergent Clans */}
+              {data.clans.length === 0 ? (
+                <div className="p-6 text-center border border-white/8 rounded text-slate-400">
+                  No clans have emerged yet. Clans form organically as families grow and neighboring households form lasting bonds—founders begin unassigned.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {data.clans.map((c) => {
+                    const leader = engine.inhabitants.find((a) => a.id === c.leaderId);
+                    const livingMem = engine.inhabitants.filter((a) => a.alive && a.clanId === c.id);
+                    return (
+                      <div key={c.id} className="p-3.5 rounded bg-white/[0.03] border border-white/10 space-y-2">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex items-center gap-2.5">
+                            <ClanEmblemSvg emblem={c.emblem} primary={c.primaryHex} secondary={c.secondaryHex} />
+                            <div>
+                              <h3 className="font-semibold text-white">{c.name}</h3>
+                              <div className="text-[11px] text-slate-400 font-mono-num">
+                                Founded Day {c.foundedDay} · {livingMem.length} living · {c.householdIds.length} households
+                              </div>
+                            </div>
+                          </div>
+                          <button
+                            onClick={() => {
+                              onFocusClan(c.id);
+                              onClose();
+                            }}
+                            className="px-2 py-1 rounded bg-white/8 hover:bg-white/16 text-slate-200"
+                          >
+                            Focus
+                          </button>
+                        </div>
+                        <p className="text-slate-300">{c.originStory}</p>
+                        <div className="grid grid-cols-2 gap-2 text-[11px]">
+                          <div>Leader: <span className="text-white">{leader?.name ?? '—'}</span></div>
+                          <div>Ambition: <span className="text-emerald-300 capitalize">{c.ambition}</span></div>
+                          <div className="font-mono-num">
+                            Territory: ({c.territoryCenter.x}, {c.territoryCenter.z}) r={c.territoryRadius}m
+                          </div>
+                          <div className="font-mono-num">Care Packages: {c.carePackagesReceived}</div>
+                        </div>
+                        {Object.keys(c.relations).length > 0 && (
+                          <div className="pt-2 border-t border-white/8 space-y-1 text-[11px]">
+                            <div className="text-slate-400">Inter-Clan Relations</div>
+                            {Object.entries(c.relations).map(([otherId, rel]) => {
+                              const other = engine.society.getClan(otherId);
+                              if (!other) return null;
+                              return (
+                                <div key={otherId} className="flex justify-between font-mono-num">
+                                  <span className="font-sans text-slate-200">{other.name}</span>
+                                  <span className="text-slate-300 capitalize">
+                                    {rel.status} · {rel.tradeCount} trades
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* 9. PERSISTENT WORLD HISTORY */}
+          {tab === 'history' && (
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  value={histQuery}
+                  onChange={(e) => setHistQuery(e.target.value)}
+                  placeholder="Filter chronicle text..."
+                  className="px-2.5 py-1.5 rounded bg-white/6 border border-white/12 text-xs text-white placeholder:text-slate-500 w-44"
+                />
+                <select
+                  value={histCategory}
+                  onChange={(e) => setHistCategory(e.target.value as any)}
+                  className="px-2.5 py-1.5 rounded bg-[#161c24] border border-white/12 text-xs text-slate-200"
+                >
+                  <option value="all">All Categories</option>
+                  {(['birth', 'death', 'family', 'clan', 'housing', 'economy', 'invention', 'ecology', 'intervention', 'discovery'] as HistoryCategory[]).map((cat) => (
+                    <option key={cat} value={cat}>{cat}</option>
+                  ))}
+                </select>
+                <select
+                  value={histClan}
+                  onChange={(e) => setHistClan(e.target.value)}
+                  className="px-2.5 py-1.5 rounded bg-[#161c24] border border-white/12 text-xs text-slate-200"
+                >
+                  <option value="all">All Clans</option>
+                  {data.clans.map((c) => (
+                    <option key={c.id} value={c.id}>{c.name}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="divide-y divide-white/8 border border-white/8 rounded">
+                {data.historyEvents
+                  .filter((ev) => {
+                    if (histCategory !== 'all' && ev.category !== histCategory) return false;
+                    if (histClan !== 'all' && ev.clanId !== histClan) return false;
+                    if (
+                      histQuery.trim() &&
+                      !`${ev.title} ${ev.description}`.toLowerCase().includes(histQuery.trim().toLowerCase())
+                    ) {
+                      return false;
+                    }
+                    return true;
+                  })
+                  .slice()
+                  .reverse()
+                  .slice(0, 120)
+                  .map((ev) => (
+                    <div key={ev.id} className="px-3.5 py-2.5 flex items-start justify-between gap-3">
+                      <div className="space-y-0.5 min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="font-semibold text-white">{ev.title}</span>
+                          <span className="text-[11px] font-mono-num text-emerald-300/80 capitalize">{ev.category}</span>
+                        </div>
+                        <p className="text-slate-300 leading-snug">{ev.description}</p>
+                      </div>
+                      <div className="text-right shrink-0 font-mono-num text-[11px] text-slate-400">
+                        <div>Yr {ev.year} · D{ev.day}</div>
+                        {ev.location && (
+                          <button
+                            onClick={() => {
+                              onFocusPoint(ev.location!.x, ev.location!.y + 1, ev.location!.z);
+                              onClose();
+                            }}
+                            className="text-emerald-400 hover:underline mt-0.5"
+                          >
+                            Locate
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

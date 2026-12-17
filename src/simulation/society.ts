@@ -1,0 +1,1232 @@
+/**
+ * Biology, Genetics, Life Stages, Reproduction, Households, Genealogy & Natural Clan Emergence.
+ *
+ * Every relationship, birth, death, household, and clan arises strictly from simulated interactions,
+ * resources, kinship, and life history — never scripted spawns or fake groupings.
+ */
+
+import {
+  Inhabitant,
+  GeneticsProfile,
+  Sex,
+  computeCarryCapacityKg,
+  computeLifeStage,
+  computeWorkMultiplier,
+} from './inhabitants';
+import { MaterialId } from './materials';
+import { Inventory, createInventory, getTotalEdibleCount } from './inventory';
+import { DAYS_PER_YEAR, HistoryLog } from './history';
+import { createPRNG, hashSeedString } from './noise';
+
+export const POPULATION_SOFT_BUDGET = 42;
+export const GESTATION_DAYS = 3.2;
+
+export type ClanAmbition = 'prosperity' | 'security' | 'knowledge' | 'growth';
+
+export type ClanEmblemId = 'oak' | 'hearth' | 'river' | 'peak' | 'sun' | 'anvil' | 'wheat' | 'star';
+
+export interface Household {
+  id: string;
+  name: string;
+  founderIds: string[];
+  memberIds: string[];
+  headId: string | null;
+  clanId: string | null;
+  formedDay: number;
+  /** Shared household currency treasury (Settlement Marks ◈) */
+  treasury: number;
+  /** Shared household food & supply pantry */
+  inventory: Inventory;
+  /** Primary occupied residence property ID */
+  homePropertyId: string | null;
+  /** All owned property IDs (separate from occupancy) */
+  ownedPropertyIds: string[];
+  incomeTotal: number;
+  expenseTotal: number;
+  recentIncome: number;
+  recentExpense: number;
+  /** Tracks historical wealth class mobility */
+  initialWealthClass: string | null;
+}
+
+export interface ClanRelation {
+  affinity: number; // -1..1
+  status: 'neutral' | 'friendly' | 'allied' | 'rival';
+  tradeCount: number;
+}
+
+export interface Clan {
+  id: string;
+  name: string;
+  emblem: ClanEmblemId;
+  primaryHex: string;
+  secondaryHex: string;
+  foundedDay: number;
+  originStory: string;
+  foundingLineageIds: string[];
+  leaderId: string | null;
+  householdIds: string[];
+  memberIds: string[];
+  ambition: ClanAmbition;
+  /** Territory derived strictly from actual owned homes & member activity */
+  territoryCenter: { x: number; z: number };
+  territoryRadius: number;
+  relations: Record<string, ClanRelation>;
+  carePackagesReceived: number;
+}
+
+export interface SerializedSocietyState {
+  households: Household[];
+  clans: Clan[];
+  nextChildSeq: number;
+  nextHouseholdSeq: number;
+  nextClanSeq: number;
+  totalBirths: number;
+  totalDeaths: number;
+  rngState: number;
+}
+
+const FEMALE_GIVEN_NAMES = [
+  'Clara', 'Maren', 'Sora', 'Linnea', 'Amina', 'Tessa', 'Freya', 'Yuna',
+  'Nora', 'Kira', 'Sylvie', 'Rhea', 'Naomi', 'Elena', 'Mira', 'Anika',
+  'Iona', 'Bryn', 'Esme', 'Lia', 'Zara', 'Alva', 'Talia', 'Vesper',
+];
+
+const MALE_GIVEN_NAMES = [
+  'Rowan', 'Caleb', 'Soren', 'Idris', 'Kieran', 'Ren', 'Callum', 'Orin',
+  'Julian', 'Dante', 'Alden', 'Leif', 'Taro', 'Gideon', 'Emil', 'Milo',
+  'Cyrus', 'Torin', 'Bram', 'Nolan', 'Henrik', 'Kael', 'Oskar', 'Aris',
+];
+
+const CLAN_PREFIXES = [
+  'Verdant', 'Hearth', 'River', 'Ironwood', 'Suncrest', 'Stonebrook',
+  'Alder', 'Highmeadow', 'Amber', 'Clearwater', 'Oakhaven', 'Ridge',
+];
+
+const CLAN_SUFFIXES = [
+  'Kin', 'Hearth', 'Vale', 'Circle', 'Line', 'Guild', 'Hold', 'Folk',
+];
+
+const CLAN_PALETTES: Array<[string, string, ClanEmblemId]> = [
+  ['#3c8c64', '#d9b56c', 'oak'],
+  ['#4473a6', '#e0c78b', 'river'],
+  ['#b5653d', '#ecd4a4', 'hearth'],
+  ['#7e588a', '#dfd0b8', 'star'],
+  ['#6a8a3d', '#d6b669', 'wheat'],
+  ['#566b78', '#d49a5a', 'peak'],
+  ['#a34e57', '#e8cfa6', 'sun'],
+  ['#73634a', '#c9a66b', 'anvil'],
+];
+
+const SKIN_STOPS = ['#f0d3be', '#e3bfa4', '#d2a282', '#b5805d', '#915f40', '#6d442d'];
+const HAIR_STOPS = ['#c9a466', '#8c6239', '#563925', '#34251c', '#1e1c20'];
+const TUNIC_PALETTE = [
+  '#3e7355', '#3b5978', '#b98332', '#9d513b', '#6c4969', '#56693d',
+  '#4c6d73', '#8c5a46', '#617a49', '#585378', '#a37543', '#496e5e',
+];
+
+function clamp(v: number, lo: number, hi: number): number {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+function pickStopColor(stops: string[], index01: number): string {
+  const idx = clamp(Math.round(index01 * (stops.length - 1)), 0, stops.length - 1);
+  return stops[idx];
+}
+
+function extractSurname(fullName: string): string {
+  const parts = fullName.trim().split(/\s+/);
+  return parts.length > 1 ? parts[parts.length - 1] : fullName;
+}
+
+export function areCloseRelatives(a: Inhabitant, b: Inhabitant): boolean {
+  if (a.id === b.id) return true;
+  if (a.motherId && (a.motherId === b.id || a.motherId === b.motherId)) return true;
+  if (a.fatherId && (a.fatherId === b.id || a.fatherId === b.fatherId)) return true;
+  if (b.motherId === a.id || b.fatherId === a.id) return true;
+  if (a.childrenIds.includes(b.id) || b.childrenIds.includes(a.id)) return true;
+  return false;
+}
+
+export class SocietySystem {
+  public households: Household[] = [];
+  public clans: Clan[] = [];
+  public totalBirths = 0;
+  public totalDeaths = 0;
+
+  private nextChildSeq = 1;
+  private nextHouseholdSeq = 1;
+  private nextClanSeq = 1;
+  private rngState: number;
+  private prng: () => number;
+
+  constructor(seed: string) {
+    this.rngState = hashSeedString(seed + '_society');
+    this.prng = createPRNG(this.rngState);
+  }
+
+  private rand(): number {
+    this.rngState = (this.rngState + 1) >>> 0;
+    return this.prng();
+  }
+
+  private randSigned(): number {
+    return (this.rand() + this.rand() - 1); // triangular -1..1 for natural variation
+  }
+
+  /**
+   * Initializes individual starter households for unassigned founders so economic accounting
+   * starts cleanly with zero forced clans.
+   */
+  public initializeForFounders(inhabitants: Inhabitant[], day: number, history: HistoryLog): void {
+    for (const agent of inhabitants) {
+      if (!agent.householdId && agent.alive && agent.ageYears >= 16) {
+        const hh = this.createHousehold([agent], day, history, false);
+        agent.householdId = hh.id;
+      }
+    }
+  }
+
+  public getHousehold(id: string | null): Household | undefined {
+    if (!id) return undefined;
+    return this.households.find((h) => h.id === id);
+  }
+
+  public getClan(id: string | null): Clan | undefined {
+    if (!id) return undefined;
+    return this.clans.find((c) => c.id === id);
+  }
+
+  public createHousehold(
+    members: Inhabitant[],
+    day: number,
+    history: HistoryLog,
+    logEvent = true,
+    tick = 0
+  ): Household {
+    const head = members[0] ?? null;
+    const surname = head ? extractSurname(head.name) : `Home ${this.nextHouseholdSeq}`;
+    // Avoid duplicate household names
+    const baseName = `${surname} Household`;
+    const dupCount = this.households.filter((h) => h.name.startsWith(baseName)).length;
+    const name = dupCount > 0 ? `${baseName} ${dupCount + 1}` : baseName;
+
+    const hh: Household = {
+      id: `hh_${this.nextHouseholdSeq++}`,
+      name,
+      founderIds: members.map((m) => m.id),
+      memberIds: members.map((m) => m.id),
+      headId: head?.id ?? null,
+      clanId: head?.clanId ?? null,
+      formedDay: day,
+      treasury: 0,
+      inventory: createInventory(180),
+      homePropertyId: null,
+      ownedPropertyIds: [],
+      incomeTotal: 0,
+      expenseTotal: 0,
+      recentIncome: 0,
+      recentExpense: 0,
+      initialWealthClass: null,
+    };
+
+    for (const m of members) {
+      // Remove from previous household cleanly
+      if (m.householdId && m.householdId !== hh.id) {
+        this.removeMemberFromHousehold(m.id, m.householdId);
+      }
+      m.householdId = hh.id;
+      // Contribute 50% of personal pocket Marks into shared household treasury (atomic, conserved)
+      if (m.wallet >= 4) {
+        const contrib = Math.floor(m.wallet * 0.5);
+        m.wallet = Number((m.wallet - contrib).toFixed(2));
+        hh.treasury = Number((hh.treasury + contrib).toFixed(2));
+      }
+    }
+
+    this.households.push(hh);
+
+    if (hh.clanId) {
+      const clan = this.getClan(hh.clanId);
+      if (clan && !clan.householdIds.includes(hh.id)) {
+        clan.householdIds.push(hh.id);
+      }
+    }
+
+    if (logEvent && head) {
+      history.record({
+        tick,
+        day,
+        category: 'family',
+        title: `${hh.name} Established`,
+        description: `${members.map((m) => m.name).join(' and ')} formed the ${hh.name}.`,
+        involvedAgentIds: members.map((m) => m.id),
+        householdId: hh.id,
+        clanId: hh.clanId ?? undefined,
+        location: { x: Math.round(head.x), y: Math.round(head.y), z: Math.round(head.z) },
+      });
+    }
+
+    return hh;
+  }
+
+  public removeMemberFromHousehold(agentId: string, householdId: string): void {
+    const hh = this.getHousehold(householdId);
+    if (!hh) return;
+    hh.memberIds = hh.memberIds.filter((id) => id !== agentId);
+    if (hh.headId === agentId) {
+      hh.headId = hh.memberIds[0] ?? null;
+    }
+  }
+
+  /**
+   * Advances biological aging, life-stage growth, natural mortality, partnership formation,
+   * pregnancy, childbirth, inheritance, and natural clan emergence.
+   * Called periodically (e.g., every simulated hour / 0.25 day).
+   */
+  public stepSociety(params: {
+    inhabitants: Inhabitant[];
+    dayFloat: number;
+    dayCount: number;
+    tick: number;
+    dtDays: number;
+    history: HistoryLog;
+    getGroundY: (x: number, z: number) => number;
+    getHouseholdHousingScore: (hhId: string) => { hasHome: boolean; spareCapacity: number };
+    getTotalWorldFood: () => number;
+    onDeathTransferProperties: (deceased: Inhabitant, heirHouseholdId: string | null) => void;
+    onBirthSpawned?: (child: Inhabitant) => void;
+  }): void {
+    const {
+      inhabitants,
+      dayCount,
+      tick,
+      dtDays,
+      history,
+      getGroundY,
+      getHouseholdHousingScore,
+      getTotalWorldFood,
+      onDeathTransferProperties,
+      onBirthSpawned,
+    } = params;
+
+    const living = inhabitants.filter((a) => a.alive);
+
+    // 1. Aging, developmental growth, pregnancy progress, & natural mortality
+    for (const agent of living) {
+      const prevStage = agent.lifeStage;
+      const ageDeltaYears = dtDays / DAYS_PER_YEAR;
+      agent.ageYears = Number((agent.ageYears + ageDeltaYears).toFixed(3));
+      agent.lifeStage = computeLifeStage(agent.ageYears);
+
+      // Physical maturation from infant -> child -> adolescent -> adult
+      this.updateDevelopmentalBody(agent);
+
+      // Life-stage transition milestones
+      if (prevStage !== agent.lifeStage) {
+        if (agent.lifeStage === 'adult') {
+          agent.economicRole = agent.personality.diligence > 0.72 ? 'builder' : 'forager';
+          history.record({
+            tick,
+            day: dayCount,
+            category: 'family',
+            title: `${agent.name} Reached Adulthood`,
+            description: `${agent.name} matured into adulthood at age ${Math.floor(agent.ageYears)}.`,
+            involvedAgentIds: [agent.id],
+            householdId: agent.householdId ?? undefined,
+            clanId: agent.clanId ?? undefined,
+          });
+        } else if (agent.lifeStage === 'elder') {
+          history.record({
+            tick,
+            day: dayCount,
+            category: 'family',
+            title: `${agent.name} Entered Elder Years`,
+            description: `${agent.name} became an elder of the community at age ${Math.floor(agent.ageYears)}.`,
+            involvedAgentIds: [agent.id],
+            householdId: agent.householdId ?? undefined,
+            clanId: agent.clanId ?? undefined,
+          });
+        }
+      }
+
+      // Advance pregnancy & childbirth
+      if (agent.pregnancy) {
+        agent.pregnancy.progress = clamp(
+          agent.pregnancy.progress + dtDays / GESTATION_DAYS,
+          0,
+          1.1
+        );
+        if (agent.pregnancy.progress >= 1.0) {
+          const father = inhabitants.find((p) => p.id === agent.pregnancy?.fatherId) ?? null;
+          const child = this.deliverChild(agent, father, dayCount, tick, history, getGroundY, inhabitants);
+          inhabitants.push(child);
+          onBirthSpawned?.(child);
+        }
+      }
+
+      // Natural mortality curve past expected lifespan (avoids arbitrary sudden young deaths)
+      if (agent.ageYears >= agent.expectedLifespanYears - 4) {
+        const overYears = Math.max(0, agent.ageYears - (agent.expectedLifespanYears - 4));
+        const dailyRisk = 0.004 + Math.pow(overYears / 10, 2.2) * 0.08 * (1.2 - agent.health / 160);
+        if (this.rand() < dailyRisk * dtDays) {
+          this.handleInhabitantDeath(
+            agent,
+            'Old age',
+            dayCount,
+            tick,
+            inhabitants,
+            history,
+            onDeathTransferProperties
+          );
+        }
+      }
+    }
+
+    // Handle any deaths that occurred from starvation/dehydration/fall damage during physiology ticks
+    for (const agent of inhabitants) {
+      if (!agent.alive && agent.deathDay === null) {
+        const cause =
+          agent.hydration <= 5
+            ? 'Dehydration'
+            : agent.hunger >= 90
+            ? 'Starvation'
+            : 'Injury and exhaustion';
+        this.handleInhabitantDeath(
+          agent,
+          cause,
+          dayCount,
+          tick,
+          inhabitants,
+          history,
+          onDeathTransferProperties
+        );
+      }
+    }
+
+    // 2. Social bonding, partnership formation & household unification
+    const livingAdults = inhabitants.filter(
+      (a) => a.alive && (a.lifeStage === 'adult' || a.lifeStage === 'elder')
+    );
+
+    for (let i = 0; i < livingAdults.length; i++) {
+      const a = livingAdults[i];
+      for (let j = i + 1; j < livingAdults.length; j++) {
+        const b = livingAdults[j];
+        const dist = Math.hypot(a.x - b.x, a.z - b.z);
+        if (dist < 14) {
+          // Organic social familiarity grows when living and working near one another
+          const relAB = a.relationships[b.id] ?? { affinity: 0.48, sharedDiscoveries: 0 };
+          const relBA = b.relationships[a.id] ?? { affinity: 0.48, sharedDiscoveries: 0 };
+          const compat =
+            1 -
+            Math.abs(a.personality.sociability - b.personality.sociability) * 0.4 -
+            Math.abs(a.personality.caution - b.personality.caution) * 0.3;
+          const bondGain = 0.045 * compat * dtDays * (0.6 + (a.personality.sociability + b.personality.sociability) * 0.4);
+          relAB.affinity = Number(clamp(relAB.affinity + bondGain, 0, 1).toFixed(3));
+          relBA.affinity = Number(clamp(relBA.affinity + bondGain, 0, 1).toFixed(3));
+          a.relationships[b.id] = relAB;
+          b.relationships[a.id] = relBA;
+
+          // Consider partnership if single, opposite sex (for biological reproduction model), not close kin, mutual trust high
+          if (
+            !a.partnerId &&
+            !b.partnerId &&
+            a.sex !== b.sex &&
+            a.ageYears >= 17 &&
+            b.ageYears >= 17 &&
+            a.ageYears <= 52 &&
+            b.ageYears <= 52 &&
+            !areCloseRelatives(a, b) &&
+            relAB.affinity >= 0.66 &&
+            relBA.affinity >= 0.66
+          ) {
+            const partnerChance = 0.38 * dtDays;
+            if (this.rand() < partnerChance) {
+              this.formPartnership(a, b, dayCount, tick, history);
+            }
+          }
+        }
+      }
+    }
+
+    // 3. Family planning & conception (bounded by health, food, space, and soft budget)
+    const livingCount = inhabitants.filter((a) => a.alive).length;
+    const worldFood = getTotalWorldFood();
+    if (livingCount < POPULATION_SOFT_BUDGET && worldFood >= Math.max(4, livingCount * 0.7)) {
+      for (const mother of livingAdults) {
+        if (
+          mother.sex !== 'female' ||
+          mother.pregnancy ||
+          !mother.partnerId ||
+          mother.ageYears < 18 ||
+          mother.ageYears > 46 ||
+          dayCount - mother.lastBirthDay < 4.5
+        ) {
+          continue;
+        }
+        const father = inhabitants.find((p) => p.id === mother.partnerId && p.alive);
+        if (!father) continue;
+
+        // Health & resource conditions
+        if (mother.health < 65 || mother.hunger > 65 || mother.hydration < 40) continue;
+        if (father.health < 55) continue;
+
+        const hh = this.getHousehold(mother.householdId);
+        const housing = hh ? getHouseholdHousingScore(hh.id) : { hasHome: false, spareCapacity: 0 };
+        const hhFood = hh ? getTotalEdibleCount(hh.inventory) : 0;
+        const rel = mother.relationships[father.id]?.affinity ?? 0.5;
+
+        // Diminishing family-size desire based on existing living children & housing capacity
+        const livingKids = mother.childrenIds.filter(
+          (cid) => inhabitants.find((c) => c.id === cid)?.alive
+        ).length;
+        const maxDesiredKids = housing.hasHome ? 4 : 2;
+        if (livingKids >= maxDesiredKids) continue;
+
+        const stabilityBonus =
+          (housing.hasHome ? 1.55 : 0.75) *
+          (housing.spareCapacity > 0 ? 1.25 : 0.7) *
+          (hhFood > 2 || worldFood > livingCount * 1.5 ? 1.2 : 0.55);
+
+        const conceptionProb =
+          0.14 *
+          mother.genetics.fertility *
+          father.genetics.fertility *
+          rel *
+          stabilityBonus *
+          dtDays;
+
+        if (this.rand() < conceptionProb) {
+          mother.pregnancy = {
+            fatherId: father.id,
+            conceivedDay: dayCount,
+            dueDay: Math.ceil(dayCount + GESTATION_DAYS),
+            progress: 0.02,
+          };
+          history.record({
+            tick,
+            day: dayCount,
+            category: 'family',
+            title: `${mother.name} Expecting a Child`,
+            description: `${mother.name} and ${father.name} are expecting a child in the ${hh?.name ?? 'settlement'}.`,
+            involvedAgentIds: [mother.id, father.id],
+            householdId: hh?.id,
+            clanId: mother.clanId ?? undefined,
+          });
+        }
+      }
+    }
+
+    // 4. Natural Clan Emergence & Territory/Leadership Updates
+    this.evaluateClanEmergence(inhabitants, dayCount, tick, history);
+    this.updateClanTerritoriesAndLeadership(inhabitants, dayCount, tick, history);
+  }
+
+  private updateDevelopmentalBody(agent: Inhabitant): void {
+    const g = agent.genetics;
+    let heightTarget = g.staturePotentialM;
+    let strengthTarget = g.strengthPotential;
+
+    if (agent.lifeStage === 'infant') {
+      const t = clamp(agent.ageYears / 2, 0, 1);
+      heightTarget = 0.52 + t * 0.34;
+      strengthTarget = 4 + t * 6;
+    } else if (agent.lifeStage === 'child') {
+      const t = clamp((agent.ageYears - 2) / 8, 0, 1);
+      heightTarget = 0.86 + t * 0.52;
+      strengthTarget = 10 + t * 14;
+    } else if (agent.lifeStage === 'adolescent') {
+      const t = clamp((agent.ageYears - 10) / 6, 0, 1);
+      heightTarget = 1.38 + t * (g.staturePotentialM - 1.38);
+      strengthTarget = 24 + t * (g.strengthPotential - 24);
+    } else if (agent.lifeStage === 'elder') {
+      // Gentle age-related strength decline in elder years
+      const elderYears = Math.max(0, agent.ageYears - 58);
+      strengthTarget = Math.max(18, agent.body.strength - elderYears * 0.01);
+    }
+
+    if (agent.ageYears < 16) {
+      agent.body.heightM = Number(heightTarget.toFixed(2));
+      agent.body.strength = Number(Math.max(agent.body.strength, strengthTarget).toFixed(1));
+      agent.body.muscleMassKg = Number((agent.body.heightM * 14 + agent.body.strength * 0.16).toFixed(1));
+      agent.body.fatMassKg = Number(clamp(agent.body.heightM * 6.5, 1.5, 14).toFixed(1));
+      agent.body.bodyMassKg = Number(
+        (agent.body.heightM * 10.5 + agent.body.muscleMassKg + agent.body.fatMassKg).toFixed(1)
+      );
+      agent.inventory.maxCapacityKg = computeCarryCapacityKg(agent.body.strength, agent.body.bodyMassKg);
+      agent.body.workOutputMultiplier = computeWorkMultiplier(
+        agent.body.strength,
+        agent.stamina,
+        agent.energy,
+        agent.nutrition.qualityScore
+      );
+    }
+  }
+
+  public formPartnership(
+    a: Inhabitant,
+    b: Inhabitant,
+    day: number,
+    tick: number,
+    history: HistoryLog
+  ): Household {
+    a.partnerId = b.id;
+    b.partnerId = a.id;
+
+    const relA = a.relationships[b.id] ?? { affinity: 0.75, sharedDiscoveries: 0 };
+    const relB = b.relationships[a.id] ?? { affinity: 0.75, sharedDiscoveries: 0 };
+    relA.affinity = Math.max(relA.affinity, 0.8);
+    relB.affinity = Math.max(relB.affinity, 0.8);
+    a.relationships[b.id] = relA;
+    b.relationships[a.id] = relB;
+
+    // Unify into a shared family household (preserving existing home/treasury atomically!)
+    const hhA = this.getHousehold(a.householdId);
+    const hhB = this.getHousehold(b.householdId);
+
+    let familyHh: Household;
+    if (hhA && hhA.memberIds.length === 1 && hhB && hhB.memberIds.length === 1) {
+      // Merge hhB into hhA cleanly, conserving every coin & item
+      hhA.treasury = Number((hhA.treasury + hhB.treasury).toFixed(2));
+      hhB.treasury = 0;
+      for (const item of [...hhB.inventory.items]) {
+        const existing = hhA.inventory.items.find((i) => i.materialId === item.materialId);
+        if (existing) existing.quantity += item.quantity;
+        else hhA.inventory.items.push({ ...item });
+      }
+      hhB.inventory.items = [];
+      for (const pid of hhB.ownedPropertyIds) {
+        if (!hhA.ownedPropertyIds.includes(pid)) hhA.ownedPropertyIds.push(pid);
+      }
+      if (!hhA.homePropertyId && hhB.homePropertyId) hhA.homePropertyId = hhB.homePropertyId;
+      hhB.ownedPropertyIds = [];
+      hhB.homePropertyId = null;
+      hhB.memberIds = [];
+      hhA.memberIds.push(b.id);
+      if (!hhA.founderIds.includes(b.id)) hhA.founderIds.push(b.id);
+      b.householdId = hhA.id;
+      hhA.name = `${extractSurname(a.name)}-${extractSurname(b.name)} Family`;
+      familyHh = hhA;
+      // Remove now-empty solo household
+      this.households = this.households.filter((h) => h.id !== hhB.id);
+    } else {
+      familyHh = this.createHousehold([a, b], day, history, false, tick);
+      familyHh.name = `${extractSurname(a.name)}-${extractSurname(b.name)} Family`;
+    }
+
+    history.record({
+      tick,
+      day,
+      category: 'family',
+      title: `Partnership: ${a.name} & ${b.name}`,
+      description: `${a.name} and ${b.name} formed a partnership and established the ${familyHh.name}.`,
+      involvedAgentIds: [a.id, b.id],
+      householdId: familyHh.id,
+      clanId: familyHh.clanId ?? undefined,
+      location: { x: Math.round(a.x), y: Math.round(a.y), z: Math.round(a.z) },
+      landmark: true,
+    });
+
+    return familyHh;
+  }
+
+  public inheritGenetics(mother: Inhabitant, father: Inhabitant | null): GeneticsProfile {
+    const m = mother.genetics;
+    const f = father?.genetics ?? m;
+    const blend = (a: number, b: number, spread: number, lo: number, hi: number) =>
+      Number(clamp((a + b) * 0.5 + this.randSigned() * spread, lo, hi).toFixed(3));
+
+    return {
+      vigor: blend(m.vigor, f.vigor, 0.12, 0.72, 1.3),
+      metabolism: blend(m.metabolism, f.metabolism, 0.1, 0.8, 1.22),
+      staturePotentialM: blend(m.staturePotentialM, f.staturePotentialM, 0.08, 1.54, 1.94),
+      strengthPotential: blend(m.strengthPotential, f.strengthPotential, 8, 28, 72),
+      curiosityGene: blend(m.curiosityGene, f.curiosityGene, 0.16, 0.2, 0.95),
+      diligenceGene: blend(m.diligenceGene, f.diligenceGene, 0.16, 0.2, 0.95),
+      sociabilityGene: blend(m.sociabilityGene, f.sociabilityGene, 0.16, 0.2, 0.95),
+      cautionGene: blend(m.cautionGene, f.cautionGene, 0.16, 0.2, 0.95),
+      boldnessGene: blend(m.boldnessGene, f.boldnessGene, 0.16, 0.2, 0.95),
+      fertility: blend(m.fertility, f.fertility, 0.14, 0.38, 0.95),
+      skinToneIndex: blend(m.skinToneIndex, f.skinToneIndex, 0.12, 0.05, 0.95),
+      hairToneIndex: blend(m.hairToneIndex, f.hairToneIndex, 0.15, 0.05, 0.95),
+    };
+  }
+
+  public deliverChild(
+    mother: Inhabitant,
+    father: Inhabitant | null,
+    day: number,
+    tick: number,
+    history: HistoryLog,
+    getGroundY: (x: number, z: number) => number,
+    existingInhabitants: Inhabitant[]
+  ): Inhabitant {
+    const sex: Sex = this.rand() < 0.5 ? 'female' : 'male';
+    const pool = sex === 'female' ? FEMALE_GIVEN_NAMES : MALE_GIVEN_NAMES;
+    const given = pool[Math.floor(this.rand() * pool.length)];
+    const surname = father && this.rand() < 0.5 ? extractSurname(father.name) : extractSurname(mother.name);
+    let fullName = `${given} ${surname}`;
+    if (existingInhabitants.some((e) => e.name === fullName)) {
+      fullName = `${given} ${surname} II`;
+    }
+
+    const genetics = this.inheritGenetics(mother, father);
+    const generation = Math.max(mother.generation, father?.generation ?? 1) + 1;
+    const childId = `gen${generation}_${this.nextChildSeq++}`;
+    const cx = mother.x + (this.rand() - 0.5) * 0.8;
+    const cz = mother.z + (this.rand() - 0.5) * 0.8;
+    const cy = getGroundY(cx, cz);
+
+    const hairStyles: Array<'short' | 'bob' | 'long' | 'bun'> =
+      sex === 'female' ? ['bob', 'long', 'bun'] : ['short', 'bob'];
+    const hairStyle = hairStyles[Math.floor(this.rand() * hairStyles.length)];
+
+    const child: Inhabitant = {
+      id: childId,
+      name: fullName,
+      sex,
+      ageYears: 0,
+      alive: true,
+      birthDay: day,
+      expectedLifespanYears: Math.round(62 + genetics.vigor * 16),
+      lifeStage: 'infant',
+      deathDay: null,
+      deathCause: null,
+      generation,
+      motherId: mother.id,
+      fatherId: father?.id ?? null,
+      adoptedByIds: [],
+      partnerId: null,
+      formerPartnerIds: [],
+      childrenIds: [],
+      householdId: mother.householdId,
+      clanId: mother.clanId,
+      genetics,
+      pregnancy: null,
+      lastBirthDay: -100,
+      wallet: 0,
+      economicRole: 'dependent',
+      x: cx,
+      y: cy,
+      z: cz,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      yaw: mother.yaw,
+      grounded: true,
+      health: 95,
+      hunger: 20,
+      hydration: 90,
+      energy: 90,
+      stamina: 95,
+      nutrition: {
+        caloriesKcal: 1200,
+        proteinG: 35,
+        carbsG: 110,
+        fatG: 35,
+        qualityScore: mother.nutrition.qualityScore,
+      },
+      body: {
+        heightM: 0.52,
+        bodyMassKg: 4.5,
+        muscleMassKg: 1.4,
+        fatMassKg: 1.1,
+        strength: 4,
+        workOutputMultiplier: 0.25,
+      },
+      appearance: {
+        skinHex: pickStopColor(SKIN_STOPS, genetics.skinToneIndex),
+        hairHex: pickStopColor(HAIR_STOPS, genetics.hairToneIndex),
+        tunicHex: TUNIC_PALETTE[Math.floor(this.rand() * TUNIC_PALETTE.length)],
+        trouserHex: '#373c42',
+        accentHex: '#d4b483',
+        hairStyle,
+      },
+      personality: {
+        curiosity: genetics.curiosityGene,
+        diligence: genetics.diligenceGene,
+        sociability: genetics.sociabilityGene,
+        caution: genetics.cautionGene,
+        boldness: genetics.boldnessGene,
+      },
+      skills: {
+        foraging: 0.4,
+        woodcutting: 0.2,
+        mining: 0.2,
+        building: 0.2,
+        navigation: 0.5,
+        forestry: 0.3,
+        trading: 0.2,
+      },
+      inventory: createInventory(4),
+      currentGoal: 'REST_RECOVER',
+      currentAction: 'REST',
+      goalReason: 'Infant resting under family care',
+      plan: [],
+      path: [],
+      targetPos: null,
+      stuckTimerSec: 0,
+      lastProgressPos: { x: cx, y: cy, z: cz },
+      nextDecisionTick: tick + 20,
+      animPhase: 0,
+      heldMaterialId: null,
+      memory: {
+        foodSites: [...mother.memory.foodSites.slice(0, 3)],
+        waterSites: [...mother.memory.waterSites.slice(0, 3)],
+        woodSites: [],
+        stoneSites: [],
+        failedTargets: [],
+        actionSuccessCounts: {},
+        discoveriesCount: 0,
+      },
+      relationships: {},
+      decisions: [],
+    };
+
+    // Wire validated parent-child links (no duplicates, no cycles)
+    mother.pregnancy = null;
+    mother.lastBirthDay = day;
+    mother.energy = Math.max(20, mother.energy - 25);
+    if (!mother.childrenIds.includes(child.id)) mother.childrenIds.push(child.id);
+    child.relationships[mother.id] = { affinity: 0.92, sharedDiscoveries: 0 };
+    mother.relationships[child.id] = { affinity: 0.95, sharedDiscoveries: 0 };
+
+    if (father) {
+      if (!father.childrenIds.includes(child.id)) father.childrenIds.push(child.id);
+      child.relationships[father.id] = { affinity: 0.88, sharedDiscoveries: 0 };
+      father.relationships[child.id] = { affinity: 0.92, sharedDiscoveries: 0 };
+    }
+
+    // Add to household & clan membership
+    const hh = this.getHousehold(mother.householdId);
+    if (hh && !hh.memberIds.includes(child.id)) {
+      hh.memberIds.push(child.id);
+    }
+    if (child.clanId) {
+      const clan = this.getClan(child.clanId);
+      if (clan && !clan.memberIds.includes(child.id)) {
+        clan.memberIds.push(child.id);
+      }
+    }
+
+    this.totalBirths += 1;
+
+    history.record({
+      tick,
+      day,
+      category: 'birth',
+      title: `Birth of ${child.name}`,
+      description: `${child.name} (Gen ${generation}, ${sex}) was born to ${mother.name}${father ? ` and ${father.name}` : ''}.`,
+      involvedAgentIds: father ? [child.id, mother.id, father.id] : [child.id, mother.id],
+      householdId: hh?.id,
+      clanId: child.clanId ?? undefined,
+      location: { x: Math.round(cx), y: Math.round(cy), z: Math.round(cz) },
+      landmark: true,
+    });
+
+    return child;
+  }
+
+  public handleInhabitantDeath(
+    deceased: Inhabitant,
+    cause: string,
+    day: number,
+    tick: number,
+    inhabitants: Inhabitant[],
+    history: HistoryLog,
+    onDeathTransferProperties: (deceased: Inhabitant, heirHouseholdId: string | null) => void
+  ): void {
+    if (deceased.deathDay !== null) return;
+    deceased.alive = false;
+    deceased.deathDay = day;
+    deceased.deathCause = cause;
+    deceased.pregnancy = null;
+    deceased.currentAction = 'IDLE';
+    deceased.goalReason = `Deceased (${cause})`;
+    this.totalDeaths += 1;
+
+    // Clear active partner link into formerPartnerIds while preserving historical link
+    if (deceased.partnerId) {
+      const partner = inhabitants.find((p) => p.id === deceased.partnerId);
+      if (partner) {
+        if (!partner.formerPartnerIds.includes(deceased.id)) {
+          partner.formerPartnerIds.push(deceased.id);
+        }
+        if (partner.partnerId === deceased.id) {
+          partner.partnerId = null;
+        }
+      }
+      if (!deceased.formerPartnerIds.includes(deceased.partnerId)) {
+        deceased.formerPartnerIds.push(deceased.partnerId);
+      }
+    }
+
+    // Estate inheritance: transfer wallet & items atomically to household / surviving partner / eldest child
+    const hh = this.getHousehold(deceased.householdId);
+    const livingKinHeir =
+      inhabitants.find((a) => a.alive && deceased.formerPartnerIds.includes(a.id)) ??
+      inhabitants.find((a) => a.alive && deceased.childrenIds.includes(a.id)) ??
+      inhabitants.find((a) => a.alive && a.householdId === deceased.householdId && a.id !== deceased.id) ??
+      null;
+
+    const heirHh =
+      (livingKinHeir ? this.getHousehold(livingKinHeir.householdId) : null) ??
+      (hh && hh.memberIds.some((id) => id !== deceased.id && inhabitants.find((a) => a.id === id)?.alive) ? hh : null);
+
+    if (deceased.wallet > 0) {
+      if (heirHh) {
+        heirHh.treasury = Number((heirHh.treasury + deceased.wallet).toFixed(2));
+        deceased.wallet = 0;
+      } else if (livingKinHeir) {
+        livingKinHeir.wallet = Number((livingKinHeir.wallet + deceased.wallet).toFixed(2));
+        deceased.wallet = 0;
+      }
+    }
+
+    // Transfer owned items into heir household pantry
+    if (heirHh && deceased.inventory.items.length > 0) {
+      for (const item of deceased.inventory.items) {
+        const existing = heirHh.inventory.items.find((i) => i.materialId === item.materialId);
+        if (existing) existing.quantity += item.quantity;
+        else heirHh.inventory.items.push({ ...item });
+      }
+      deceased.inventory.items = [];
+    }
+
+    // Update household membership & head
+    if (hh) {
+      this.removeMemberFromHousehold(deceased.id, hh.id);
+      // If household now has zero living members, transfer its treasury & properties to heir household
+      const remainingLiving = hh.memberIds.filter(
+        (id) => inhabitants.find((a) => a.id === id)?.alive
+      );
+      if (remainingLiving.length === 0 && heirHh && heirHh.id !== hh.id) {
+        heirHh.treasury = Number((heirHh.treasury + hh.treasury).toFixed(2));
+        hh.treasury = 0;
+      }
+    }
+
+    onDeathTransferProperties(deceased, heirHh?.id ?? null);
+
+    // Adopt orphaned minor children into closest surviving relative's household
+    for (const childId of deceased.childrenIds) {
+      const child = inhabitants.find((a) => a.alive && a.id === childId && a.ageYears < 16);
+      if (!child) continue;
+      const otherParentAlive =
+        (child.motherId && child.motherId !== deceased.id && inhabitants.find((a) => a.id === child.motherId)?.alive) ||
+        (child.fatherId && child.fatherId !== deceased.id && inhabitants.find((a) => a.id === child.fatherId)?.alive);
+      if (!otherParentAlive) {
+        const caretaker = inhabitants.find(
+          (a) => a.alive && a.ageYears >= 16 && a.id !== deceased.id
+        );
+        if (caretaker && caretaker.householdId) {
+          const targetHh = this.getHousehold(caretaker.householdId);
+          if (targetHh) {
+            if (child.householdId) this.removeMemberFromHousehold(child.id, child.householdId);
+            child.householdId = targetHh.id;
+            if (!targetHh.memberIds.includes(child.id)) targetHh.memberIds.push(child.id);
+            if (!child.adoptedByIds.includes(caretaker.id)) child.adoptedByIds.push(caretaker.id);
+          }
+        }
+      }
+    }
+
+    history.record({
+      tick,
+      day,
+      category: 'death',
+      title: `Passing of ${deceased.name}`,
+      description: `${deceased.name} passed away at age ${Math.floor(deceased.ageYears)} (${cause}).${
+        livingKinHeir ? ` Estate passed to ${livingKinHeir.name}'s household.` : ''
+      }`,
+      involvedAgentIds: livingKinHeir ? [deceased.id, livingKinHeir.id] : [deceased.id],
+      householdId: deceased.householdId ?? undefined,
+      clanId: deceased.clanId ?? undefined,
+      location: { x: Math.round(deceased.x), y: Math.round(deceased.y), z: Math.round(deceased.z) },
+      landmark: true,
+    });
+  }
+
+  /**
+   * Natural clan emergence: does NOT force six clans for six founders.
+   * A clan forms organically when unassigned partnered/extended households accumulate
+   * genuine shared kinship or social ties (e.g. ≥ 2 households or ≥ 4 bonded family members).
+   */
+  private evaluateClanEmergence(
+    inhabitants: Inhabitant[],
+    day: number,
+    tick: number,
+    history: HistoryLog
+  ): void {
+    const unassignedHouseholds = this.households.filter(
+      (hh) =>
+        !hh.clanId &&
+        hh.memberIds.some((id) => inhabitants.find((a) => a.id === id)?.alive)
+    );
+    if (unassignedHouseholds.length === 0) return;
+
+    // Look for an unassigned family household that has grown (≥ 3 living members OR a strong allied neighbor household)
+    for (const seedHh of unassignedHouseholds) {
+      const seedMembers = seedHh.memberIds
+        .map((id) => inhabitants.find((a) => a.id === id))
+        .filter((a): a is Inhabitant => Boolean(a && a.alive));
+      if (seedMembers.length === 0) continue;
+
+      const clusterHhs: Household[] = [seedHh];
+      const clusterMembers: Inhabitant[] = [...seedMembers];
+
+      // Pull in any unassigned household sharing kinship or high affinity (>= 0.65)
+      for (const otherHh of unassignedHouseholds) {
+        if (otherHh.id === seedHh.id) continue;
+        const otherMembers = otherHh.memberIds
+          .map((id) => inhabitants.find((a) => a.id === id))
+          .filter((a): a is Inhabitant => Boolean(a && a.alive));
+        if (otherMembers.length === 0) continue;
+
+        let connected = false;
+        for (const a of seedMembers) {
+          for (const b of otherMembers) {
+            if (areCloseRelatives(a, b) || (a.relationships[b.id]?.affinity ?? 0) >= 0.65) {
+              connected = true;
+              break;
+            }
+          }
+          if (connected) break;
+        }
+        if (connected) {
+          clusterHhs.push(otherHh);
+          clusterMembers.push(...otherMembers);
+          if (clusterHhs.length >= 3) break; // Allow multiple distinct clans to emerge!
+        }
+      }
+
+      // Emergence condition: genuine family/social cluster (at least 1 child/descendant OR ≥ 2 partnered households & ≥ 3 members)
+      const hasMultiMemberFamily = clusterHhs.some((h) => h.memberIds.length >= 2);
+      if (clusterMembers.length >= 3 && hasMultiMemberFamily && (day >= 2 || clusterMembers.length >= 4)) {
+        this.foundClan(clusterHhs, clusterMembers, day, tick, history);
+        break; // At most one clan founding per evaluation step
+      }
+    }
+  }
+
+  private foundClan(
+    households: Household[],
+    members: Inhabitant[],
+    day: number,
+    tick: number,
+    history: HistoryLog
+  ): Clan {
+    const idx = this.clans.length;
+    const palette = CLAN_PALETTES[idx % CLAN_PALETTES.length];
+    const usedNames = new Set(this.clans.map((c) => c.name));
+    let name = '';
+    for (let attempt = 0; attempt < 24; attempt++) {
+      const pre = CLAN_PREFIXES[Math.floor(this.rand() * CLAN_PREFIXES.length)];
+      const suf = CLAN_SUFFIXES[Math.floor(this.rand() * CLAN_SUFFIXES.length)];
+      const candidate = `${pre} ${suf}`;
+      if (!usedNames.has(candidate)) {
+        name = candidate;
+        break;
+      }
+    }
+    if (!name) name = `Lineage ${this.nextClanSeq}`;
+
+    // Leader: living adult with highest combined sociability + diligence + age experience
+    const adultCandidates = members.filter((m) => m.alive && m.ageYears >= 16);
+    adultCandidates.sort(
+      (a, b) =>
+        b.personality.sociability +
+        b.personality.diligence +
+        b.ageYears * 0.01 -
+        (a.personality.sociability + a.personality.diligence + a.ageYears * 0.01)
+    );
+    const leader = adultCandidates[0] ?? members[0];
+
+    // Emergent ambition derived from members' actual traits
+    const avgCuriosity = members.reduce((s, m) => s + m.personality.curiosity, 0) / members.length;
+    const avgDiligence = members.reduce((s, m) => s + m.personality.diligence, 0) / members.length;
+    const avgCaution = members.reduce((s, m) => s + m.personality.caution, 0) / members.length;
+    const ambition: ClanAmbition =
+      avgCuriosity > 0.76
+        ? 'knowledge'
+        : avgCaution > 0.72
+        ? 'security'
+        : avgDiligence > 0.76
+        ? 'prosperity'
+        : 'growth';
+
+    const cx = members.reduce((s, m) => s + m.x, 0) / members.length;
+    const cz = members.reduce((s, m) => s + m.z, 0) / members.length;
+
+    const clan: Clan = {
+      id: `clan_${this.nextClanSeq++}`,
+      name,
+      emblem: palette[2],
+      primaryHex: palette[0],
+      secondaryHex: palette[1],
+      foundedDay: day,
+      originStory: `Formed on Day ${day} by ${households.map((h) => h.name).join(' & ')} around ${leader.name}.`,
+      foundingLineageIds: members.map((m) => m.id),
+      leaderId: leader.id,
+      householdIds: households.map((h) => h.id),
+      memberIds: members.map((m) => m.id),
+      ambition,
+      territoryCenter: { x: Number(cx.toFixed(1)), z: Number(cz.toFixed(1)) },
+      territoryRadius: 12,
+      relations: {},
+      carePackagesReceived: 0,
+    };
+
+    // Initialize diplomatic relations with existing clans
+    for (const other of this.clans) {
+      clan.relations[other.id] = { affinity: 0.25, status: 'friendly', tradeCount: 0 };
+      other.relations[clan.id] = { affinity: 0.25, status: 'friendly', tradeCount: 0 };
+    }
+
+    for (const hh of households) {
+      hh.clanId = clan.id;
+    }
+    for (const m of members) {
+      m.clanId = clan.id;
+    }
+
+    this.clans.push(clan);
+
+    history.record({
+      tick,
+      day,
+      category: 'clan',
+      title: `Clan Emerged: ${clan.name}`,
+      description: `${clan.originStory} Collective ambition: ${clan.ambition}.`,
+      involvedAgentIds: members.map((m) => m.id),
+      clanId: clan.id,
+      location: { x: Math.round(cx), y: Math.round(leader.y), z: Math.round(cz) },
+      landmark: true,
+    });
+
+    return clan;
+  }
+
+  private updateClanTerritoriesAndLeadership(
+    inhabitants: Inhabitant[],
+    day: number,
+    tick: number,
+    history: HistoryLog
+  ): void {
+    for (const clan of this.clans) {
+      const livingMembers = inhabitants.filter((a) => a.alive && a.clanId === clan.id);
+      if (livingMembers.length === 0) continue;
+
+      // Refresh territory center & radius from actual living member positions
+      const avgX = livingMembers.reduce((s, m) => s + m.x, 0) / livingMembers.length;
+      const avgZ = livingMembers.reduce((s, m) => s + m.z, 0) / livingMembers.length;
+      let maxDist = 10;
+      for (const m of livingMembers) {
+        const d = Math.hypot(m.x - avgX, m.z - avgZ);
+        if (d > maxDist) maxDist = Math.min(28, d + 4);
+      }
+      clan.territoryCenter = { x: Number(avgX.toFixed(1)), z: Number(avgZ.toFixed(1)) };
+      clan.territoryRadius = Number(maxDist.toFixed(1));
+
+      // Leadership succession if leader died
+      const curLeader = inhabitants.find((a) => a.id === clan.leaderId && a.alive);
+      if (!curLeader) {
+        const adults = livingMembers.filter((m) => m.ageYears >= 16);
+        const successor = adults.sort((a, b) => b.ageYears - a.ageYears)[0] ?? livingMembers[0];
+        if (successor) {
+          clan.leaderId = successor.id;
+          history.record({
+            tick,
+            day,
+            category: 'clan',
+            title: `${successor.name} Leads ${clan.name}`,
+            description: `${successor.name} assumed leadership of ${clan.name}.`,
+            involvedAgentIds: [successor.id],
+            clanId: clan.id,
+          });
+        }
+      }
+    }
+  }
+
+  /**
+   * Validates genealogy graph integrity (no self-parenting, no cycles, valid parent links).
+   */
+  public validateGenealogy(inhabitants: Inhabitant[]): { valid: boolean; issues: string[] } {
+    const byId = new Map(inhabitants.map((a) => [a.id, a]));
+    const issues: string[] = [];
+
+    // Proper 3-color DFS directed cycle check (0=unvisited, 1=on active path, 2=fully explored)
+    // Allows legitimate shared founding ancestors (DAG diamonds) in Gen 3+ without false positives
+    const color = new Map<string, 0 | 1 | 2>();
+    const hasCycle = (id: string): boolean => {
+      const state = color.get(id) ?? 0;
+      if (state === 1) return true;
+      if (state === 2) return false;
+      color.set(id, 1);
+      const node = byId.get(id);
+      if (node) {
+        if (node.motherId && hasCycle(node.motherId)) return true;
+        if (node.fatherId && hasCycle(node.fatherId)) return true;
+      }
+      color.set(id, 2);
+      return false;
+    };
+
+    for (const a of inhabitants) {
+      if (a.motherId === a.id || a.fatherId === a.id) {
+        issues.push(`Self-parenting detected on ${a.id}`);
+      }
+      if (a.motherId && !byId.has(a.motherId)) {
+        issues.push(`Missing mother ${a.motherId} for ${a.id}`);
+      }
+      if (a.fatherId && !byId.has(a.fatherId)) {
+        issues.push(`Missing father ${a.fatherId} for ${a.id}`);
+      }
+      if (a.motherId && a.fatherId && a.motherId === a.fatherId) {
+        issues.push(`Duplicate mother/father ${a.motherId} on ${a.id}`);
+      }
+      if ((color.get(a.id) ?? 0) === 0 && hasCycle(a.id)) {
+        issues.push(`Ancestry cycle detected involving ${a.id}`);
+      }
+    }
+
+    return { valid: issues.length === 0, issues };
+  }
+
+  public exportState(): SerializedSocietyState {
+    return {
+      households: JSON.parse(JSON.stringify(this.households)),
+      clans: JSON.parse(JSON.stringify(this.clans)),
+      nextChildSeq: this.nextChildSeq,
+      nextHouseholdSeq: this.nextHouseholdSeq,
+      nextClanSeq: this.nextClanSeq,
+      totalBirths: this.totalBirths,
+      totalDeaths: this.totalDeaths,
+      rngState: this.rngState,
+    };
+  }
+
+  public importState(data: SerializedSocietyState | null | undefined, inhabitants: Inhabitant[], day: number, history: HistoryLog): void {
+    if (!data) {
+      this.households = [];
+      this.clans = [];
+      this.totalBirths = 0;
+      this.totalDeaths = 0;
+      this.initializeForFounders(inhabitants, day, history);
+      return;
+    }
+    this.households = JSON.parse(JSON.stringify(data.households ?? []));
+    this.clans = JSON.parse(JSON.stringify(data.clans ?? []));
+    this.nextChildSeq = Number(data.nextChildSeq ?? 1);
+    this.nextHouseholdSeq = Number(data.nextHouseholdSeq ?? this.households.length + 1);
+    this.nextClanSeq = Number(data.nextClanSeq ?? this.clans.length + 1);
+    this.totalBirths = Number(data.totalBirths ?? 0);
+    this.totalDeaths = Number(data.totalDeaths ?? 0);
+    this.rngState = Number(data.rngState ?? this.rngState);
+    this.prng = createPRNG(this.rngState);
+    // Ensure any unassigned founders get a household on migration
+    this.initializeForFounders(inhabitants, day, history);
+  }
+}

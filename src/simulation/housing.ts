@@ -1,0 +1,934 @@
+/**
+ * Family Housing, Functional Rooms, Construction, Valuation & Real Estate Market.
+ *
+ * Homes are genuine voxel structures with functional rooms (parent bedroom, child bedroom,
+ * living area, kitchen/storage, workshop), built from real wood & stone, with distinct
+ * ownership vs. occupancy, condition wear, dynamic market valuation, and atomic sales
+ * that preserve currency & never leave dependents abandoned.
+ */
+
+import { MaterialId } from './materials';
+import { VoxelWorld, WATER_LEVEL } from './world';
+import {
+  Inventory,
+  ShelterBlueprint,
+  ShelterBlueprintBlock,
+  getItemCount,
+  removeItemFromInventory,
+} from './inventory';
+import { Inhabitant } from './inhabitants';
+import { Household, SocietySystem } from './society';
+import { HistoryLog } from './history';
+
+export type RoomType =
+  | 'parent_bedroom'
+  | 'child_bedroom'
+  | 'living_area'
+  | 'kitchen_storage'
+  | 'general_storage'
+  | 'workshop'
+  | 'guest_room';
+
+export type PropertyType = 'communal_shelter' | 'cottage' | 'family_home' | 'market_stall';
+
+export interface RoomSpec {
+  id: string;
+  type: RoomType;
+  label: string;
+  capacity: number;
+  enclosed: boolean;
+}
+
+export interface Property {
+  id: string;
+  name: string;
+  type: PropertyType;
+  origin: { x: number; y: number; z: number };
+  width: number;
+  depth: number;
+  height: number;
+  /** Distinct legal ownership (null if communal) */
+  ownerHouseholdId: string | null;
+  /** Distinct residential occupancy (households actually living here) */
+  occupantHouseholdIds: string[];
+  rooms: RoomSpec[];
+  blocks: ShelterBlueprintBlock[];
+  builtCount: number;
+  completed: boolean;
+  /** Physical structural condition 0..100 */
+  condition: number;
+  /** Craftsmanship & masonry quality 0..100 */
+  quality: number;
+  /** Dynamic market valuation in Settlement Marks (◈) */
+  marketValue: number;
+  forSale: boolean;
+  askingPrice: number;
+  listedDay: number | null;
+  commissionedDay: number;
+  completedDay: number | null;
+  marketId?: string;
+}
+
+export interface PropertyTransaction {
+  id: string;
+  propertyId: string;
+  propertyName: string;
+  sellerHouseholdId: string | null;
+  buyerHouseholdId: string;
+  price: number;
+  day: number;
+  tick: number;
+}
+
+export interface SerializedHousingState {
+  properties: Property[];
+  transactions: PropertyTransaction[];
+  nextPropSeq: number;
+  nextTxSeq: number;
+}
+
+function createPropertyBlocks(
+  type: PropertyType,
+  origin: { x: number; y: number; z: number },
+  width: number,
+  depth: number,
+  height: number
+): ShelterBlueprintBlock[] {
+  const blocks: ShelterBlueprintBlock[] = [];
+  if (type === 'market_stall') {
+    // 3x3 trading stall: stone brick base corners, central counter (MARKET_STALL), timber posts & canopy
+    for (let dz = 0; dz < 3; dz++) {
+      for (let dx = 0; dx < 3; dx++) {
+        const isCorner = (dx === 0 || dx === 2) && (dz === 0 || dz === 2);
+        if (isCorner) {
+          blocks.push({
+            x: origin.x + dx,
+            y: origin.y,
+            z: origin.z + dz,
+            materialId: MaterialId.STONE_BRICK,
+            costMaterialId: MaterialId.RAW_STONE,
+            built: false,
+          });
+          blocks.push({
+            x: origin.x + dx,
+            y: origin.y + 1,
+            z: origin.z + dz,
+            materialId: MaterialId.TIMBER_PLANK,
+            costMaterialId: MaterialId.WOOD,
+            built: false,
+          });
+        } else if (dx === 1 && dz === 1) {
+          blocks.push({
+            x: origin.x + dx,
+            y: origin.y,
+            z: origin.z + dz,
+            materialId: MaterialId.MARKET_STALL,
+            costMaterialId: MaterialId.WOOD,
+            built: false,
+          });
+        }
+        // Timber awning roof
+        blocks.push({
+          x: origin.x + dx,
+          y: origin.y + 2,
+          z: origin.z + dz,
+          materialId: MaterialId.TIMBER_PLANK,
+          costMaterialId: MaterialId.WOOD,
+          built: false,
+        });
+      }
+    }
+    return blocks;
+  }
+
+  // Cottage (5x5x3) or Family Home (7x5x3)
+  const doorX = Math.floor(width / 2);
+  for (let y = 0; y < height; y++) {
+    for (let dz = 0; dz < depth; dz++) {
+      for (let dx = 0; dx < width; dx++) {
+        const onPerimeter = dx === 0 || dx === width - 1 || dz === 0 || dz === depth - 1;
+        const isDoor = dz === depth - 1 && dx === doorX && y < 2;
+        const isWindow =
+          y === 1 &&
+          ((dz === 0 && (dx === 1 || dx === width - 2)) ||
+            (dx === 0 && dz === Math.floor(depth / 2)));
+        const isPartition =
+          type === 'family_home' &&
+          dx === 3 &&
+          dz >= 1 &&
+          dz <= depth - 2 &&
+          !(dz === depth - 2 && y < 2);
+
+        if (y === height - 1) {
+          blocks.push({
+            x: origin.x + dx,
+            y: origin.y + y,
+            z: origin.z + dz,
+            materialId: MaterialId.TIMBER_PLANK,
+            costMaterialId: MaterialId.WOOD,
+            built: false,
+          });
+        } else if ((onPerimeter && !isDoor && !isWindow) || isPartition) {
+          const isStone = y === 0;
+          blocks.push({
+            x: origin.x + dx,
+            y: origin.y + y,
+            z: origin.z + dz,
+            materialId: isStone ? MaterialId.STONE_BRICK : MaterialId.TIMBER_PLANK,
+            costMaterialId: isStone ? MaterialId.RAW_STONE : MaterialId.WOOD,
+            built: false,
+          });
+        }
+      }
+    }
+  }
+  return blocks;
+}
+
+function createRoomsForType(type: PropertyType): RoomSpec[] {
+  if (type === 'communal_shelter') {
+    return [
+      { id: 'r_common', type: 'living_area', label: 'Communal Hearth', capacity: 4, enclosed: false },
+      { id: 'r_store', type: 'general_storage', label: 'Supply Alcove', capacity: 0, enclosed: false },
+    ];
+  }
+  if (type === 'cottage') {
+    return [
+      { id: 'r_parent', type: 'parent_bedroom', label: 'Parent Bedroom', capacity: 2, enclosed: false },
+      { id: 'r_living', type: 'living_area', label: 'Living Hearth', capacity: 1, enclosed: false },
+      { id: 'r_kitchen', type: 'kitchen_storage', label: 'Kitchen Pantry', capacity: 0, enclosed: false },
+    ];
+  }
+  if (type === 'family_home') {
+    return [
+      { id: 'r_parent', type: 'parent_bedroom', label: 'Parent Bedroom', capacity: 2, enclosed: false },
+      { id: 'r_child', type: 'child_bedroom', label: 'Children Bedroom', capacity: 4, enclosed: false },
+      { id: 'r_living', type: 'living_area', label: 'Family Living Room', capacity: 1, enclosed: false },
+      { id: 'r_kitchen', type: 'kitchen_storage', label: 'Kitchen & Pantry', capacity: 0, enclosed: false },
+      { id: 'r_workshop', type: 'workshop', label: 'Craft Corner', capacity: 0, enclosed: false },
+    ];
+  }
+  return [
+    { id: 'r_stall', type: 'general_storage', label: 'Trading Counter', capacity: 0, enclosed: false },
+  ];
+}
+
+export class HousingSystem {
+  public properties: Property[] = [];
+  public transactions: PropertyTransaction[] = [];
+
+  private nextPropSeq = 1;
+  private nextTxSeq = 1;
+
+  /**
+   * Registers the Genesis starter shelter as a communal property so both Genesis
+   * and Operation 2 share one coherent spatial & real estate record.
+   */
+  public adoptStarterShelter(shelter: ShelterBlueprint): Property {
+    const existing = this.properties.find((p) => p.id === 'prop_founding_shelter');
+    if (existing) {
+      existing.blocks = shelter.blocks;
+      existing.builtCount = shelter.blocks.filter((b) => b.built).length;
+      existing.completed = existing.builtCount >= Math.floor(shelter.blocks.length * 0.9);
+      return existing;
+    }
+
+    const prop: Property = {
+      id: 'prop_founding_shelter',
+      name: 'Founding Communal Shelter',
+      type: 'communal_shelter',
+      origin: { ...shelter.origin },
+      width: 5,
+      depth: 5,
+      height: 3,
+      ownerHouseholdId: null,
+      occupantHouseholdIds: [],
+      rooms: createRoomsForType('communal_shelter'),
+      blocks: shelter.blocks,
+      builtCount: shelter.blocks.filter((b) => b.built).length,
+      completed: false,
+      condition: 95,
+      quality: 58,
+      marketValue: 42,
+      forSale: false,
+      askingPrice: 0,
+      listedDay: null,
+      commissionedDay: 1,
+      completedDay: null,
+    };
+    this.properties.push(prop);
+    return prop;
+  }
+
+  public getProperty(id: string | null): Property | undefined {
+    if (!id) return undefined;
+    return this.properties.find((p) => p.id === id);
+  }
+
+  public findPropertyAtVoxel(wx: number, wy: number, wz: number): Property | undefined {
+    for (const p of this.properties) {
+      if (
+        wx >= p.origin.x &&
+        wx < p.origin.x + p.width &&
+        wz >= p.origin.z &&
+        wz < p.origin.z + p.depth &&
+        wy >= p.origin.y - 1 &&
+        wy <= p.origin.y + p.height + 1
+      ) {
+        return p;
+      }
+    }
+    return undefined;
+  }
+
+  public getPropertyCapacity(prop: Property): number {
+    return prop.rooms.reduce((s, r) => s + r.capacity, 0);
+  }
+
+  public getHouseholdHousingStatus(
+    hhId: string,
+    inhabitants: Inhabitant[]
+  ): {
+    hasHome: boolean;
+    homeCompleted: boolean;
+    homeProperty: Property | null;
+    memberCount: number;
+    bedCapacity: number;
+    spareCapacity: number;
+    overcrowded: boolean;
+  } {
+    const members = inhabitants.filter((a) => a.alive && a.householdId === hhId);
+    const ownedOrOccupied =
+      this.properties.find((p) => p.type !== 'market_stall' && p.occupantHouseholdIds.includes(hhId)) ??
+      this.properties.find((p) => p.type !== 'market_stall' && p.ownerHouseholdId === hhId) ??
+      null;
+
+    if (!ownedOrOccupied) {
+      return {
+        hasHome: false,
+        homeCompleted: false,
+        homeProperty: null,
+        memberCount: members.length,
+        bedCapacity: 0,
+        spareCapacity: 0,
+        overcrowded: members.length > 0,
+      };
+    }
+
+    const cap = ownedOrOccupied.completed ? this.getPropertyCapacity(ownedOrOccupied) : 0;
+    return {
+      hasHome: true,
+      homeCompleted: ownedOrOccupied.completed,
+      homeProperty: ownedOrOccupied,
+      memberCount: members.length,
+      bedCapacity: cap,
+      spareCapacity: cap - members.length,
+      overcrowded: ownedOrOccupied.completed && members.length > cap,
+    };
+  }
+
+  /**
+   * Finds a flat, dry, unobstructed buildable site near a target coordinate.
+   */
+  public findBuildableSite(
+    world: VoxelWorld,
+    nearX: number,
+    nearZ: number,
+    width: number,
+    depth: number
+  ): { x: number; y: number; z: number } | null {
+    for (let radius = 6; radius <= 26; radius += 3) {
+      for (let angleIdx = 0; angleIdx < 16; angleIdx++) {
+        const ang = (angleIdx / 16) * Math.PI * 2;
+        const ox = Math.round(nearX + Math.cos(ang) * radius - width / 2);
+        const oz = Math.round(nearZ + Math.sin(ang) * radius - depth / 2);
+
+        // Keep origin stockpile clear
+        if (Math.hypot(ox + width / 2, oz + depth / 2) < 5.5) continue;
+
+        // Avoid overlap with existing properties (2m buffer)
+        let overlaps = false;
+        for (const p of this.properties) {
+          if (
+            ox < p.origin.x + p.width + 2 &&
+            ox + width + 2 > p.origin.x &&
+            oz < p.origin.z + p.depth + 2 &&
+            oz + depth + 2 > p.origin.z
+          ) {
+            overlaps = true;
+            break;
+          }
+        }
+        if (overlaps) continue;
+
+        // Check terrain dryness and mild slope
+        let minY = 99;
+        let maxY = 0;
+        let hasWater = false;
+        for (let dz = 0; dz < depth && !hasWater; dz++) {
+          for (let dx = 0; dx < width && !hasWater; dx++) {
+            const sy = world.getSurfaceY(ox + dx, oz + dz);
+            if (sy <= WATER_LEVEL + 1 || sy >= 26) {
+              hasWater = true;
+              break;
+            }
+            if (world.getVoxel(ox + dx, sy - 1, oz + dz) === MaterialId.WATER) {
+              hasWater = true;
+              break;
+            }
+            if (sy < minY) minY = sy;
+            if (sy > maxY) maxY = sy;
+          }
+        }
+        if (hasWater || maxY - minY > 2) continue;
+
+        return { x: ox, y: minY, z: oz };
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Commissions a new real family home or market stall blueprint on a verified site.
+   */
+  public commissionProperty(params: {
+    type: PropertyType;
+    name: string;
+    ownerHousehold: Household | null;
+    world: VoxelWorld;
+    nearX: number;
+    nearZ: number;
+    day: number;
+    tick: number;
+    history: HistoryLog;
+    marketId?: string;
+  }): Property | null {
+    const { type, name, ownerHousehold, world, nearX, nearZ, day, tick, history, marketId } = params;
+    const width = type === 'family_home' ? 7 : type === 'market_stall' ? 3 : 5;
+    const depth = type === 'market_stall' ? 3 : 5;
+    const height = type === 'market_stall' ? 3 : 3;
+
+    const site = this.findBuildableSite(world, nearX, nearZ, width, depth);
+    if (!site) return null;
+
+    // Gently level foundation footprint
+    for (let dz = 0; dz < depth; dz++) {
+      for (let dx = 0; dx < width; dx++) {
+        const bx = site.x + dx;
+        const bz = site.z + dz;
+        const curY = world.getSurfaceY(bx, bz);
+        if (curY < site.y) {
+          for (let y = curY; y < site.y; y++) {
+            world.setVoxel(bx, y, bz, MaterialId.SOIL, true, 0);
+          }
+        } else if (curY > site.y) {
+          for (let y = site.y; y < curY; y++) {
+            world.setVoxel(bx, y, bz, MaterialId.AIR, true, 0);
+          }
+        }
+      }
+    }
+
+    const blocks = createPropertyBlocks(type, site, width, depth, height);
+    const prop: Property = {
+      id: `prop_${this.nextPropSeq++}`,
+      name,
+      type,
+      origin: site,
+      width,
+      depth,
+      height,
+      ownerHouseholdId: ownerHousehold?.id ?? null,
+      occupantHouseholdIds: ownerHousehold && type !== 'market_stall' ? [ownerHousehold.id] : [],
+      rooms: createRoomsForType(type),
+      blocks,
+      builtCount: 0,
+      completed: false,
+      condition: 100,
+      quality: type === 'family_home' ? 74 : type === 'cottage' ? 64 : 68,
+      marketValue: type === 'family_home' ? 72 : type === 'cottage' ? 48 : 35,
+      forSale: false,
+      askingPrice: 0,
+      listedDay: null,
+      commissionedDay: day,
+      completedDay: null,
+      marketId,
+    };
+
+    this.properties.push(prop);
+
+    if (ownerHousehold) {
+      if (!ownerHousehold.ownedPropertyIds.includes(prop.id)) {
+        ownerHousehold.ownedPropertyIds.push(prop.id);
+      }
+      if (type !== 'market_stall' && !ownerHousehold.homePropertyId) {
+        ownerHousehold.homePropertyId = prop.id;
+      }
+    }
+
+    history.record({
+      tick,
+      day,
+      category: type === 'market_stall' ? 'economy' : 'housing',
+      title: `Construction Begun: ${prop.name}`,
+      description: `${ownerHousehold ? ownerHousehold.name : 'The community'} broke ground on ${prop.name} (${width}×${depth}m).`,
+      involvedAgentIds: ownerHousehold ? [...ownerHousehold.memberIds] : [],
+      householdId: ownerHousehold?.id,
+      clanId: ownerHousehold?.clanId ?? undefined,
+      location: { x: site.x, y: site.y, z: site.z },
+    });
+
+    return prop;
+  }
+
+  /**
+   * Places the next unbuilt block of a property using real carried/stockpile materials.
+   */
+  public placeNextBlock(params: {
+    prop: Property;
+    world: VoxelWorld;
+    sourceInventories: Inventory[];
+    builder: Inhabitant;
+    day: number;
+    tick: number;
+    history: HistoryLog;
+  }): { placed: boolean; neededMaterial?: MaterialId; blockPos?: { x: number; y: number; z: number } } {
+    const { prop, world, sourceInventories, builder, day, tick, history } = params;
+    const nextBlock = prop.blocks.find((b) => !b.built);
+    if (!nextBlock) {
+      prop.completed = true;
+      return { placed: false };
+    }
+
+    const requiredMat = nextBlock.costMaterialId;
+
+    let consumed = false;
+    for (const inv of sourceInventories) {
+      if (getItemCount(inv, requiredMat) >= 1) {
+        if (removeItemFromInventory(inv, requiredMat, 1) === 1) {
+          consumed = true;
+          break;
+        }
+      }
+    }
+
+    if (!consumed) {
+      return { placed: false, neededMaterial: requiredMat, blockPos: { x: nextBlock.x, y: nextBlock.y, z: nextBlock.z } };
+    }
+
+    world.setVoxel(nextBlock.x, nextBlock.y, nextBlock.z, nextBlock.materialId, true, 0);
+    nextBlock.built = true;
+    prop.builtCount = prop.blocks.filter((b) => b.built).length;
+
+    // Slight quality bonus from builder skill
+    prop.quality = Math.min(98, Number((prop.quality + builder.skills.building * 0.15).toFixed(1)));
+
+    const progress = prop.builtCount / Math.max(1, prop.blocks.length);
+    if (progress >= 0.9 && !prop.completed) {
+      prop.completed = true;
+      prop.completedDay = day;
+      for (const room of prop.rooms) room.enclosed = true;
+
+      history.record({
+        tick,
+        day,
+        category: prop.type === 'market_stall' ? 'economy' : 'housing',
+        title: `${prop.name} Completed`,
+        description: `${builder.name} completed construction of ${prop.name} (${prop.rooms.length} functional rooms).`,
+        involvedAgentIds: [builder.id],
+        householdId: prop.ownerHouseholdId ?? undefined,
+        clanId: builder.clanId ?? undefined,
+        location: { ...prop.origin },
+        landmark: prop.type === 'family_home' || prop.type === 'market_stall',
+      });
+
+      if (prop.type === 'family_home' || prop.type === 'cottage') {
+        history.recordInvention({
+          key: 'multi_room_housing',
+          name: 'Timber-and-Stone Family Housing',
+          category: 'architecture',
+          description: 'Stone-footed timber family dwellings with dedicated sleeping, living, and pantry spaces.',
+          inventorId: builder.id,
+          inventorName: builder.name,
+          day,
+          tick,
+          materialsUsed: [MaterialId.RAW_STONE, MaterialId.WOOD],
+          impact: 'Protects growing families, raises health stability, and creates inheritable household wealth.',
+        });
+      }
+    }
+
+    return { placed: true, blockPos: { x: nextBlock.x, y: nextBlock.y, z: nextBlock.z } };
+  }
+
+  /**
+   * Periodic housing update: condition wear, dynamic market valuation, commissioning
+   * homes for un-housed families, listing vacant/surplus homes, and atomic real estate sales.
+   */
+  public stepHousingAndRealEstate(params: {
+    world: VoxelWorld;
+    society: SocietySystem;
+    inhabitants: Inhabitant[];
+    marketCenter: { x: number; z: number } | null;
+    dayCount: number;
+    tick: number;
+    dtDays: number;
+    history: HistoryLog;
+  }): void {
+    const { world, society, inhabitants, marketCenter, dayCount, tick, dtDays, history } = params;
+
+    // 1. Sync built counts & gentle weather wear + dynamic market valuations
+    const activeHouseholds = society.households.filter((h) =>
+      h.memberIds.some((id) => inhabitants.find((a) => a.id === id)?.alive)
+    );
+    const completedHomes = this.properties.filter((p) => p.type !== 'market_stall' && p.completed);
+    const demandRatio = Math.max(0.6, Math.min(2.2, activeHouseholds.length / Math.max(1, completedHomes.length)));
+
+    for (const prop of this.properties) {
+      prop.builtCount = prop.blocks.filter((b) => b.built).length;
+      const pct = prop.builtCount / Math.max(1, prop.blocks.length);
+      if (pct >= 0.9 && !prop.completed) {
+        prop.completed = true;
+        prop.completedDay = dayCount;
+        for (const r of prop.rooms) r.enclosed = true;
+      }
+
+      if (prop.completed) {
+        // Gentle structural wear over simulated years (slower for higher stone/craft quality)
+        const wearRate = 0.08 * (1.2 - prop.quality / 140);
+        prop.condition = Math.max(35, Number((prop.condition - wearRate * dtDays).toFixed(1)));
+      }
+
+      // Dynamic market valuation
+      const baseValue =
+        prop.type === 'family_home'
+          ? 64
+          : prop.type === 'cottage'
+          ? 42
+          : prop.type === 'communal_shelter'
+          ? 36
+          : 30;
+      const completionFactor = 0.35 + pct * 0.65;
+      const conditionFactor = 0.5 + (prop.condition / 100) * 0.5;
+      const qualityFactor = 0.75 + (prop.quality / 100) * 0.45;
+      let locationBonus = 1.0;
+      if (marketCenter) {
+        const distM = Math.hypot(prop.origin.x - marketCenter.x, prop.origin.z - marketCenter.z);
+        if (distM < 18) locationBonus += (1 - distM / 18) * 0.2;
+      }
+      prop.marketValue = Number(
+        Math.max(12, baseValue * completionFactor * conditionFactor * qualityFactor * locationBonus * (0.75 + demandRatio * 0.25)).toFixed(1)
+      );
+
+      // Update asking price if listed
+      if (prop.forSale) {
+        prop.askingPrice = Number((prop.marketValue * 0.95).toFixed(1));
+      }
+    }
+
+    // 2. Listing rules: list vacant or surplus completed homes (NEVER abandoning dependents!)
+    for (const prop of this.properties) {
+      if (prop.type === 'communal_shelter' || prop.type === 'market_stall' || !prop.completed) continue;
+      const ownerHh = society.getHousehold(prop.ownerHouseholdId);
+      const ownerLivingMembers = ownerHh
+        ? ownerHh.memberIds
+            .map((id) => inhabitants.find((a) => a.id === id))
+            .filter((a): a is Inhabitant => Boolean(a && a.alive))
+        : [];
+
+      const isVacant = prop.occupantHouseholdIds.every((oid) => {
+        const oh = society.getHousehold(oid);
+        return !oh || !oh.memberIds.some((id) => inhabitants.find((a) => a.id === id)?.alive);
+      });
+
+      const isSurplus = Boolean(
+        ownerHh &&
+          ownerHh.ownedPropertyIds.length > 1 &&
+          ownerHh.homePropertyId !== prop.id
+      );
+
+      const hasDependentsInThisHome =
+        ownerHh?.homePropertyId === prop.id &&
+        ownerLivingMembers.some((m) => m.ageYears < 16);
+
+      if ((isVacant || isSurplus || ownerLivingMembers.length === 0) && !hasDependentsInThisHome) {
+        if (!prop.forSale) {
+          prop.forSale = true;
+          prop.askingPrice = Number((prop.marketValue * 0.92).toFixed(1));
+          prop.listedDay = dayCount;
+        }
+      } else if (hasDependentsInThisHome && prop.forSale) {
+        // Safety guard: delist immediately if dependents reside here
+        prop.forSale = false;
+        prop.listedDay = null;
+      }
+    }
+
+    // 3. Evaluate real estate purchases for homeless or overcrowded households
+    const listings = this.properties.filter((p) => p.forSale && p.completed && p.type !== 'market_stall');
+    for (const hh of activeHouseholds) {
+      const status = this.getHouseholdHousingStatus(hh.id, inhabitants);
+      if (status.hasHome && !status.overcrowded) continue;
+
+      for (const listing of listings) {
+        if (!listing.forSale || listing.ownerHouseholdId === hh.id) continue;
+        const cap = this.getPropertyCapacity(listing);
+        if (status.hasHome && cap <= status.bedCapacity) continue;
+
+        const availableFunds = this.getHouseholdPurchasingPower(hh, inhabitants);
+        if (availableFunds >= listing.askingPrice) {
+          const sellerHh = society.getHousehold(listing.ownerHouseholdId) ?? null;
+          this.executePropertySale({
+            prop: listing,
+            buyerHh: hh,
+            sellerHh,
+            price: listing.askingPrice,
+            inhabitants,
+            day: dayCount,
+            tick,
+            history,
+          });
+          break;
+        }
+      }
+    }
+
+    // 4. Commission new family homes for partnered/growing households without an active home build
+    const activeBuilds = this.properties.filter((p) => !p.completed && p.type !== 'communal_shelter');
+    if (activeBuilds.length < 3) {
+      for (const hh of activeHouseholds) {
+        const status = this.getHouseholdHousingStatus(hh.id, inhabitants);
+        const members = hh.memberIds
+          .map((id) => inhabitants.find((a) => a.id === id))
+          .filter((a): a is Inhabitant => Boolean(a && a.alive));
+        const hasMultiple = members.length >= 2;
+        if (!hasMultiple) continue;
+
+        const alreadyBuilding = this.properties.some(
+          (p) => p.ownerHouseholdId === hh.id && !p.completed
+        );
+        if (alreadyBuilding) continue;
+
+        if (!status.hasHome || status.overcrowded) {
+          const head = members[0];
+          const type: PropertyType = members.length >= 3 || status.overcrowded ? 'family_home' : 'cottage';
+          const propName =
+            type === 'family_home'
+              ? `${hh.name.replace(' Family', '').replace(' Household', '')} Residence`
+              : `${hh.name.replace(' Family', '').replace(' Household', '')} Cottage`;
+
+          this.commissionProperty({
+            type,
+            name: propName,
+            ownerHousehold: hh,
+            world,
+            nearX: head.x,
+            nearZ: head.z,
+            day: dayCount,
+            tick,
+            history,
+          });
+          break;
+        }
+      }
+    }
+  }
+
+  public getHouseholdPurchasingPower(hh: Household, inhabitants: Inhabitant[]): number {
+    let total = hh.treasury;
+    for (const id of hh.memberIds) {
+      const m = inhabitants.find((a) => a.id === id && a.alive);
+      if (m) total += m.wallet;
+    }
+    return Number(total.toFixed(2));
+  }
+
+  /**
+   * Executes an atomic, zero-duplication real estate sale between buyer & seller households.
+   */
+  public executePropertySale(params: {
+    prop: Property;
+    buyerHh: Household;
+    sellerHh: Household | null;
+    price: number;
+    inhabitants: Inhabitant[];
+    day: number;
+    tick: number;
+    history: HistoryLog;
+  }): { success: boolean; reason?: string } {
+    const { prop, buyerHh, sellerHh, price, inhabitants, day, tick, history } = params;
+    if (!prop.forSale) return { success: false, reason: 'Property not listed for sale' };
+    if (price < 0) return { success: false, reason: 'Invalid negative price' };
+    if (sellerHh && sellerHh.id === buyerHh.id) return { success: false, reason: 'Cannot buy own property' };
+
+    // Safety check: seller must not abandon dependents into homelessness
+    if (sellerHh && sellerHh.homePropertyId === prop.id && sellerHh.ownedPropertyIds.length <= 1) {
+      const hasDependents = sellerHh.memberIds.some((id) => {
+        const m = inhabitants.find((a) => a.id === id && a.alive);
+        return Boolean(m && m.ageYears < 16);
+      });
+      if (hasDependents) {
+        return { success: false, reason: 'Cannot sell sole home with dependent children' };
+      }
+    }
+
+    // Verify full affordability atomically before touching any balance
+    const power = this.getHouseholdPurchasingPower(buyerHh, inhabitants);
+    if (power + 0.001 < price) {
+      return { success: false, reason: 'Insufficient funds' };
+    }
+
+    // Deduct exact price from buyer treasury first, then member wallets
+    let remaining = Number(price.toFixed(2));
+    const fromTreasury = Math.min(buyerHh.treasury, remaining);
+    buyerHh.treasury = Number((buyerHh.treasury - fromTreasury).toFixed(2));
+    remaining = Number((remaining - fromTreasury).toFixed(2));
+
+    if (remaining > 0.001) {
+      for (const id of buyerHh.memberIds) {
+        if (remaining <= 0.001) break;
+        const m = inhabitants.find((a) => a.id === id && a.alive);
+        if (!m || m.wallet <= 0) continue;
+        const take = Math.min(m.wallet, remaining);
+        m.wallet = Number((m.wallet - take).toFixed(2));
+        remaining = Number((remaining - take).toFixed(2));
+      }
+    }
+
+    // Credit exact price to seller (or distribute to founding treasury if vacant estate)
+    if (sellerHh) {
+      sellerHh.treasury = Number((sellerHh.treasury + price).toFixed(2));
+      sellerHh.incomeTotal = Number((sellerHh.incomeTotal + price).toFixed(2));
+      sellerHh.recentIncome = Number((sellerHh.recentIncome + price).toFixed(2));
+      sellerHh.ownedPropertyIds = sellerHh.ownedPropertyIds.filter((pid) => pid !== prop.id);
+      if (sellerHh.homePropertyId === prop.id) {
+        sellerHh.homePropertyId = sellerHh.ownedPropertyIds[0] ?? null;
+      }
+    } else {
+      // Unowned estate sale: return proceeds into buyer/community reserve? No—keep strict supply conservation!
+      // If sellerHh is null, property transfer is free/homesteaded unless an estate owner exists.
+      // Refund deducted amount so total currency supply is strictly conserved!
+      buyerHh.treasury = Number((buyerHh.treasury + price).toFixed(2));
+    }
+
+    const actualPaid = sellerHh ? price : 0;
+    buyerHh.expenseTotal = Number((buyerHh.expenseTotal + actualPaid).toFixed(2));
+    buyerHh.recentExpense = Number((buyerHh.recentExpense + actualPaid).toFixed(2));
+
+    // Transfer legal ownership & update residential occupancy
+    const prevHomeId = buyerHh.homePropertyId;
+    prop.ownerHouseholdId = buyerHh.id;
+    prop.occupantHouseholdIds = [buyerHh.id];
+    prop.forSale = false;
+    prop.listedDay = null;
+
+    if (!buyerHh.ownedPropertyIds.includes(prop.id)) {
+      buyerHh.ownedPropertyIds.push(prop.id);
+    }
+    buyerHh.homePropertyId = prop.id;
+
+    // If buyer upgraded from an older owned home, vacate the older home so it can be listed!
+    if (prevHomeId && prevHomeId !== prop.id) {
+      const oldHome = this.getProperty(prevHomeId);
+      if (oldHome) {
+        oldHome.occupantHouseholdIds = oldHome.occupantHouseholdIds.filter((id) => id !== buyerHh.id);
+      }
+    }
+
+    const tx: PropertyTransaction = {
+      id: `ptx_${this.nextTxSeq++}`,
+      propertyId: prop.id,
+      propertyName: prop.name,
+      sellerHouseholdId: sellerHh?.id ?? null,
+      buyerHouseholdId: buyerHh.id,
+      price: actualPaid,
+      day,
+      tick,
+    };
+    this.transactions.push(tx);
+    if (this.transactions.length > 100) this.transactions.shift();
+
+    history.record({
+      tick,
+      day,
+      category: 'housing',
+      title: `Property Sold: ${prop.name}`,
+      description: `${buyerHh.name} acquired ${prop.name}${sellerHh ? ` from ${sellerHh.name}` : ''} for ${actualPaid.toFixed(1)} ◈.`,
+      involvedAgentIds: [...buyerHh.memberIds],
+      householdId: buyerHh.id,
+      clanId: buyerHh.clanId ?? undefined,
+      location: { ...prop.origin },
+      landmark: true,
+    });
+
+    return { success: true };
+  }
+
+  /**
+   * Transfers properties of a deceased inhabitant's extinct household to their heir household.
+   */
+  public transferEstateProperties(
+    deceasedHouseholdId: string | null,
+    heirHouseholdId: string | null,
+    society: SocietySystem,
+    inhabitants: Inhabitant[]
+  ): void {
+    if (!deceasedHouseholdId) return;
+    const oldHh = society.getHousehold(deceasedHouseholdId);
+    const hasLivingMembers = oldHh
+      ? oldHh.memberIds.some((id) => inhabitants.find((a) => a.id === id)?.alive)
+      : false;
+    if (hasLivingMembers) return; // Household still has living residents
+
+    const heirHh = society.getHousehold(heirHouseholdId);
+    for (const prop of this.properties) {
+      if (prop.ownerHouseholdId !== deceasedHouseholdId) continue;
+      if (heirHh) {
+        prop.ownerHouseholdId = heirHh.id;
+        if (!heirHh.ownedPropertyIds.includes(prop.id)) {
+          heirHh.ownedPropertyIds.push(prop.id);
+        }
+        if (!heirHh.homePropertyId && prop.type !== 'market_stall') {
+          heirHh.homePropertyId = prop.id;
+          prop.occupantHouseholdIds = [heirHh.id];
+        } else {
+          prop.occupantHouseholdIds = prop.occupantHouseholdIds.filter((id) => id !== deceasedHouseholdId);
+        }
+      } else {
+        prop.ownerHouseholdId = null;
+        prop.occupantHouseholdIds = [];
+        if (prop.completed && prop.type !== 'communal_shelter' && prop.type !== 'market_stall') {
+          prop.forSale = true;
+          prop.askingPrice = Number((prop.marketValue * 0.85).toFixed(1));
+        }
+      }
+    }
+    if (oldHh) {
+      oldHh.ownedPropertyIds = [];
+      oldHh.homePropertyId = null;
+    }
+  }
+
+  public exportState(): SerializedHousingState {
+    return {
+      properties: JSON.parse(JSON.stringify(this.properties)),
+      transactions: JSON.parse(JSON.stringify(this.transactions)),
+      nextPropSeq: this.nextPropSeq,
+      nextTxSeq: this.nextTxSeq,
+    };
+  }
+
+  public importState(data: SerializedHousingState | null | undefined, starterShelter: ShelterBlueprint): void {
+    if (!data) {
+      this.properties = [];
+      this.transactions = [];
+      this.adoptStarterShelter(starterShelter);
+      return;
+    }
+    this.properties = JSON.parse(JSON.stringify(data.properties ?? []));
+    this.transactions = JSON.parse(JSON.stringify(data.transactions ?? []));
+    this.nextPropSeq = Number(data.nextPropSeq ?? this.properties.length + 1);
+    this.nextTxSeq = Number(data.nextTxSeq ?? this.transactions.length + 1);
+    this.adoptStarterShelter(starterShelter);
+  }
+}
