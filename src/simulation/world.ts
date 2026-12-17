@@ -10,6 +10,17 @@ import {
   isSolidMaterial,
 } from './materials';
 import { SeededNoise, hashCoords2D, hashCoords3D } from './noise';
+import {
+  EarthClanAnchor,
+  selectSixEarthFoundingAnchors,
+} from '../planetary/clanGeography';
+import {
+  GeodeticCoord,
+  Vec3d,
+  ecefToGeodetic,
+  getSurfaceGravityVector,
+  localVoxelToPlanetaryEcef,
+} from '../planetary/scaleAndCoords';
 
 export const CHUNK_SIZE = 16;
 export const CHUNK_HEIGHT = 48;
@@ -99,6 +110,8 @@ export interface FoundingRegionSpec {
   waterOffsetX: number;
   waterOffsetZ: number;
   description: string;
+  /** Present on planetary_earth_moon worlds: real Earth founding geography & ENU tangent frame */
+  earthAnchor?: EarthClanAnchor;
 }
 
 const REGION_BLUEPRINTS: Array<{
@@ -156,8 +169,13 @@ const REGION_BLUEPRINTS: Array<{
  * Deterministically places 6 geographically separated, viable starting regions
  * on a wide ring (radius ~110..124 blocks, pairwise separation >= 95 blocks)
  * so founding clans begin isolated without immediate contact or overlap.
+ * When planetaryAnchors are provided (planetary_earth_moon worlds), binds each
+ * local voxel settlement region to its real Earth geodetic anchor & ENU tangent frame.
  */
-export function computeFoundingRegions(seed: string): FoundingRegionSpec[] {
+export function computeFoundingRegions(
+  seed: string,
+  planetaryAnchors?: EarthClanAnchor[]
+): FoundingRegionSpec[] {
   const noise = new SeededNoise(seed);
   const baseAngleOffset = hashCoords2D(17, 31, noise.seedInt + 101) * Math.PI * 2;
 
@@ -176,17 +194,28 @@ export function computeFoundingRegions(seed: string): FoundingRegionSpec[] {
     const waterOffsetX = Math.round(Math.cos(waterBearing) * waterDist);
     const waterOffsetZ = Math.round(Math.sin(waterBearing) * waterDist);
 
+    const anchor = planetaryAnchors?.[idx];
+    const biome = anchor ? anchor.mappedBiome : bp.biome;
+    const name = anchor ? `${anchor.displayName} (${anchor.macroRegionName})` : bp.name;
+    const baseElevation = anchor
+      ? Math.max(16, Math.min(21, Math.round(16 + (anchor.elevationRealM / 1800) * 5)))
+      : bp.baseElevation;
+    const description = anchor
+      ? `${anchor.macroRegionName} (${anchor.formattedCoord}, ${anchor.elevationRealM}m, ${anchor.landCover.replace('_', ' ')}). ${bp.description}`
+      : bp.description;
+
     return {
       index: idx,
       id: bp.id,
-      name: bp.name,
-      biome: bp.biome,
+      name,
+      biome,
       x,
       z,
-      baseElevation: bp.baseElevation,
+      baseElevation,
       waterOffsetX,
       waterOffsetZ,
-      description: bp.description,
+      description,
+      earthAnchor: anchor,
     };
   });
 }
@@ -195,6 +224,8 @@ export class VoxelWorld {
   public readonly seed: string;
   public readonly noise: SeededNoise;
   public readonly legacySingleValley: boolean;
+  public readonly planetaryMode: boolean;
+  public readonly earthAnchors: EarthClanAnchor[];
   public readonly foundingRegions: FoundingRegionSpec[];
   public readonly chunks: Map<string, Chunk> = new Map();
   /** Persistent delta storage for modified chunks, retained even if a distant chunk unloads */
@@ -206,11 +237,72 @@ export class VoxelWorld {
   private nextObjId = 1;
   private waterStepCursor = 0;
 
-  constructor(seed: string, options?: { legacySingleValley?: boolean }) {
+  constructor(
+    seed: string,
+    options?: {
+      legacySingleValley?: boolean;
+      planetaryMode?: boolean;
+      savedEarthAnchors?: EarthClanAnchor[];
+    }
+  ) {
     this.seed = seed;
     this.noise = new SeededNoise(seed);
     this.legacySingleValley = Boolean(options?.legacySingleValley);
-    this.foundingRegions = this.legacySingleValley ? [] : computeFoundingRegions(seed);
+    this.planetaryMode = !this.legacySingleValley && options?.planetaryMode !== false;
+    this.earthAnchors = this.planetaryMode
+      ? options?.savedEarthAnchors && options.savedEarthAnchors.length === 6
+        ? options.savedEarthAnchors
+        : selectSixEarthFoundingAnchors(seed)
+      : [];
+    this.foundingRegions = this.legacySingleValley
+      ? []
+      : computeFoundingRegions(seed, this.planetaryMode ? this.earthAnchors : undefined);
+  }
+
+  /**
+   * Maps a local voxel position (wx, wy, wz) to its canonical 1:1000 Earth ECEF & geodetic coordinate
+   * via the nearest founding settlement's local orthonormal ENU tangent frame.
+   */
+  public getPlanetaryCoordForLocal(
+    wx: number,
+    wy: number,
+    wz: number
+  ): { ecef: Vec3d; geodetic: GeodeticCoord; anchorIndex: number } | null {
+    if (!this.planetaryMode || this.foundingRegions.length === 0) return null;
+    let bestReg = this.foundingRegions[0];
+    let bestDistSq = Infinity;
+    for (const reg of this.foundingRegions) {
+      if (!reg.earthAnchor) continue;
+      const dx = wx - reg.x;
+      const dz = wz - reg.z;
+      const dSq = dx * dx + dz * dz;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        bestReg = reg;
+      }
+    }
+    if (!bestReg.earthAnchor) return null;
+    const ecef = localVoxelToPlanetaryEcef(
+      bestReg.earthAnchor.enuFrame,
+      wx,
+      wy,
+      wz,
+      bestReg.x,
+      bestReg.baseElevation,
+      bestReg.z
+    );
+    return {
+      ecef,
+      geodetic: ecefToGeodetic(ecef, 'earth'),
+      anchorIndex: bestReg.index,
+    };
+  }
+
+  /** Returns the true spherical surface-normal gravity vector (m/s²) at a local voxel position. */
+  public getLocalSurfaceGravityVector(wx: number, wy: number, wz: number): Vec3d {
+    const mapped = this.getPlanetaryCoordForLocal(wx, wy, wz);
+    if (!mapped) return { x: 0, y: -9.80665, z: 0 };
+    return getSurfaceGravityVector(mapped.ecef, 'earth');
   }
 
   public getChunk(cx: number, cz: number, generateIfMissing = false): Chunk | undefined {

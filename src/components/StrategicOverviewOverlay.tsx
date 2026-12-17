@@ -1,8 +1,9 @@
 import React from 'react';
-import { ArrowLeft, Compass } from 'lucide-react';
-import type { OverviewClanMarker } from '../rendering/sceneManager';
+import { ArrowLeft, Compass, Globe } from 'lucide-react';
+import type { CameraMode, OverviewClanMarker } from '../rendering/sceneManager';
 
 interface Props {
+  mode?: CameraMode;
   markers: OverviewClanMarker[];
   hasPreviousView: boolean;
   onSelectClan: (clanId: string) => void;
@@ -11,12 +12,15 @@ interface Props {
 }
 
 export const StrategicOverviewOverlay: React.FC<Props> = ({
+  mode = 'overview',
   markers,
   hasPreviousView,
   onSelectClan,
   onReturnPrevious,
   onExitOverview,
 }) => {
+  const isEarthGlobe = mode === 'orbital_earth';
+
   return (
     <div className="pointer-events-none fixed inset-0 z-10 overflow-hidden">
       {/* Projected Clickable Clan Territory Markers */}
@@ -58,19 +62,25 @@ export const StrategicOverviewOverlay: React.FC<Props> = ({
         );
       })}
 
-      {/* Compact Strategic Overview Banner (Top-Left below main header) */}
-      <div className="pointer-events-auto fixed top-16 left-3 safe-x max-w-[280px] p-3 rounded-lg bg-[#11161be8] border border-white/14 shadow-2xl space-y-2 text-xs">
+      {/* Compact Strategic Overview / Planetary Globe Banner (Top-Left below main header) */}
+      <div className="pointer-events-auto fixed top-16 left-3 safe-x max-w-[300px] p-3 rounded-lg bg-[#11161be8] border border-white/14 shadow-2xl space-y-2 text-xs">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 text-white font-semibold">
-            <Compass className="w-3.5 h-3.5 text-sky-400" />
-            <span>Strategic Overview</span>
+            {isEarthGlobe ? (
+              <Globe className="w-3.5 h-3.5 text-emerald-400" />
+            ) : (
+              <Compass className="w-3.5 h-3.5 text-sky-400" />
+            )}
+            <span>{isEarthGlobe ? 'Earth Globe (1:1000)' : 'Strategic Overview'}</span>
           </div>
           <span className="text-[10px] font-mono-num text-slate-400">
-            {markers.length} territories
+            {markers.length} clans
           </span>
         </div>
         <p className="text-[11px] text-slate-300 leading-snug">
-          Click any clan marker to zoom in. Overview knowledge is observer-only and never shared with residents.
+          {isEarthGlobe
+            ? 'Full spherical Earth (Ø12,742 m) from Natural Earth 1:50m geography. Click any clan pin to descend into its local voxel settlement.'
+            : 'Click any clan marker to zoom in. Overview knowledge is observer-only and never shared with residents.'}
         </p>
         <div className="flex items-center gap-1.5 pt-1">
           {hasPreviousView && (
@@ -86,7 +96,7 @@ export const StrategicOverviewOverlay: React.FC<Props> = ({
             onClick={onExitOverview}
             className="px-2.5 py-1.5 rounded bg-white/10 hover:bg-white/16 text-slate-200 font-medium text-[11px] transition-colors whitespace-nowrap"
           >
-            Exit Overview
+            {isEarthGlobe ? 'Return to Ground' : 'Exit Overview'}
           </button>
         </div>
       </div>

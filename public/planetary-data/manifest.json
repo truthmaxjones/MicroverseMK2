@@ -1,0 +1,90 @@
+{
+  "schemaVersion": 1,
+  "generatedAtIso": "2026-12-17T16:05:18.378Z",
+  "pipelineScript": "scripts/buildPlanetaryData.ts",
+  "crs": "EPSG:4326 (WGS84 Equirectangular Lon [-180,+180) x Lat [+90,-90])",
+  "scaleContract": "1:1000 canonical simulation scale (real meters in raster divided by 1000 in simulation)",
+  "nodataHandling": "Antimeridian-jumping polygon edges (>180° lon delta) split safely; spherical distance wrap across ±180°; poles clamped [-90,+90].",
+  "earth": {
+    "assetFile": "/planetary-data/earth_grid_720x360.bin",
+    "width": 720,
+    "height": 360,
+    "angularResolutionDeg": 0.5,
+    "bytesPerCell": 4,
+    "format": "int16_le elevationRealM, uint8 (coverClass:4 | flags:4), uint8 freshwaterProximity0_255",
+    "completeness": "real_vector_coastlines_hydrology_regions_with_hypsometric_elevation",
+    "completenessNotes": "Coastlines, continents, islands, rivers, lakes, glaciers, physical regions (deserts/mountain ranges/plateaus/basins), and named peak elevations are genuinely imported from Natural Earth 1:50m Public Domain datasets. Continuous cell-by-cell elevation is hypsometrically reconstructed from those Natural Earth elevation peaks, ranges, plateaus, and coastline distances rather than raw 30m Copernicus/SRTM GeoTIFF tiles.",
+    "sources": [
+      {
+        "name": "Natural Earth 1:50m Land Polygons",
+        "url": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_50m_land.geojson",
+        "license": "Public Domain (CC0 / Natural Earth)",
+        "attribution": "Made with Natural Earth. Free vector and raster map data @ naturalearthdata.com."
+      },
+      {
+        "name": "Natural Earth 1:50m Rivers + Lake Centerlines",
+        "url": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_50m_rivers_lake_centerlines.geojson",
+        "license": "Public Domain (CC0 / Natural Earth)",
+        "attribution": "Made with Natural Earth."
+      },
+      {
+        "name": "Natural Earth 1:50m Lakes + Reservoirs",
+        "url": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_50m_lakes.geojson",
+        "license": "Public Domain (CC0 / Natural Earth)",
+        "attribution": "Made with Natural Earth."
+      },
+      {
+        "name": "Natural Earth 1:50m Glaciated Areas",
+        "url": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_50m_glaciated_areas.geojson",
+        "license": "Public Domain (CC0 / Natural Earth)",
+        "attribution": "Made with Natural Earth."
+      },
+      {
+        "name": "Natural Earth 1:50m Physical Geography Regions Polygons",
+        "url": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_50m_geography_regions_polys.geojson",
+        "license": "Public Domain (CC0 / Natural Earth)",
+        "attribution": "Made with Natural Earth."
+      },
+      {
+        "name": "Natural Earth 1:50m Physical Geography Elevation Points",
+        "url": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_50m_geography_regions_elevation_points.geojson",
+        "license": "Public Domain (CC0 / Natural Earth)",
+        "attribution": "Made with Natural Earth."
+      }
+    ],
+    "stats": {
+      "landCells": 88519,
+      "oceanCells": 170681,
+      "riverCells": 6588,
+      "lakeCells": 1029,
+      "glacierCells": 28009,
+      "desertCells": 6558,
+      "mountainCells": 11643,
+      "maxElevM": 8120,
+      "minElevM": -5324
+    }
+  },
+  "moon": {
+    "assetFile": "/planetary-data/moon_grid_360x180.bin",
+    "width": 360,
+    "height": 180,
+    "angularResolutionDeg": 1,
+    "bytesPerCell": 4,
+    "format": "int16_le elevationRealM, uint8 albedo0_255, uint8 roughness0_255",
+    "completeness": "labeled_iau_lola_catalog_fixture",
+    "completenessNotes": "Built from 23 named IAU/LOLA-published lunar maria, basins (South Pole-Aitken, Imbrium, Serenitatis, Tranquillitatis, Procellarum, Orientale, etc.) and major craters plus deterministic secondary highland craters. Raw NASA PDS LOLA LDEM binary raster was not bundled; supply --lola-bin=<path> to buildPlanetaryData.ts to ingest full NASA PDS LOLA LDEM rasters.",
+    "sources": [
+      {
+        "name": "IAU Gazetteer of Planetary Nomenclature & NASA LRO LOLA Published Basin/Crater Catalog (Fixture)",
+        "url": "https://planetarynames.wr.usgs.gov/",
+        "license": "Public Domain (USGS / NASA)",
+        "attribution": "Derived from public IAU/USGS lunar feature coordinates and published NASA LRO LOLA relief ranges."
+      }
+    ],
+    "stats": {
+      "minElevM": -9120,
+      "maxElevM": 3423,
+      "namedFeaturesCount": 23
+    }
+  }
+}

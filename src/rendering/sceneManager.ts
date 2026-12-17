@@ -12,7 +12,25 @@ import {
   updateInhabitantRig,
 } from './inhabitantRenderer';
 
-export type CameraMode = 'orbit' | 'freefly' | 'overview';
+import {
+  CubeSpherePlanetRenderer,
+  CubeSphereTelemetry,
+} from '../planetary/cubeSphereTerrain';
+import {
+  BODY_SPECS,
+  EARTH_MEAN_RADIUS_M,
+  FloatingOrigin,
+  MOON_MEAN_RADIUS_M,
+  Vec3d,
+  computeMoonOrbitalState,
+  ecefToGeodetic,
+  formatGeodeticCoord,
+  geodeticToEcef,
+} from '../planetary/scaleAndCoords';
+import { planetaryGeoStore } from '../planetary/geoDataStore';
+import type { ConcreteQualityTier, QualityPresetId } from '../simulation/performanceManager';
+
+export type CameraMode = 'orbit' | 'freefly' | 'overview' | 'orbital_earth' | 'orbital_moon';
 
 export interface RenderTelemetrySnapshot {
   fps: number;
@@ -23,6 +41,11 @@ export interface RenderTelemetrySnapshot {
   visibleChunks: number;
   culledChunks: number;
   heapUsedMb: number | null;
+  activeQualityTier: ConcreteQualityTier;
+  requestedQualityPreset: QualityPresetId;
+  cameraGeoLabel: string;
+  earthTiles: CubeSphereTelemetry | null;
+  moonTiles: CubeSphereTelemetry | null;
 }
 
 export interface OverviewClanMarker {
@@ -163,6 +186,19 @@ export class MicroverseSceneManager {
   private virtualMove = { forward: 0, right: 0, up: 0 };
   private previousViewpoints: StoredCameraPose[] = [];
 
+  // Local voxel stage vs Planetary Orbital stage (clean precision isolation via FloatingOrigin)
+  private localStageGroup: THREE.Group;
+  private planetaryStageGroup: THREE.Group;
+  private floatingOrigin = new FloatingOrigin();
+  private earthRenderer: CubeSpherePlanetRenderer;
+  private moonRenderer: CubeSpherePlanetRenderer;
+  private orbitalBeaconGroup: THREE.Group;
+  private starfieldPoints: THREE.Points;
+  private orbitalSunLight: THREE.DirectionalLight;
+  private orbitalAmbientLight: THREE.AmbientLight;
+  private unsubGeoStore: (() => void) | null = null;
+  private lastCameraGeoLabel = '';
+
   // Loop, FPS & real frame-time percentile telemetry
   private frameId = 0;
   private disposed = false;
@@ -271,6 +307,11 @@ export class MicroverseSceneManager {
     this.atlasTexture = mats.atlasTexture;
     this.waterUniforms = mats.waterUniforms;
 
+    // Local surface stage group (holds voxel chunks, inhabitants, blueprints, territories, clouds)
+    this.localStageGroup = new THREE.Group();
+    this.localStageGroup.name = 'LocalVoxelStage';
+    this.scene.add(this.localStageGroup);
+
     // Pooled InstancedMesh for active physical dynamic objects (falling blocks + resource drops)
     this.dynamicBoxGeo = new THREE.BoxGeometry(1, 1, 1);
     this.dynamicMat = new THREE.MeshStandardMaterial({ roughness: 0.75, metalness: 0.08 });
@@ -278,7 +319,7 @@ export class MicroverseSceneManager {
     this.dynamicInstanced.count = 0;
     this.dynamicInstanced.frustumCulled = false;
     this.dynamicInstanced.castShadow = !this.isSoftwareGl && engine.settings.shadowsEnabled;
-    this.scene.add(this.dynamicInstanced);
+    this.localStageGroup.add(this.dynamicInstanced);
 
     // Subtle construction blueprint outline markers
     this.blueprintGroup = new THREE.Group();
@@ -288,11 +329,11 @@ export class MicroverseSceneManager {
       transparent: true,
       opacity: 0.32,
     });
-    this.scene.add(this.blueprintGroup);
+    this.localStageGroup.add(this.blueprintGroup);
 
     // Clan territory overlay group
     this.territoryGroup = new THREE.Group();
-    this.scene.add(this.territoryGroup);
+    this.localStageGroup.add(this.territoryGroup);
 
     // Atmospheric procedural voxel clouds (InstancedMesh)
     const cloudGeo = new THREE.BoxGeometry(1, 1, 1);
@@ -316,7 +357,7 @@ export class MicroverseSceneManager {
         speed: 0.35 + (i % 4) * 0.12,
       });
     }
-    this.scene.add(this.cloudMesh);
+    this.localStageGroup.add(this.cloudMesh);
 
     // Block Hover Wireframe for Observer Inspection
     const hoverEdges = new THREE.EdgesGeometry(new THREE.BoxGeometry(1.02, 1.02, 1.02));
@@ -325,10 +366,87 @@ export class MicroverseSceneManager {
       new THREE.LineBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.75 })
     );
     this.hoverOutline.visible = false;
-    this.scene.add(this.hoverOutline);
+    this.localStageGroup.add(this.hoverOutline);
+
+    // Planetary Orbital Stage (1:1000 Spherical Cube-Sphere Earth + Uncompressed 384.4 km Moon)
+    this.planetaryStageGroup = new THREE.Group();
+    this.planetaryStageGroup.name = 'PlanetaryOrbitalStage';
+    this.planetaryStageGroup.visible = false;
+    this.scene.add(this.planetaryStageGroup);
+
+    // Sync initial adaptive quality tier for software/mobile vs desktop GPU
+    const isCoarsePointer =
+      typeof window !== 'undefined' && Boolean(window.matchMedia?.('(pointer: coarse)').matches);
+    this.engine.perf.setPreset(
+      this.engine.settings.qualityPreset ?? 'auto',
+      this.isSoftwareGl || isCoarsePointer
+    );
+    const qCfg = this.engine.perf.getActiveConfig();
+
+    this.earthRenderer = new CubeSpherePlanetRenderer('earth', {
+      maxLod: qCfg.earthMaxLod,
+      maxCachedTiles: qCfg.earthMaxCachedTiles,
+      maxBuildsPerFrame: qCfg.cubeSphereBuildsPerFrame,
+      splitRatio: qCfg.lodSplitRatio,
+    });
+    this.moonRenderer = new CubeSpherePlanetRenderer('moon', {
+      maxLod: qCfg.moonMaxLod,
+      maxCachedTiles: qCfg.moonMaxCachedTiles,
+      maxBuildsPerFrame: Math.max(2, Math.floor(qCfg.cubeSphereBuildsPerFrame * 0.5)),
+      splitRatio: qCfg.lodSplitRatio,
+    });
+    this.planetaryStageGroup.add(this.earthRenderer.group);
+    this.planetaryStageGroup.add(this.moonRenderer.group);
+
+    this.orbitalBeaconGroup = new THREE.Group();
+    this.planetaryStageGroup.add(this.orbitalBeaconGroup);
+
+    // Procedural deep-space starfield surrounding planetary view
+    const starCount = 900;
+    const starPos = new Float32Array(starCount * 3);
+    for (let i = 0; i < starCount; i++) {
+      const u = ((i * 7919) % 10000) / 10000;
+      const v = ((i * 104729) % 10000) / 10000;
+      const theta = u * Math.PI * 2;
+      const phi = Math.acos(2 * v - 1);
+      const r = 440000;
+      starPos[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+      starPos[i * 3 + 1] = r * Math.cos(phi);
+      starPos[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+    }
+    const starGeo = new THREE.BufferGeometry();
+    starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+    const starMat = new THREE.PointsMaterial({
+      color: '#dce8ff',
+      size: 2.2,
+      sizeAttenuation: false,
+      fog: false,
+    });
+    this.starfieldPoints = new THREE.Points(starGeo, starMat);
+    this.starfieldPoints.frustumCulled = false;
+    this.planetaryStageGroup.add(this.starfieldPoints);
+
+    // Dedicated orbital solar directional & faint earthshine ambient lights (toggled in orbital modes)
+    this.orbitalSunLight = new THREE.DirectionalLight('#fff8eb', 2.45);
+    this.orbitalSunLight.position.set(160000, 52000, 90000);
+    this.orbitalSunLight.visible = false;
+    this.scene.add(this.orbitalSunLight);
+
+    this.orbitalAmbientLight = new THREE.AmbientLight('#445778', 0.36);
+    this.orbitalAmbientLight.visible = false;
+    this.scene.add(this.orbitalAmbientLight);
+
+    // Kick off non-blocking browser upgrade to full 0.5° Natural Earth & 1.0° Moon rasters
+    this.unsubGeoStore = planetaryGeoStore.subscribe(() => {
+      if (this.disposed) return;
+      this.earthRenderer.invalidateAllTiles();
+      this.moonRenderer.invalidateAllTiles();
+    });
+    void planetaryGeoStore.loadHighResInBrowser();
 
     // Build initial chunks & founding inhabitants
     this.rebuildAllVisuals();
+    this.applyQualityTier();
 
     // Pre-warm shaders on hardware GPU
     if (!this.isSoftwareGl) {
@@ -344,8 +462,12 @@ export class MicroverseSceneManager {
     this.rebuildAllVisuals();
   }
 
-  public applySettings(): void {
-    const enableShadows = !this.isSoftwareGl && this.engine.settings.shadowsEnabled;
+  public applyQualityTier(): void {
+    const cfg = this.engine.perf.getActiveConfig();
+    const pixelCap = this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, cfg.pixelRatioCap);
+    this.renderer.setPixelRatio(pixelCap);
+
+    const enableShadows = !this.isSoftwareGl && this.engine.settings.shadowsEnabled && cfg.shadowsEnabled;
     this.renderer.shadowMap.enabled = enableShadows;
     this.sunLight.castShadow = enableShadows;
     this.dynamicInstanced.castShadow = enableShadows;
@@ -355,17 +477,47 @@ export class MicroverseSceneManager {
         pair.solid.receiveShadow = enableShadows;
       }
     }
+
+    this.earthRenderer.setConfig({
+      maxLod: cfg.earthMaxLod,
+      maxCachedTiles: cfg.earthMaxCachedTiles,
+      maxBuildsPerFrame: cfg.cubeSphereBuildsPerFrame,
+      splitRatio: cfg.lodSplitRatio,
+    });
+    this.moonRenderer.setConfig({
+      maxLod: cfg.moonMaxLod,
+      maxCachedTiles: cfg.moonMaxCachedTiles,
+      maxBuildsPerFrame: Math.max(2, Math.floor(cfg.cubeSphereBuildsPerFrame * 0.5)),
+      splitRatio: cfg.lodSplitRatio,
+    });
+  }
+
+  public setQualityPreset(preset: QualityPresetId): void {
+    const isCoarsePointer =
+      typeof window !== 'undefined' && Boolean(window.matchMedia?.('(pointer: coarse)').matches);
+    this.engine.settings.qualityPreset = preset;
+    this.engine.perf.setPreset(preset, this.isSoftwareGl || isCoarsePointer);
+    this.applyQualityTier();
+  }
+
+  public applySettings(): void {
+    if (this.engine.settings.qualityPreset) {
+      const isCoarsePointer =
+        typeof window !== 'undefined' && Boolean(window.matchMedia?.('(pointer: coarse)').matches);
+      this.engine.perf.setPreset(this.engine.settings.qualityPreset, this.isSoftwareGl || isCoarsePointer);
+    }
+    this.applyQualityTier();
   }
 
   public rebuildAllVisuals(): void {
     // Clear existing chunk meshes cleanly
     for (const pair of this.chunkMeshes.values()) {
       if (pair.solid) {
-        this.scene.remove(pair.solid);
+        this.localStageGroup.remove(pair.solid);
         pair.solid.geometry.dispose();
       }
       if (pair.water) {
-        this.scene.remove(pair.water);
+        this.localStageGroup.remove(pair.water);
         pair.water.geometry.dispose();
       }
     }
@@ -374,7 +526,7 @@ export class MicroverseSceneManager {
 
     // Rebuild inhabitant rigs
     for (const rig of this.inhabitantRigs.values()) {
-      this.scene.remove(rig.root);
+      this.localStageGroup.remove(rig.root);
       rig.dispose();
     }
     this.inhabitantRigs.clear();
@@ -385,7 +537,7 @@ export class MicroverseSceneManager {
       const rig = createInhabitantRig(agent, enableShadows);
       rig.root.position.set(agent.x, agent.y, agent.z);
       rig.bodyGroup.rotation.y = agent.yaw;
-      this.scene.add(rig.root);
+      this.localStageGroup.add(rig.root);
       this.inhabitantRigs.set(agent.id, rig);
       this.hitProxyList.push(rig.hitProxy);
     }
@@ -399,6 +551,30 @@ export class MicroverseSceneManager {
     this.lastTerritoryHash = '';
     this.syncBlueprintVisuals();
     this.syncTerritoryOverlays();
+    this.rebuildOrbitalClanBeacons();
+  }
+
+  private rebuildOrbitalClanBeacons(): void {
+    while (this.orbitalBeaconGroup.children.length > 0) {
+      const child = this.orbitalBeaconGroup.children[0] as THREE.Mesh;
+      this.orbitalBeaconGroup.remove(child);
+      child.geometry.dispose();
+      (child.material as THREE.Material).dispose();
+    }
+
+    const anchors = this.engine.world.earthAnchors;
+    const clans = this.engine.society.clans;
+    for (let i = 0; i < anchors.length; i++) {
+      const anchor = anchors[i];
+      const clan = clans[i];
+      const color = clan?.primaryHex ?? '#f59e0b';
+      const geo = new THREE.SphereGeometry(95, 14, 10);
+      const mat = new THREE.MeshBasicMaterial({ color, fog: false });
+      const marker = new THREE.Mesh(geo, mat);
+      marker.userData.anchorIndex = i;
+      marker.userData.clanId = clan?.id ?? null;
+      this.orbitalBeaconGroup.add(marker);
+    }
   }
 
   private getPrimaryCampTarget(): { x: number; y: number; z: number } {
@@ -487,6 +663,10 @@ export class MicroverseSceneManager {
     this.camera.rotation.z = 0;
   }
 
+  public isOrbitalMode(mode: CameraMode = this.cameraMode): boolean {
+    return mode === 'orbital_earth' || mode === 'orbital_moon';
+  }
+
   public setCameraMode(mode: CameraMode, recordPrevious = true): void {
     if (this.cameraMode === mode) return;
     if (recordPrevious) {
@@ -498,27 +678,114 @@ export class MicroverseSceneManager {
     this.flyVelocity.set(0, 0, 0);
     this.isDraggingFreeLook = false;
 
-    if (mode === 'freefly') {
+    const orbital = this.isOrbitalMode(mode);
+    this.localStageGroup.visible = !orbital;
+    this.planetaryStageGroup.visible = orbital;
+    this.sunLight.visible = !orbital;
+    this.fillLight.visible = !orbital;
+    this.hemiLight.visible = !orbital;
+    this.sunDisc.visible = !orbital;
+    this.orbitalSunLight.visible = orbital;
+    this.orbitalAmbientLight.visible = orbital;
+
+    if (mode === 'orbital_earth') {
+      this.setFreeFlyLookActive(false);
+      this.followSelected = false;
+      this.cameraTargetOverride = null;
+      this.hoverOutline.visible = false;
+      this.scene.fog = null;
+      (this.scene.background as THREE.Color).set('#04070f');
+
+      // Recenter FloatingOrigin at Earth's center (0,0,0) in canonical 1:1000 space
+      this.floatingOrigin.setOrigin({ x: 0, y: 0, z: 0 });
+      this.controls.enabled = true;
+      this.controls.maxPolarAngle = Math.PI * 0.96;
+      this.controls.minDistance = EARTH_MEAN_RADIUS_M + 380;
+      this.controls.maxDistance = 42000;
+      this.camera.near = 25;
+      this.camera.far = 520000; // Sees Moon at true 384,400 m + starfield!
+      this.camera.updateProjectionMatrix();
+
+      // Frame the sunlit side of Earth centered near Clan 1's Earth anchor
+      const a0 = this.engine.world.earthAnchors[0];
+      const viewDir = a0
+        ? geodeticToEcef(a0.latDeg, a0.lonDeg, 0, 'earth')
+        : { x: 1, y: 0.45, z: 0.6 };
+      const len = Math.max(1, Math.hypot(viewDir.x, viewDir.y, viewDir.z));
+      const orbitDist = EARTH_MEAN_RADIUS_M * 2.55;
+      this.controls.target.set(0, 0, 0);
+      this.camera.position.set(
+        (viewDir.x / len) * orbitDist,
+        (viewDir.y / len) * orbitDist,
+        (viewDir.z / len) * orbitDist
+      );
+      this.controls.update();
+      this.updatePlanetaryStage();
+      this.emitOverviewMarkers();
+    } else if (mode === 'orbital_moon') {
+      this.setFreeFlyLookActive(false);
+      this.followSelected = false;
+      this.cameraTargetOverride = null;
+      this.hoverOutline.visible = false;
+      this.scene.fog = null;
+      (this.scene.background as THREE.Color).set('#03050a');
+
+      // Recenter FloatingOrigin directly at the Moon's exact 384,400 m orbital center (zero float32 jitter!)
+      const moonOrbit = computeMoonOrbitalState(this.engine.getDayFloat());
+      this.floatingOrigin.setOrigin(moonOrbit.centerEcef);
+      this.controls.enabled = true;
+      this.controls.maxPolarAngle = Math.PI * 0.96;
+      this.controls.minDistance = MOON_MEAN_RADIUS_M + 220;
+      this.controls.maxDistance = 14000;
+      this.camera.near = 10;
+      this.camera.far = 520000; // Sees Earth across true 384,400 m space!
+      this.camera.updateProjectionMatrix();
+
+      // Position observer above lunar nearside so Earth is visible in the distance!
+      const toEarthLen = Math.max(1, moonOrbit.distanceM);
+      const ex = -moonOrbit.centerEcef.x / toEarthLen;
+      const ey = -moonOrbit.centerEcef.y / toEarthLen;
+      const ez = -moonOrbit.centerEcef.z / toEarthLen;
+      const moonOrbitDist = MOON_MEAN_RADIUS_M * 2.85;
+      this.controls.target.set(0, 0, 0);
+      this.camera.position.set(
+        (ex * 0.75 + 0.45) * moonOrbitDist,
+        (ey * 0.75 + 0.35) * moonOrbitDist,
+        (ez * 0.75 + 0.45) * moonOrbitDist
+      );
+      this.controls.update();
+      this.updatePlanetaryStage();
+    } else if (mode === 'freefly') {
+      this.scene.fog = this.fog;
+      this.controls.maxPolarAngle = Math.PI * 0.485;
       this.followSelected = false;
       this.cameraTargetOverride = null;
       this.controls.enabled = false;
+      this.camera.near = 0.25;
       this.camera.far = 320;
       this.camera.updateProjectionMatrix();
       this.fog.density = 0.0095;
+      if (this.isOrbitalMode(prevMode)) {
+        const camp = this.getPrimaryCampTarget();
+        this.camera.position.set(camp.x + 14, camp.y + 12, camp.z + 16);
+        this.camera.lookAt(camp.x, camp.y + 1, camp.z);
+      }
       this.syncYawPitchFromCamera();
       this.applyFreeFlyOrientation();
     } else if (mode === 'overview') {
+      this.scene.fog = this.fog;
       this.setFreeFlyLookActive(false);
       this.followSelected = false;
       this.cameraTargetOverride = null;
       this.controls.enabled = true;
+      this.controls.maxPolarAngle = Math.PI * 0.485;
       this.controls.maxDistance = 360;
       this.controls.minDistance = 40;
+      this.camera.near = 0.25;
       this.camera.far = 760;
       this.camera.updateProjectionMatrix();
       this.fog.density = 0.0018;
 
-      // Center panoramic view across all founding territories
       const clans = this.engine.society.clans;
       let cx = 0;
       let cz = 0;
@@ -543,17 +810,23 @@ export class MicroverseSceneManager {
       this.syncTerritoryOverlays();
       this.emitOverviewMarkers();
     } else {
-      // Orbit / Focus mode
+      // Local Surface Orbit / Focus mode
+      this.scene.fog = this.fog;
       this.setFreeFlyLookActive(false);
       this.controls.enabled = true;
+      this.controls.maxPolarAngle = Math.PI * 0.485;
       this.controls.maxDistance = 85;
       this.controls.minDistance = 5;
+      this.camera.near = 0.25;
       this.camera.far = 240;
       this.camera.updateProjectionMatrix();
       this.fog.density = 0.0115;
 
-      if (prevMode === 'freefly') {
-        // Place orbit target cleanly in front of current free-fly gaze so transition never jumps
+      if (this.isOrbitalMode(prevMode)) {
+        const camp = this.getPrimaryCampTarget();
+        this.controls.target.set(camp.x, camp.y + 1, camp.z);
+        this.camera.position.set(camp.x + 16, camp.y + 15, camp.z + 20);
+      } else if (prevMode === 'freefly') {
         this.camera.getWorldDirection(_vec3A);
         const dist = 20;
         const tx = this.camera.position.x + _vec3A.x * dist;
@@ -568,6 +841,62 @@ export class MicroverseSceneManager {
     }
 
     this.callbacks.onCameraModeChange?.(mode);
+  }
+
+  private updatePlanetaryStage(): void {
+    const t0 = performance.now();
+    const simDay = this.engine.getDayFloat();
+    const moonOrbit = computeMoonOrbitalState(simDay);
+    this.earthRenderer.setBodyCenterEcef({ x: 0, y: 0, z: 0 });
+    this.moonRenderer.setBodyCenterEcef(moonOrbit.centerEcef);
+
+    if (this.cameraMode === 'orbital_moon') {
+      // Keep floating origin locked to Moon's live orbital center so camera controls remain rock-solid
+      this.floatingOrigin.setOrigin(moonOrbit.centerEcef);
+    } else {
+      this.floatingOrigin.setOrigin({ x: 0, y: 0, z: 0 });
+    }
+
+    const camWorldEcef: Vec3d = this.floatingOrigin.renderToWorld({
+      x: this.camera.position.x,
+      y: this.camera.position.y,
+      z: this.camera.position.z,
+    });
+
+    this.earthRenderer.update(camWorldEcef, this.camera, this.floatingOrigin);
+    this.moonRenderer.update(camWorldEcef, this.camera, this.floatingOrigin);
+
+    // Position the 6 real-Earth clan beacons on Earth's spherical surface relative to FloatingOrigin
+    const anchors = this.engine.world.earthAnchors;
+    for (let i = 0; i < this.orbitalBeaconGroup.children.length; i++) {
+      const marker = this.orbitalBeaconGroup.children[i];
+      const anchor = anchors[i];
+      if (!anchor) continue;
+      const ecef = geodeticToEcef(
+        anchor.latDeg,
+        anchor.lonDeg,
+        anchor.elevationCanonicalM + 65,
+        'earth'
+      );
+      const rel = this.floatingOrigin.worldToRender(ecef);
+      marker.position.set(rel.x, rel.y, rel.z);
+    }
+
+    // Update orbital camera geodetic readout
+    if (this.cameraMode === 'orbital_moon') {
+      const moonLocal = {
+        x: camWorldEcef.x - moonOrbit.centerEcef.x,
+        y: camWorldEcef.y - moonOrbit.centerEcef.y,
+        z: camWorldEcef.z - moonOrbit.centerEcef.z,
+      };
+      const g = ecefToGeodetic(moonLocal, 'moon');
+      this.lastCameraGeoLabel = `Moon ${formatGeodeticCoord(g.latDeg, g.lonDeg)} · Alt ${(g.altM / 1000).toFixed(2)} km (1:1000)`;
+    } else {
+      const g = ecefToGeodetic(camWorldEcef, 'earth');
+      this.lastCameraGeoLabel = `Earth ${formatGeodeticCoord(g.latDeg, g.lonDeg)} · Alt ${(g.altM / 1000).toFixed(2)} km (1:1000)`;
+    }
+
+    this.engine.perf.recordTiming('planetaryLodMs', performance.now() - t0);
   }
 
   public captureCurrentViewpoint(name: string): SavedViewpoint {
@@ -675,13 +1004,35 @@ export class MicroverseSceneManager {
     const width = this.container.clientWidth || window.innerWidth;
     const height = Math.max(1, this.container.clientHeight || window.innerHeight);
 
-    return clans.map((clan) => {
-      const sy = this.engine.world.getSurfaceY(clan.territoryCenter.x, clan.territoryCenter.z);
-      _vec3A.set(clan.territoryCenter.x, sy + 5, clan.territoryCenter.z);
-      _vec3A.project(this.camera);
-      const visible = _vec3A.z >= -1 && _vec3A.z <= 1;
-      const screenX = (_vec3A.x * 0.5 + 0.5) * width;
-      const screenY = (-_vec3A.y * 0.5 + 0.5) * height;
+    return clans.map((clan, idx) => {
+      let visible = false;
+      let screenX = 0;
+      let screenY = 0;
+
+      if (this.cameraMode === 'orbital_earth') {
+        const anchor = this.engine.world.earthAnchors[idx];
+        if (anchor) {
+          const ecef = geodeticToEcef(anchor.latDeg, anchor.lonDeg, anchor.elevationCanonicalM + 80, 'earth');
+          // Front-hemisphere visibility check so far-side Earth clan markers hide cleanly behind globe
+          const dotFront =
+            ecef.x * this.camera.position.x +
+            ecef.y * this.camera.position.y +
+            ecef.z * this.camera.position.z;
+          const rel = this.floatingOrigin.worldToRender(ecef);
+          _vec3A.set(rel.x, rel.y, rel.z).project(this.camera);
+          visible = dotFront > 0 && _vec3A.z >= -1 && _vec3A.z <= 1;
+          screenX = (_vec3A.x * 0.5 + 0.5) * width;
+          screenY = (-_vec3A.y * 0.5 + 0.5) * height;
+        }
+      } else {
+        const sy = this.engine.world.getSurfaceY(clan.territoryCenter.x, clan.territoryCenter.z);
+        _vec3A.set(clan.territoryCenter.x, sy + 5, clan.territoryCenter.z);
+        _vec3A.project(this.camera);
+        visible = _vec3A.z >= -1 && _vec3A.z <= 1;
+        screenX = (_vec3A.x * 0.5 + 0.5) * width;
+        screenY = (-_vec3A.y * 0.5 + 0.5) * height;
+      }
+
       const livingCount = this.engine.inhabitants.filter((a) => a.alive && a.clanId === clan.id).length;
 
       return {
@@ -700,7 +1051,12 @@ export class MicroverseSceneManager {
   }
 
   private emitOverviewMarkers(): void {
-    if (this.cameraMode !== 'overview' || !this.callbacks.onOverviewMarkersUpdate) return;
+    if (
+      (this.cameraMode !== 'overview' && this.cameraMode !== 'orbital_earth') ||
+      !this.callbacks.onOverviewMarkersUpdate
+    ) {
+      return;
+    }
     this.callbacks.onOverviewMarkersUpdate(this.getOverviewMarkers());
   }
 
@@ -726,6 +1082,11 @@ export class MicroverseSceneManager {
       visibleChunks: this.visibleChunks,
       culledChunks: this.culledChunks,
       heapUsedMb,
+      activeQualityTier: this.engine.perf.activeTier,
+      requestedQualityPreset: this.engine.perf.requestedPreset,
+      cameraGeoLabel: this.lastCameraGeoLabel,
+      earthTiles: this.earthRenderer.getTelemetry(),
+      moonTiles: this.moonRenderer.getTelemetry(),
     };
   }
 
@@ -821,11 +1182,11 @@ export class MicroverseSceneManager {
     for (const [key, pair] of this.chunkMeshes.entries()) {
       if (!this.engine.world.chunks.has(key)) {
         if (pair.solid) {
-          this.scene.remove(pair.solid);
+          this.localStageGroup.remove(pair.solid);
           pair.solid.geometry.dispose();
         }
         if (pair.water) {
-          this.scene.remove(pair.water);
+          this.localStageGroup.remove(pair.water);
           pair.water.geometry.dispose();
         }
         this.chunkMeshes.delete(key);
@@ -854,7 +1215,13 @@ export class MicroverseSceneManager {
       dirtyEntries.sort((a, b) => a[2] - b[2]);
     }
 
-    const enableShadows = !this.isSoftwareGl && this.engine.settings.shadowsEnabled && this.cameraMode !== 'overview';
+    const qCfg = this.engine.perf.getActiveConfig();
+    const enableShadows =
+      !this.isSoftwareGl &&
+      this.engine.settings.shadowsEnabled &&
+      qCfg.shadowsEnabled &&
+      this.cameraMode !== 'overview';
+    const shadowDistSq = qCfg.shadowDistanceM * qCfg.shadowDistanceM;
     let built = 0;
 
     for (const [key, chunk, distSq] of dirtyEntries) {
@@ -863,11 +1230,11 @@ export class MicroverseSceneManager {
       const prev = this.chunkMeshes.get(key);
       if (prev) {
         if (prev.solid) {
-          this.scene.remove(prev.solid);
+          this.localStageGroup.remove(prev.solid);
           prev.solid.geometry.dispose();
         }
         if (prev.water) {
-          this.scene.remove(prev.water);
+          this.localStageGroup.remove(prev.water);
           prev.water.geometry.dispose();
         }
       }
@@ -877,10 +1244,10 @@ export class MicroverseSceneManager {
 
       if (geos.solid) {
         const mesh = new THREE.Mesh(geos.solid, this.terrainMaterial);
-        mesh.castShadow = enableShadows && distSq <= 58 * 58;
+        mesh.castShadow = enableShadows && distSq <= shadowDistSq;
         mesh.receiveShadow = enableShadows;
         mesh.userData.chunkKey = key;
-        this.scene.add(mesh);
+        this.localStageGroup.add(mesh);
         pair.solid = mesh;
       }
 
@@ -888,7 +1255,7 @@ export class MicroverseSceneManager {
         const wMesh = new THREE.Mesh(geos.water, this.waterMaterial);
         wMesh.renderOrder = 2;
         wMesh.userData.isWater = true;
-        this.scene.add(wMesh);
+        this.localStageGroup.add(wMesh);
         pair.water = wMesh;
       }
 
@@ -899,6 +1266,7 @@ export class MicroverseSceneManager {
 
     if (built > 0) {
       this.lastChunkMeshMs = performance.now() - meshStartMs;
+      this.engine.perf.recordTiming('voxelMeshingMs', this.lastChunkMeshMs);
       this.chunkSolidList = [];
       for (const pair of this.chunkMeshes.values()) {
         if (pair.solid) this.chunkSolidList.push(pair.solid);
@@ -1026,7 +1394,7 @@ export class MicroverseSceneManager {
         rig = createInhabitantRig(agent, enableShadows);
         rig.root.position.set(agent.x, agent.y, agent.z);
         rig.bodyGroup.rotation.y = agent.yaw;
-        this.scene.add(rig.root);
+        this.localStageGroup.add(rig.root);
         this.inhabitantRigs.set(agent.id, rig);
         this.hitProxyList.push(rig.hitProxy);
         addedNew = true;
@@ -1245,8 +1613,23 @@ export class MicroverseSceneManager {
       }
     }
 
+    if (this.isOrbitalMode()) {
+      this.controls.update();
+      return;
+    }
+
     this.controls.update();
     this.engine.setCameraFocus(this.controls.target.x, this.controls.target.z);
+    const geo = this.engine.world.getPlanetaryCoordForLocal(
+      this.controls.target.x,
+      this.controls.target.y,
+      this.controls.target.z
+    );
+    if (geo) {
+      this.lastCameraGeoLabel = `Earth ${formatGeodeticCoord(geo.geodetic.latDeg, geo.geodetic.lonDeg)} · Local Voxel`;
+    } else {
+      this.lastCameraGeoLabel = 'Legacy Local Valley';
+    }
   }
 
   private updatePointerNdc(clientX: number, clientY: number): void {
@@ -1321,7 +1704,7 @@ export class MicroverseSceneManager {
       return;
     }
 
-    if (this.cameraMode === 'overview') {
+    if (this.cameraMode === 'overview' || this.isOrbitalMode()) {
       this.hoverOutline.visible = false;
       return;
     }
@@ -1344,7 +1727,7 @@ export class MicroverseSceneManager {
     if (this.cameraMode === 'freefly') {
       this.isDraggingFreeLook = false;
     }
-    if (e.button !== 0 || this.cameraMode === 'overview') return;
+    if (e.button !== 0 || this.cameraMode === 'overview' || this.isOrbitalMode()) return;
     // Ignore drag gestures (camera rotation/panning)
     const dist = Math.hypot(e.clientX - this.pointerDownPos.x, e.clientY - this.pointerDownPos.y);
     if (dist > 7) return;
@@ -1458,38 +1841,52 @@ export class MicroverseSceneManager {
         this.frameTimesMs.shift();
       }
 
-      // 1. Advance fixed-timestep simulation (CPU-budgeted for 0.5x..256x)
+      // 1. Advance fixed-timestep simulation (CPU-budgeted, preserves time debt, all 6 clans simulate even from Orbit/Moon!)
       this.engine.advanceFrame(realDt);
 
-      // 2. Sync dirty voxel chunks, blueprint frames, territories, dynamic objects, and inhabitant rigs
-      const highSpeed = this.engine.simSpeed >= 32;
-      this.syncDirtyChunks(this.isSoftwareGl ? 3 : highSpeed ? 3 : 5);
-      this.syncBlueprintVisuals();
-      this.syncTerritoryOverlays();
-      this.syncDynamicObjects();
-      this.syncInhabitantRigs(realDt);
+      // 2. Sync active visual stage
+      const qCfg = this.engine.perf.getActiveConfig();
+      if (this.isOrbitalMode()) {
+        this.updateCameraControls(realDt);
+        this.updatePlanetaryStage();
+      } else {
+        const maxBuilds = this.isSoftwareGl
+          ? Math.min(2, qCfg.maxVoxelChunkBuildsPerFrame)
+          : qCfg.maxVoxelChunkBuildsPerFrame;
+        this.syncDirtyChunks(maxBuilds);
+        this.syncBlueprintVisuals();
+        this.syncTerritoryOverlays();
+        this.syncDynamicObjects();
+        this.syncInhabitantRigs(realDt);
 
-      // 3. Animate water shader, sky, lighting, clouds, and decoupled camera controls
-      this.waterUniforms.uTime.value += realDt * (this.engine.paused ? 0.25 : 1.0);
-      this.updateAtmosphereAndLighting(realDt);
-      this.updateCameraControls(realDt);
+        // 3. Animate water shader, sky, lighting, clouds, and decoupled camera controls
+        this.waterUniforms.uTime.value += realDt * (this.engine.paused ? 0.25 : 1.0);
+        this.updateAtmosphereAndLighting(realDt);
+        this.updateCameraControls(realDt);
+      }
 
-      // 4. Render frame
+      // 4. Render frame & profile draw cost
+      const tDraw0 = performance.now();
       this.renderer.render(this.scene, this.camera);
+      this.engine.perf.recordTiming('renderDrawMs', performance.now() - tDraw0);
 
-      // 4b. Project strategic overview markers at ~15Hz while overview is open
-      if (this.cameraMode === 'overview' && now - this.lastOverviewEmitMs >= 66) {
+      // 4b. Project clan markers at ~15Hz while Strategic Overview or Earth Orbit is active
+      if ((this.cameraMode === 'overview' || this.cameraMode === 'orbital_earth') && now - this.lastOverviewEmitMs >= 66) {
         this.lastOverviewEmitMs = now;
         this.emitOverviewMarkers();
       }
 
-      // 5. Measure FPS & emit honest render telemetry
+      // 5. Measure FPS, run Auto Adaptive Quality check, & emit honest render telemetry
       this.fpsFrames++;
       if (now - this.lastFpsMs >= 500) {
         const fps = Math.round((this.fpsFrames * 1000) / (now - this.lastFpsMs));
         this.lastFpsValue = fps;
+        const telemetrySnap = this.getRenderTelemetry();
+        if (!this.isSoftwareGl && this.engine.perf.evaluateAdaptiveQuality(telemetrySnap.frameTimeMsP95, now)) {
+          this.applyQualityTier();
+        }
         this.callbacks.onFpsUpdate(fps);
-        this.callbacks.onTelemetryUpdate?.(this.getRenderTelemetry());
+        this.callbacks.onTelemetryUpdate?.(telemetrySnap);
         this.fpsFrames = 0;
         this.lastFpsMs = now;
       }
@@ -1509,6 +1906,7 @@ export class MicroverseSceneManager {
     this.disposed = true;
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
+    this.unsubGeoStore?.();
 
     const dom = this.renderer.domElement;
     dom.removeEventListener('pointerdown', this.handlePointerDown);
@@ -1530,6 +1928,16 @@ export class MicroverseSceneManager {
     }
     for (const rig of this.inhabitantRigs.values()) {
       rig.dispose();
+    }
+
+    this.earthRenderer.dispose();
+    this.moonRenderer.dispose();
+    this.starfieldPoints.geometry.dispose();
+    (this.starfieldPoints.material as THREE.Material).dispose();
+    for (const child of this.orbitalBeaconGroup.children) {
+      const m = child as THREE.Mesh;
+      m.geometry.dispose();
+      (m.material as THREE.Material).dispose();
     }
 
     this.terrainMaterial.dispose();

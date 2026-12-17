@@ -16,6 +16,7 @@ import {
   Maximize2,
   Menu,
   Minimize2,
+  Moon,
   Navigation,
   Orbit,
   Pause,
@@ -54,6 +55,7 @@ import {
   RenderTelemetrySnapshot,
   SelectedBlockInfo,
 } from './rendering/sceneManager';
+import type { QualityPresetId } from './simulation/performanceManager';
 import { InhabitantInspector } from './components/InhabitantInspector';
 import { MaterialInspector } from './components/MaterialInspector';
 import { DiagnosticsPanel } from './components/DiagnosticsPanel';
@@ -80,6 +82,11 @@ const DEFAULT_TELEMETRY: RenderTelemetrySnapshot = {
   visibleChunks: 0,
   culledChunks: 0,
   heapUsedMb: null,
+  activeQualityTier: 'high',
+  requestedQualityPreset: 'auto',
+  cameraGeoLabel: '',
+  earthTiles: null,
+  moonTiles: null,
 };
 
 interface EventNotice {
@@ -191,7 +198,7 @@ export default function App() {
       onTelemetryUpdate: (snap) => setTelemetry(snap),
       onCameraModeChange: (mode) => {
         setCameraMode(mode);
-        if (mode !== 'overview') setOverviewMarkers([]);
+        if (mode !== 'overview' && mode !== 'orbital_earth') setOverviewMarkers([]);
       },
       onOverviewMarkersUpdate: (markers) => setOverviewMarkers(markers),
       onFreeFlyLookChange: (active) => setFreeFlyLookActive(active),
@@ -350,7 +357,10 @@ export default function App() {
             sceneRef.current.selectedInhabitantId = null;
             sceneRef.current.followSelected = false;
           }
-        } else if (cameraMode === 'overview' && sceneRef.current) {
+        } else if (
+          (cameraMode === 'overview' || cameraMode === 'orbital_earth' || cameraMode === 'orbital_moon') &&
+          sceneRef.current
+        ) {
           sceneRef.current.setCameraMode('orbit');
         } else {
           setMenuOpen(true);
@@ -590,7 +600,20 @@ export default function App() {
     if (engineRef.current) {
       engineRef.current.settings = { ...next };
     }
+    if (next.qualityPreset) {
+      sceneRef.current?.setQualityPreset(next.qualityPreset);
+    }
     sceneRef.current?.applySettings();
+  };
+
+  const handleQualityPresetChange = (preset: QualityPresetId) => {
+    const next: SimulationSettings = { ...settings, qualityPreset: preset };
+    setSettings(next);
+    persistSettings(next);
+    if (engineRef.current) {
+      engineRef.current.settings = { ...next };
+    }
+    sceneRef.current?.setQualityPreset(preset);
   };
 
   // Read live snapshot safely for render
@@ -680,9 +703,15 @@ export default function App() {
             </div>
             <span className="hidden xl:inline text-white/20" aria-hidden="true">|</span>
             <div className="hidden xl:flex items-center gap-2 text-slate-400 font-mono-num whitespace-nowrap">
-              <span>Seed {eng.world.seed}</span>
-              <span aria-hidden="true" className="text-slate-600">·</span>
-              <span>Markets {diag.marketsCount}</span>
+              {telemetry.cameraGeoLabel ? (
+                <span className="text-emerald-300">{telemetry.cameraGeoLabel}</span>
+              ) : (
+                <>
+                  <span>Seed {eng.world.seed}</span>
+                  <span aria-hidden="true" className="text-slate-600">·</span>
+                  <span>Markets {diag.marketsCount}</span>
+                </>
+              )}
             </div>
           </div>
 
@@ -858,6 +887,8 @@ export default function App() {
               telemetry={telemetry}
               isSoftwareGl={sceneRef.current?.isSoftwareGl ?? false}
               diagnostics={diag}
+              onQualityPresetChange={handleQualityPresetChange}
+              onFocusClan={handleFocusClan}
               onRunSelfTests={() => eng.runAcceptanceSelfTests()}
               onClose={() => setShowDiagnostics(false)}
             />
@@ -865,15 +896,48 @@ export default function App() {
         </aside>
       )}
 
-      {/* Strategic Overview 2D Clan Markers & Controls */}
-      {uiReady && eng && cameraMode === 'overview' && (
+      {/* Strategic Overview & Earth 1:1000 Globe 2D Clan Markers & Controls */}
+      {uiReady && eng && (cameraMode === 'overview' || cameraMode === 'orbital_earth') && (
         <StrategicOverviewOverlay
+          mode={cameraMode}
           markers={overviewMarkers}
           hasPreviousView={sceneRef.current?.hasPreviousViewpoint() ?? false}
           onSelectClan={handleFocusClan}
           onReturnPrevious={handleReturnPreviousView}
           onExitOverview={() => sceneRef.current?.setCameraMode('orbit')}
         />
+      )}
+
+      {/* Lunar Orbit Compact Info Banner */}
+      {uiReady && eng && diag && cameraMode === 'orbital_moon' && (
+        <div className="fixed top-16 left-3 z-20 safe-x max-w-[300px] p-3 rounded-lg bg-[#11161be8] border border-white/14 shadow-2xl space-y-2 text-xs">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-white font-semibold">
+              <Moon className="w-3.5 h-3.5 text-slate-300" />
+              <span>Moon Orbit (1:1000)</span>
+            </div>
+            <span className="text-[10px] font-mono-num text-slate-400">
+              Ø3,474.8 m · 1.62 m/s²
+            </span>
+          </div>
+          <p className="text-[11px] text-slate-300 leading-snug">
+            Airless natural lunar body positioned at exact 1:1000 orbital separation ({Math.round(diag.planetary.moonDistanceNowM).toLocaleString()} m from Earth). No inhabitants or artificial structures exist here.
+          </p>
+          <div className="flex items-center gap-1.5 pt-1">
+            <button
+              onClick={() => sceneRef.current?.setCameraMode('orbital_earth')}
+              className="flex-1 px-2.5 py-1.5 rounded bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-500/35 text-emerald-200 font-medium text-[11px] transition-colors whitespace-nowrap"
+            >
+              View Earth Globe
+            </button>
+            <button
+              onClick={() => sceneRef.current?.setCameraMode('orbit')}
+              className="px-2.5 py-1.5 rounded bg-white/10 hover:bg-white/16 text-slate-200 font-medium text-[11px] transition-colors whitespace-nowrap"
+            >
+              Return to Ground
+            </button>
+          </div>
+        </div>
       )}
 
       {/* Free-Flight Contextual Control Hint */}
@@ -985,7 +1049,7 @@ export default function App() {
             {/* Row 1: Camera Modes, Viewpoints, Atlas Shortcuts, Territory Overlay & Benefactor Care Package */}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 overflow-x-auto">
-                {/* Camera Mode Switcher: Orbit / Free-Fly / Overview */}
+                {/* Camera Mode Switcher: Orbit / Free-Fly / Overview / Earth / Moon */}
                 <div className="flex items-center gap-0.5 p-0.5 rounded-md bg-white/5 border border-white/10 shrink-0">
                   <button
                     onClick={() => sceneRef.current?.setCameraMode('orbit')}
@@ -1009,13 +1073,33 @@ export default function App() {
                   </button>
                   <button
                     onClick={() => sceneRef.current?.setCameraMode('overview')}
-                    title="High-altitude strategic overview of all territories"
+                    title="High-altitude strategic overview of local territories"
                     className={`px-2 py-1 rounded text-xs font-medium flex items-center gap-1 transition-colors whitespace-nowrap ${
                       cameraMode === 'overview' ? 'bg-sky-600 text-white' : 'text-slate-300 hover:text-white'
                     }`}
                   >
-                    <Globe className="w-3.5 h-3.5" />
+                    <Map className="w-3.5 h-3.5" />
                     <span className="hidden sm:inline">Overview</span>
+                  </button>
+                  <button
+                    onClick={() => sceneRef.current?.setCameraMode('orbital_earth')}
+                    title="Full spherical Earth (1:1000 · Ø12,742 m) orbital camera"
+                    className={`px-2 py-1 rounded text-xs font-medium flex items-center gap-1 transition-colors whitespace-nowrap ${
+                      cameraMode === 'orbital_earth' ? 'bg-emerald-600 text-white' : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    <Globe className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Earth</span>
+                  </button>
+                  <button
+                    onClick={() => sceneRef.current?.setCameraMode('orbital_moon')}
+                    title="Airless Moon (1:1000 · Ø3,474.8 m · 384,400 m away) orbital camera"
+                    className={`px-2 py-1 rounded text-xs font-medium flex items-center gap-1 transition-colors whitespace-nowrap ${
+                      cameraMode === 'orbital_moon' ? 'bg-slate-600 text-white' : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    <Moon className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Moon</span>
                   </button>
                 </div>
 

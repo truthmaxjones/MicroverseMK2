@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
-import { X, Play } from 'lucide-react';
+import { X, Play, Globe, Moon } from 'lucide-react';
 import type { DiagnosticsSnapshot, SelfTestResult } from '../simulation/engine';
 import type { RenderTelemetrySnapshot } from '../rendering/sceneManager';
+import type { QualityPresetId } from '../simulation/performanceManager';
+import { formatGeodeticCoord } from '../planetary/scaleAndCoords';
 import { CURRENCY_SYMBOL } from '../simulation/economy';
 
 interface Props {
@@ -9,15 +11,27 @@ interface Props {
   telemetry: RenderTelemetrySnapshot;
   isSoftwareGl: boolean;
   diagnostics: DiagnosticsSnapshot;
+  onQualityPresetChange: (preset: QualityPresetId) => void;
+  onFocusClan?: (clanId: string) => void;
   onRunSelfTests: () => SelfTestResult[];
   onClose: () => void;
 }
+
+const QUALITY_OPTIONS: Array<{ id: QualityPresetId; label: string }> = [
+  { id: 'auto', label: 'Auto' },
+  { id: 'low', label: 'Low' },
+  { id: 'medium', label: 'Med' },
+  { id: 'high', label: 'High' },
+  { id: 'ultra', label: 'Ultra' },
+];
 
 export const DiagnosticsPanel: React.FC<Props> = ({
   fps,
   telemetry,
   isSoftwareGl,
   diagnostics,
+  onQualityPresetChange,
+  onFocusClan,
   onRunSelfTests,
   onClose,
 }) => {
@@ -29,14 +43,18 @@ export const DiagnosticsPanel: React.FC<Props> = ({
 
   const speedShortfall =
     diagnostics.requestedSpeed > 0 && diagnostics.achievedSpeed < diagnostics.requestedSpeed * 0.85;
+  const sub = diagnostics.subsystemTimings;
+  const backlog = diagnostics.backlog;
+  const nav = diagnostics.navRecovery;
+  const planetary = diagnostics.planetary;
 
   return (
-    <div className="w-[360px] max-w-[calc(100vw-24px)] max-h-[calc(100vh-170px)] flex flex-col bg-[#11161be8] border border-white/12 rounded-lg text-slate-100 shadow-2xl overflow-hidden">
+    <div className="w-[385px] max-w-[calc(100vw-24px)] max-h-[calc(100vh-170px)] flex flex-col bg-[#11161bf0] border border-white/12 rounded-lg text-slate-100 shadow-2xl overflow-hidden">
       <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between">
         <div>
           <h2 className="text-sm font-semibold text-white">Simulation Diagnostics</h2>
           <div className="text-xs text-slate-400 font-mono-num">
-            {isSoftwareGl ? 'Software WebGL' : 'Hardware WebGL'} · Tick {diagnostics.simTick}
+            {isSoftwareGl ? 'Software WebGL' : 'Hardware WebGL'} · Tick {diagnostics.simTick} · {diagnostics.worldFormat}
           </div>
         </div>
         <button
@@ -49,8 +67,35 @@ export const DiagnosticsPanel: React.FC<Props> = ({
       </div>
 
       <div className="p-4 overflow-y-auto space-y-4 text-xs">
+        {/* Adaptive Universal Quality Profile */}
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between">
+            <span className="text-slate-400 font-medium">Adaptive Quality Profile</span>
+            <span className="font-mono-num text-[11px] text-emerald-300 uppercase">
+              {telemetry.requestedQualityPreset === 'auto'
+                ? `auto → ${telemetry.activeQualityTier}`
+                : telemetry.activeQualityTier}
+            </span>
+          </div>
+          <div className="grid grid-cols-5 gap-1 bg-black/35 p-1 rounded border border-white/10">
+            {QUALITY_OPTIONS.map((opt) => (
+              <button
+                key={opt.id}
+                onClick={() => onQualityPresetChange(opt.id)}
+                className={`py-1 rounded text-[11px] font-medium transition-colors ${
+                  telemetry.requestedQualityPreset === opt.id
+                    ? 'bg-emerald-600 text-white'
+                    : 'text-slate-300 hover:bg-white/10'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
         {/* Core Performance Metrics */}
-        <div className="grid grid-cols-2 gap-x-4 gap-y-2 font-mono-num">
+        <div className="pt-3 border-t border-white/10 grid grid-cols-2 gap-x-4 gap-y-1.5 font-mono-num">
           <div className="flex justify-between">
             <span className="text-slate-400 font-sans">Render FPS</span>
             <span className="text-white">{fps}</span>
@@ -120,6 +165,156 @@ export const DiagnosticsPanel: React.FC<Props> = ({
             <span>
               {diagnostics.aiDecisionsTotal} / {diagnostics.aiDecisionsPerMin}
             </span>
+          </div>
+        </div>
+
+        {/* Planetary Earth–Moon (1:1000) & Cube-Sphere LOD */}
+        <div className="pt-3 border-t border-white/10 space-y-2">
+          <div className="flex items-center justify-between">
+            <h3 className="text-slate-400 font-medium flex items-center gap-1.5">
+              <Globe className="w-3.5 h-3.5 text-emerald-400" />
+              <span>Planetary Scale (1:1000) & Geography</span>
+            </h3>
+            <span className="font-mono-num text-[10px] text-slate-400">
+              {planetary.provenance.earthGridSize[0]}×{planetary.provenance.earthGridSize[1]}
+            </span>
+          </div>
+          <div className="grid grid-cols-2 gap-x-4 gap-y-1 font-mono-num text-[11px]">
+            <div className="flex justify-between">
+              <span className="text-slate-400 font-sans">Earth Ø</span>
+              <span>{planetary.earthDiameterM.toLocaleString()} m</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-slate-400 font-sans">Moon Ø</span>
+              <span>{planetary.moonDiameterM.toLocaleString()} m</span>
+            </div>
+            <div className="flex justify-between col-span-2">
+              <span className="text-slate-400 font-sans">Earth–Moon Dist</span>
+              <span className="text-sky-300">
+                {Math.round(planetary.moonDistanceNowM).toLocaleString()} m (mean {planetary.earthMoonDistanceM.toLocaleString()} m)
+              </span>
+            </div>
+            <div className="flex justify-between col-span-2">
+              <span className="text-slate-400 font-sans">Moon Physics</span>
+              <span>
+                {planetary.moonGravityMs2} m/s² · {planetary.moonHasAtmosphere ? 'Atm' : 'Airless'}
+              </span>
+            </div>
+            <div className="flex justify-between col-span-2">
+              <span className="text-slate-400 font-sans">Earth Data</span>
+              <span className="text-emerald-300 truncate max-w-[200px]" title={planetary.provenance.earthCompleteness}>
+                {planetary.provenance.tier === 'high_res'
+                  ? `Natural Earth 1:50m (${planetary.provenance.earthResolutionDeg}°)`
+                  : `Natural Earth 1:50m (${planetary.provenance.earthResolutionDeg}° boot)`}
+              </span>
+            </div>
+            <div className="flex justify-between col-span-2">
+              <span className="text-slate-400 font-sans">Moon Data</span>
+              <span className="text-slate-300 truncate max-w-[200px]" title={planetary.provenance.moonCompleteness}>
+                IAU/LOLA Fixture ({planetary.provenance.moonGridSize[0]}×{planetary.provenance.moonGridSize[1]})
+              </span>
+            </div>
+            {telemetry.earthTiles && (() => {
+              const et = telemetry.earthTiles;
+              const maxLvl = Math.max(0, ...Object.keys(et.lodDistribution).map(Number));
+              const totalReq = et.cacheHits + et.cacheMisses;
+              const hitPct = totalReq > 0 ? Math.round((et.cacheHits / totalReq) * 100) : 100;
+              return (
+                <div className="flex justify-between col-span-2">
+                  <span className="text-slate-400 font-sans">Earth LOD / Cache</span>
+                  <span>
+                    {et.visibleTiles} vis (L{maxLvl}) · {et.cachedTiles} cached · {hitPct}% hit
+                  </span>
+                </div>
+              );
+            })()}
+            {telemetry.moonTiles && (() => {
+              const mt = telemetry.moonTiles;
+              const maxLvl = Math.max(0, ...Object.keys(mt.lodDistribution).map(Number));
+              return (
+                <div className="flex justify-between col-span-2">
+                  <span className="text-slate-400 font-sans flex items-center gap-1">
+                    <Moon className="w-3 h-3 text-slate-400" />
+                    Moon LOD / Cache
+                  </span>
+                  <span>
+                    {mt.visibleTiles} vis (L{maxLvl}) · {mt.cachedTiles} cached
+                  </span>
+                </div>
+              );
+            })()}
+          </div>
+        </div>
+
+        {/* 6 Real-Earth Founding Clan Anchors */}
+        {planetary.clanAnchors.length > 0 && (
+          <div className="pt-3 border-t border-white/10 space-y-1.5">
+            <h3 className="text-slate-400 font-medium">Real-Earth Founding Regions ({planetary.clanAnchors.length})</h3>
+            <div className="space-y-1">
+              {planetary.clanAnchors.map((a) => (
+                <div
+                  key={a.index}
+                  className="flex items-center justify-between gap-2 text-[11px] py-0.5 border-b border-white/6 last:border-b-0"
+                >
+                  <button
+                    onClick={() => onFocusClan?.(`clan_${a.index + 1}`)}
+                    className="text-left min-w-0 hover:text-emerald-300 transition-colors"
+                  >
+                    <span className="text-slate-200 font-medium">{a.macroRegionName}</span>
+                    <span className="text-slate-500"> · </span>
+                    <span className="text-slate-400 font-mono-num">
+                      {formatGeodeticCoord(a.latDeg, a.lonDeg)}
+                    </span>
+                  </button>
+                  <span className="font-mono-num text-emerald-300 shrink-0">
+                    {Math.round(a.suitabilityScore)} pts
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Subsystem CPU Timings & Time-Debt Backlog Policy */}
+        <div className="pt-3 border-t border-white/10 space-y-2">
+          <h3 className="text-slate-400 font-medium">Subsystem CPU & Backlog Policy</h3>
+          <div className="grid grid-cols-2 gap-x-4 gap-y-1 font-mono-num text-[11px]">
+            <div className="flex justify-between">
+              <span className="text-slate-400 font-sans">Water</span>
+              <span>{sub.waterSimMs} ms</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-slate-400 font-sans">Physics</span>
+              <span>{sub.physicsMs} ms</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-slate-400 font-sans">AI / Nav</span>
+              <span>{sub.aiNavigationMs} ms</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-slate-400 font-sans">Macro</span>
+              <span>{sub.macroSystemsMs} ms</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-slate-400 font-sans">Voxel Mesh</span>
+              <span>{sub.voxelMeshingMs} ms</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-slate-400 font-sans">Planet LOD</span>
+              <span>{sub.planetaryLodMs} ms</span>
+            </div>
+            <div className="flex justify-between col-span-2 pt-1 border-t border-white/6">
+              <span className="text-slate-400 font-sans">Time Debt / Dropped</span>
+              <span className={backlog.silentlyDroppedSec === 0 ? 'text-emerald-300' : 'text-rose-400'}>
+                {backlog.pendingTimeDebtSec}s debt · {backlog.silentlyDroppedSec}s dropped
+              </span>
+            </div>
+            <div className="flex justify-between col-span-2">
+              <span className="text-slate-400 font-sans">Nav Recovery / Teleports</span>
+              <span className={nav.teleportsUsed === 0 ? 'text-emerald-300' : 'text-rose-400'}>
+                {nav.reroutesAttempted} reroute · {nav.safeLocalRecoveries} rec · {nav.teleportsUsed} tp
+              </span>
+            </div>
           </div>
         </div>
 

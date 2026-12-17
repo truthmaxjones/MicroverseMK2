@@ -123,6 +123,12 @@ export interface Clan {
   originStory: string;
   regionName?: string;
   biome?: string;
+  /** Observer/diagnostics Earth geographic anchor metadata (never leaked to inhabitant AI) */
+  earthLatDeg?: number;
+  earthLonDeg?: number;
+  earthElevationRealM?: number;
+  earthMacroRegion?: string;
+  earthSuitabilityScore?: number;
   foundingLineageIds: string[];
   leaderId: string | null;
   householdIds: string[];

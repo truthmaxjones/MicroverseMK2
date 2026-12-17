@@ -157,7 +157,7 @@ export const MainMenuModal: React.FC<Props> = ({
           {tab === 'save' && (
             <div className="space-y-2.5">
               <p className="text-xs text-slate-400">
-                Saves store world seed, modified terrain chunks, all six inhabitants, inventories, memories, and settlement stockpiles in IndexedDB.
+                Saves store world seed, planetary anchors, modified terrain chunks, inhabitants, lineages, economies, and stockpiles in IndexedDB.
               </p>
               <button
                 onClick={() => onSaveSlot('autosave', 'Autosave')}
@@ -208,7 +208,7 @@ export const MainMenuModal: React.FC<Props> = ({
                     <div className="min-w-0">
                       <div className="text-sm font-medium text-white truncate">{s.label}</div>
                       <div className="text-xs text-slate-400 font-mono-num">
-                        {s.worldSeed} · Day {s.dayCount} {formatTimeOfDay(s.timeOfDay)} · {s.livingCount}/6 living
+                        {s.worldSeed} · Day {s.dayCount} {formatTimeOfDay(s.timeOfDay)} · {s.livingCount} living
                       </div>
                       <div className="text-[11px] text-slate-500">
                         Saved {new Date(s.savedAtIso).toLocaleString()}
@@ -238,6 +238,28 @@ export const MainMenuModal: React.FC<Props> = ({
           {tab === 'settings' && (
             <div className="space-y-4 text-sm">
               <div className="flex items-center justify-between gap-4">
+                <div>
+                  <div className="font-medium text-white">Adaptive Performance Tier</div>
+                  <div className="text-xs text-slate-400">Auto scales pixel ratio, LOD & chunk budgets smoothly for your device.</div>
+                </div>
+                <div className="flex items-center gap-0.5 bg-black/40 p-1 rounded-md border border-white/10">
+                  {(['auto', 'low', 'medium', 'high', 'ultra'] as const).map((tier) => (
+                    <button
+                      key={tier}
+                      onClick={() => onUpdateSettings({ ...settings, qualityPreset: tier })}
+                      className={`px-2 py-1 text-[11px] capitalize rounded transition-colors ${
+                        (settings.qualityPreset ?? 'auto') === tier
+                          ? 'bg-emerald-600 text-white'
+                          : 'text-slate-300 hover:bg-white/10'
+                      }`}
+                    >
+                      {tier === 'medium' ? 'Med' : tier}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-4 pt-3 border-t border-white/10">
                 <div>
                   <div className="font-medium text-white">Chunk Render Radius</div>
                   <div className="text-xs text-slate-400">Higher values show more terrain; lower saves GPU/CPU.</div>

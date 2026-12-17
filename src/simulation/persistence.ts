@@ -12,8 +12,11 @@ import type { SerializedEcologyState } from './ecology';
 import type { SerializedHousingState } from './housing';
 import type { SerializedEconomyState } from './economy';
 
-export const SAVE_SCHEMA_VERSION = 3;
-export type WorldFormat = 'legacy_single_valley' | 'six_clans_12';
+import type { QualityPresetId } from './performanceManager';
+import type { EarthClanAnchor } from '../planetary/clanGeography';
+
+export const SAVE_SCHEMA_VERSION = 4;
+export type WorldFormat = 'legacy_single_valley' | 'six_clans_12' | 'planetary_earth_moon';
 const DB_NAME = 'MicroverseMK2_Genesis_DB';
 const DB_VERSION = 1;
 const STORE_SAVES = 'saves';
@@ -34,7 +37,7 @@ export interface PopulationHistoryPoint {
 export interface SavedViewpoint {
   id: string;
   name: string;
-  mode: 'orbit' | 'freefly' | 'overview';
+  mode: 'orbit' | 'freefly' | 'overview' | 'orbital_earth' | 'orbital_moon';
   position: [number, number, number];
   target: [number, number, number];
   yaw?: number;
@@ -47,6 +50,7 @@ export interface SimulationSettings {
   shadowsEnabled: boolean;
   autoSaveIntervalSec: number; // 0 = off, 30, 60, 120
   cameraPanSpeed: number;
+  qualityPreset?: QualityPresetId;
 }
 
 export const DEFAULT_SETTINGS: SimulationSettings = {
@@ -54,11 +58,12 @@ export const DEFAULT_SETTINGS: SimulationSettings = {
   shadowsEnabled: true,
   autoSaveIntervalSec: 45,
   cameraPanSpeed: 1.0,
+  qualityPreset: 'auto',
 };
 
 export interface WorldSaveData {
   schemaVersion: number;
-  /** Distinguishes new 12-founder/6-clan worlds from preserved Genesis/Op2 single-valley saves */
+  /** Explicitly separates planetary Earth-Moon v4 worlds from legacy v3 six_clans_12 and v1/v2 single-valley saves */
   worldFormat?: WorldFormat;
   slotId: string;
   label: string;
@@ -81,6 +86,8 @@ export interface WorldSaveData {
   housing?: SerializedHousingState;
   economy?: SerializedEconomyState;
   populationHistory?: PopulationHistoryPoint[];
+  /** Planetary Earth-Moon v4 founding geography anchors (present ONLY on planetary worlds, never fabricated on legacy saves) */
+  planetaryAnchors?: EarthClanAnchor[];
 }
 
 export interface SaveSlotSummary {
@@ -118,8 +125,9 @@ function openDatabase(): Promise<IDBDatabase | null> {
 }
 
 /**
- * Safely migrates Genesis v1 and Operation 2 v2 saves into v3 without wiping worlds,
- * fabricating missing founders, or rewriting old world history.
+ * Safely migrates Genesis v1, Operation 2 v2, and Operation A/B/C v3 saves into v4
+ * without wiping worlds, fabricating missing founders, or pretending legacy flat-world
+ * saves had real Earth planetary geography.
  */
 export function migrateSaveData(raw: any): WorldSaveData | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -127,11 +135,15 @@ export function migrateSaveData(raw: any): WorldSaveData | null {
 
   const rawSchema = Number(raw.schemaVersion ?? 1);
   const worldFormat: WorldFormat =
-    raw.worldFormat === 'six_clans_12' || raw.worldFormat === 'legacy_single_valley'
+    raw.worldFormat === 'planetary_earth_moon' ||
+    raw.worldFormat === 'six_clans_12' ||
+    raw.worldFormat === 'legacy_single_valley'
       ? raw.worldFormat
       : rawSchema <= 2
       ? 'legacy_single_valley'
-      : 'six_clans_12';
+      : rawSchema === 3
+      ? 'six_clans_12'
+      : 'planetary_earth_moon';
 
   const hydratedInhabitants: Inhabitant[] = raw.inhabitants.map((a: any, idx: number) =>
     hydrateInhabitantOp2(a, idx)
@@ -175,6 +187,7 @@ export function migrateSaveData(raw: any): WorldSaveData | null {
     housing: raw.housing ?? undefined,
     economy: raw.economy ?? undefined,
     populationHistory: Array.isArray(raw.populationHistory) ? raw.populationHistory : [],
+    planetaryAnchors: Array.isArray(raw.planetaryAnchors) ? raw.planetaryAnchors : undefined,
   };
   return migrated;
 }

@@ -1,9 +1,11 @@
 import React, { useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Eye, EyeOff } from 'lucide-react';
 
+import type { CameraMode } from '../rendering/sceneManager';
+
 interface Props {
   visible: boolean;
-  cameraMode: 'orbit' | 'freefly' | 'overview';
+  cameraMode: CameraMode;
   onMoveInput: (forward: number, right: number, up: number) => void;
   onLookDelta: (dx: number, dy: number) => void;
   onHide: () => void;

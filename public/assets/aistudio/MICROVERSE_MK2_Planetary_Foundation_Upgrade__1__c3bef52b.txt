@@ -1,0 +1,432 @@
+MICROVERSE MK2 — PLANETARY FOUNDATION UPGRADE EARTH–MOON SYSTEM · TRUE
+1:1000 SCALE · REAL GEOGRAPHY · HYBRID VOXEL WORLD
+
+ROLE You are the senior engineering team responsible for evolving the
+existing MICROVERSE MK2 codebase into a geographically authentic,
+performant miniature Earth–Moon simulation. Work in the existing
+repository and current architecture. This is an implementation task, not
+a proposal-only exercise.
+
+The user has approved: - A complete Earth with all continents, oceans,
+islands, and geographic regions. - A true 1:1000 Earth–Moon scale
+relationship. - Real Earth geography based on public satellite,
+elevation, land-cover, and hydrographic data. - A hybrid world:
+realistic spherical planetary terrain plus detailed voxel humans,
+buildings, and settlements. - Six viable, geographically separated
+founding regions for the six original clans. - Aggressive performance
+optimization using multiresolution terrain, streaming, LOD, instancing,
+event-driven simulation, and efficient distant simulation. - Redesigning
+or replacing inefficient code when justified. - The Moon as a real
+future destination, not a decorative sky object.
+
+The user has also established the wider gameplay baseline: - Exactly 12
+original founders: six clans, each beginning with one male and one
+female founder. - The six clans begin far enough apart that they do not
+immediately interact. - The inhabitants are autonomous individual AIs
+who survive, learn, experiment, reproduce, build, explore, and develop
+civilizations. - The player is a God-like observer and chooser for now:
+observes and follows people, families, clans, settlements, history,
+economy, wealth, stockpiles, shelters, inventions, births, deaths, and
+other interesting statistics; the player does not directly command
+inhabitants or build for them. - Every simulated week, each of the six
+clans generates three contextually justified wishes. The player grants
+or denies each of the 18 wishes. - One simulated week equals five real
+minutes at 1x and one real minute at 5x. Maximum fast-forward is 5x. -
+The world must continue functioning while the player observes or reviews
+wishes. - Performance target is Adaptive Universal Performance across
+mobile and PC, balancing visual quality and simulation fidelity.
+Essential simulation events must not be silently discarded. -
+Inhabitants currently sometimes get stuck and the game feels
+sluggish/buggy. Mobility, navigation, stability, and performance are
+known priority problems.
+
+PRIMARY OBJECTIVE Create a technically sound planetary foundation that
+can support a complete geographically authentic miniature Earth, a
+correctly scaled Moon, and local voxel-scale civilization gameplay
+without attempting to render or simulate every source-data sample at
+full detail simultaneously.
+
+Do not turn this into a superficial globe backdrop. The Earth must be
+the actual connected simulation world, with consistent geography,
+coordinates, terrain, climate/ecology inputs, navigation, and streamed
+local detail.
+
+NON-NEGOTIABLE DIMENSIONS — TRUE 1:1000 SCALE Use meters as the
+canonical simulation distance unit, with clearly documented conversions.
+
+Earth: - Mean diameter: 12,742,000 m real → 12,742 m in simulation. -
+Equatorial diameter: approximately 12,756,000 m real → 12,756 m in
+simulation. - Mean radius: 6,371 m in simulation. - Equatorial radius:
+approximately 6,378 m in simulation. - Surface area: approximately 510
+km² in simulation. - Circumference: approximately 40.075 km in
+simulation at the equator.
+
+Moon: - Mean diameter: approximately 3,475,000 m real → 3,475 m in
+simulation. - Mean radius: approximately 1,737.4 m in simulation. -
+Surface area: approximately 37.9 km² in simulation.
+
+Earth–Moon: - Mean center-to-center distance: approximately 384,400,000
+m real → 384,400 m in simulation (384.4 km). - Keep the Moon at this
+center distance in the baseline visualization/orbital model. If an orbit
+is represented, use a scientifically defensible simplified orbit and
+document approximations. Do not compress the Earth–Moon distance for
+convenience. - Keep the actual size ratio and distance ratio consistent.
+
+Scale must be centralized in one authoritative module/configuration. Do
+not scatter magic numbers across rendering, physics, world generation,
+navigation, or UI. Add unit tests for all conversions and ratios.
+
+IMPORTANT SCALE / VISUALIZATION REQUIREMENT At literal 1:1000, a 1.7 m
+human is 0.0017 m (1.7 mm) tall in simulation, and ordinary buildings
+are correspondingly small. Do not secretly enlarge the physical Earth,
+shrink the Moon distance, or mix incompatible physical coordinate
+systems to make characters easier to see.
+
+Keep canonical physical positions and dimensions consistent. Make humans
+and local civilization readable through camera zoom, near-field visual
+presentation, appropriate pixel coverage, high-quality local rendering,
+and carefully designed LOD. If a visual-only enhancement or local
+presentation magnification is necessary, isolate it strictly in the
+rendering layer, document it, preserve physical
+coordinates/collisions/navigation, and ensure it does not distort the
+planetary scale or cause visual/physical disagreement. Prefer a camera
+and precision solution over changing canonical physical scale.
+
+PHASE 0 — REPOSITORY AUDIT AND BASELINE (MANDATORY BEFORE EDITING) 1.
+Inspect the actual repository, branch, commit, package scripts, engine
+architecture, world generation, coordinates, rendering, terrain/chunks,
+physics, navigation, persistence, camera, mobile controls, and tests. 2.
+Identify the actual existing implementation. Do not assume previous
+reports are accurate without checking code. 3. Run the existing build,
+type checks, lint, and tests before editing. Record exact commands and
+results. 4. Profile or instrument the current application where
+possible. Identify the largest known CPU, GPU, memory,
+terrain-generation, chunk-meshing, and navigation costs. If
+browser/device profiling cannot be run, say so explicitly. 5. Produce a
+concise architecture map and list risky integration points. 6. Preserve
+the current branch and working tree. Do not reset, discard, overwrite,
+or revert user work. Do not push, merge, or commit unless explicitly
+authorized and supported by the environment. 7. If the repository is
+unavailable, stop and report the blocker. Do not fabricate an
+implementation report.
+
+PHASE 1 — AUTHORITATIVE PLANETARY COORDINATE AND SCALE FOUNDATION
+Implement a single documented planetary coordinate system.
+
+Requirements: - Use canonical physical distances in meters at 1:1000
+scale. - Use a numerically stable planetary representation, such as
+double-precision world coordinates or an equivalent high/low precision
+scheme, plus a floating origin/local-origin system for rendering. -
+Avoid floating-point jitter, z-fighting, camera snapping, and precision
+loss when moving between orbital, planetary, regional, and human-scale
+views. - Define Earth-centered and surface-local coordinate transforms,
+including latitude/longitude/altitude ↔ Cartesian conversion. - Define a
+consistent local tangent frame (ENU or documented equivalent) for local
+terrain, movement, construction, and camera operations. - Define Earth
+and Moon coordinate frames and a consistent transform between them. -
+Keep physics, collision, navigation, terrain sampling, and rendering
+grounded in the same canonical coordinates. Any render-only adjustment
+must be explicitly isolated. - Define robust handling for poles, the
+date line, tile edges, and wraparound. - Add tests for coordinate
+conversions, round trips, poles, date line, tile boundaries, precision,
+Earth/Moon sizes, and Earth–Moon distance. - Do not change the user’s
+5-minute-per-week / 5x time baseline or the 18-wish weekly loop as part
+of this task.
+
+PHASE 2 — PUBLIC GEOGRAPHIC DATA PIPELINE Use public, appropriately
+licensed scientific/geospatial sources. Prefer stable downloadable
+datasets and record source, version/date, resolution, attribution,
+license/usage conditions, coordinate reference system, and preprocessing
+steps.
+
+Candidate sources (verify suitability and current terms before use): -
+NASA Blue Marble / NASA Earth Observatory imagery for global appearance
+and satellite-derived color. - Copernicus DEM (GLO-30 or GLO-90) and/or
+USGS elevation datasets for terrain elevation. - Natural Earth for
+coastlines, land boundaries, and generalized global vector geography. -
+HydroSHEDS / HydroRIVERS or equivalent public hydrographic data for
+river networks and watersheds. - NASA MODIS or other suitable public
+land-cover products for biome/land-cover inputs. - Public climate
+normals / climate datasets for temperature and precipitation inputs. -
+NASA Lunar Reconnaissance Orbiter LOLA products for lunar
+elevation/topography.
+
+Do not assume every candidate source is automatically compatible or
+freely redistributable. Verify license, attribution, access, format, and
+data quality. If a source cannot be fetched in this environment,
+implement a reproducible import pipeline and document the exact download
+instructions rather than inventing data.
+
+Pipeline requirements: - Create a repeatable offline
+preprocessing/import pipeline; never download or decode huge source
+datasets during normal gameplay. - Convert source rasters/vectors into
+game-ready tiled assets. - Preserve geographic metadata and source
+provenance. - Support resampling and multiple resolutions. - Use
+sensible compression and texture formats supported by the existing
+renderer. - Include nodata handling, seam correction, antimeridian
+handling, coordinate-reference conversion, and validation. - Generate
+derived layers for elevation, land/water mask, coastline, rivers/lakes,
+land cover/biome inputs, and optional visual imagery. - Separate visual
+satellite color from authoritative physical terrain and ecological data.
+Satellite color must not be treated as collision or elevation. - Do not
+use copyrighted commercial map tiles or scrape services in violation of
+terms. - Add a data manifest and a small test fixture so CI/build tests
+do not require downloading global datasets. - If source data is missing,
+clearly mark the world as incomplete rather than silently substituting
+fabricated geography.
+
+PHASE 3 — FULL SPHERICAL EARTH AND MULTIRESOLUTION TERRAIN Implement the
+complete Earth as one connected spherical world.
+
+Requirements: - Correct Earth radius and curvature at 1:1000 scale. -
+All continents, islands, oceans, and coastlines represented from
+imported geographic data. - Elevation and bathymetry where reliable
+public data is available. Do not invent precise bathymetry where no
+suitable dataset is included; document approximations. - Build terrain
+using a multiresolution tiled scheme (quadtree, cube-sphere, or another
+justified architecture). Explain the choice. - Use multiple levels of
+detail, screen-space error or equivalent adaptive selection,
+frustum/horizon culling, and tile caching. - Stream only terrain tiles
+needed by the observer and simulation. Keep the global planetary
+silhouette and low-resolution geography available at all times. - Use
+asynchronous/background tile processing where supported, with bounded
+queues and cancellation of obsolete requests. - Prevent cracks and
+visible seams between tiles and LOD levels. - Ensure terrain tile
+borders share consistent sampled heights and normals. - Handle poles,
+antimeridian, and cube-face boundaries robustly. - Do not instantiate
+every source elevation sample as a voxel or mesh vertex at once. - Do
+not render every tree, rock, or building across the entire Earth
+simultaneously. - Preserve the connected-world topology: no artificial
+disconnected map edges or separate island maps. - Keep the Earth globe
+visually recognizable from orbital view, then transition smoothly into
+regional and local views. - If water is implemented, begin with
+efficient ocean/large-water rendering and regionally detailed water. Do
+not create an expensive global fluid simulation. - Do not let visual
+terrain LOD alter physical terrain height or navigation results.
+
+PHASE 4 — HYBRID TERRAIN + LOCAL VOXEL CIVILIZATION Use realistic
+spherical terrain as the planetary/regional foundation and detailed
+voxel content for human-scale gameplay.
+
+Requirements: - Keep humans, buildings, tools, vegetation, rocks, and
+local interactable objects as detailed local simulation entities/voxel
+structures where appropriate. - Use streamed local chunks around
+active/observed regions. - Use instancing for repeated
+vegetation/rocks/props, LOD for distant objects, and batching/caching
+for static geometry. - Keep collision meshes simpler than visual meshes
+while remaining accurate enough for safe movement and construction. -
+Maintain consistent local gravity direction relative to the planet
+surface. The local down vector must follow the spherical surface normal,
+not global world Y everywhere. - Character orientation, ground
+detection, slopes, jumping, climbing, stairs, ladders, bridges, and
+building placement must work with local planetary curvature. - At local
+scales, avoid precision errors by using local tangent frames/floating
+origins. - Preserve actual physical scale. Do not enlarge characters or
+structures in physics while leaving terrain at a different scale. -
+Ensure the camera can zoom from orbital view to individual inhabitants
+without sudden coordinate discontinuities. - Use near-field detail and
+rendering strategies to make millimeter-scale canonical humans readable
+on screen. - Clearly distinguish visual LOD representations from
+simulation entities; never create duplicate visible/physical inhabitants
+during transitions. - Do not let distant rendering culling pause or
+delete distant clan simulation.
+
+PHASE 5 — CLAN STARTING GEOGRAPHY Place exactly six founding pairs (12
+founders total) on the full Earth.
+
+Requirements: - Select six geographically distinct, genuinely viable
+starting regions from the imported data. - Use actual terrain,
+elevation, slope, water availability, climate, land cover, and
+ecological suitability to score candidate locations. - Avoid placing
+founders in oceans, glaciers, sheer cliffs, deserts with no plausible
+water access, or other unviable locations unless explicitly intended and
+justified. - The six sites must be separated enough that the clans do
+not immediately meet, but reachable over time through real exploration
+and migration. - Do not use six artificial isolated arenas or
+disconnected maps. - Each site should have nearby freshwater or a
+plausible discoverable water source, food potential, shelter materials,
+and a mix of useful terrain. - Make the six starting environments
+meaningfully different without forcing a fixed cultural or technological
+outcome. - Record each clan’s starting latitude/longitude, elevation,
+biome, water proximity, suitability score, and separation distance in
+the world seed metadata and debug view. - Starting placement must be
+deterministic for a given world seed, while supporting reproducible
+alternative seeds. - Founders begin with only their defined starting
+inventory and knowledge. Do not grant all clans identical resources if
+geography warrants differences. - Do not reveal other clans to
+inhabitants through the player map, debug data, or global overview.
+Observer knowledge must remain separate from inhabitant knowledge. -
+Preserve the approved six-clan identity, lineage, and founding-save
+rules. Do not silently reset existing saves or fabricate founders in old
+worlds.
+
+PHASE 6 — MOON FOUNDATION Create the correctly scaled Moon as a real
+separate spherical body in the same planetary coordinate system.
+
+Requirements: - Mean diameter approximately 3.475 km in simulation and
+mean radius approximately 1.737 km. - Mean Earth–Moon center distance
+approximately 384.4 km in simulation. - Use public lunar
+elevation/topography data such as LOLA when available and verified. -
+Build a multiresolution spherical lunar terrain representation using the
+same or compatible terrain pipeline. - Include lunar craters, basins,
+highlands, and major topographic features based on data. - The Moon is
+airless in the simulation model unless a later system explicitly adds a
+scientifically justified atmosphere. - Apply approximately one-sixth
+Earth’s surface gravity and document the selected constants. - The Moon
+is visible from Earth and represented as a physical destination, not a
+skybox decoration. - Do not implement a complete space program in this
+task. Preserve the future requirement that reaching and claiming the
+Moon must require genuine science, engineering, materials, energy,
+propulsion, spacecraft, fuel, navigation, landing, and life support. -
+Do not award a lunar claim until a clan genuinely establishes a valid
+lunar presence in a later feature.
+
+PHASE 7 — PERFORMANCE AND STABILITY This is a primary requirement, not
+optional polish.
+
+Implement an Adaptive Universal Performance architecture: - Adapt
+rendering and workload to device capabilities across phones, tablets,
+laptops, and desktops. - Balance visual quality and simulation detail
+intelligently. - Medium settings remain a practical baseline, with
+Low/High/Ultra or equivalent profiles where supported. - Prefer reducing
+rendering cost before reducing meaningful simulation fidelity. - Use
+multiresolution terrain, bounded tile caches, texture atlases,
+instancing, LOD, frustum/horizon/occlusion culling where reliable, and
+asynchronous preprocessing. - Use a floating origin and precision-safe
+coordinate handling. - Bound terrain-generation and mesh-build work per
+frame. - Avoid repeated full-world scans and global recalculations. -
+Use event-driven/localized updates for terrain changes, structures, and
+physics. - Keep background queues bounded; cancel stale work; prevent
+memory leaks and unbounded cache growth. - Instrument CPU time by
+subsystem, render frame time, tile requests/cache hits/misses, mesh
+rebuilds, memory if available, active chunks, LOD counts, and simulation
+tick throughput. - Add a performance overlay or diagnostics panel that
+can identify hotspots. - Ensure the near/regional/distant simulation
+model preserves causal continuity. Distant inhabitants must continue to
+age, eat, work, reproduce, travel, trade, learn, and experience events
+according to the simulation rules. Do not freeze them or replace their
+lives with arbitrary population statistics. - Do not silently drop
+elapsed simulation time or essential events to maintain FPS. If a
+backlog policy exists, it must preserve simulation-time debt or use a
+tested, explicit catch-up strategy. - Navigation must remain reliable.
+Add stuck detection, route invalidation, bounded retries, obstacle-aware
+rerouting, and a last-resort safe recovery with diagnostics. Do not use
+routine teleportation to mask pathfinding failures. - Ensure mobile
+controls, camera, and UI remain responsive while terrain tiles stream.
+
+PHASE 8 — INTEGRATION, MIGRATION, AND REGRESSION - Preserve current
+working features wherever possible: six clans, 12 founders, individual
+AI, population, family trees, genealogy, inventory, wealth, stockpiles,
+shelters, inventions, world chronicle, weekly wishes, player grant/deny
+decisions, observer camera, mobile controls, and save/load. - Preserve
+the weekly timing baseline: 5 real minutes per simulated week at 1x; 1
+real minute per week at 5x; 5x maximum. Do not change it. - Preserve the
+18-wish loop: 3 wishes per clan, six clans, grant/deny independently. Do
+not change it. - Preserve all existing save versions and migration
+paths. No silent reset, data loss, or fabricated history. If a new save
+schema is required, implement explicit versioned migration and
+rollback-safe backups. - If existing world coordinate assumptions make
+direct migration unsafe, implement an explicit compatibility layer and
+document it. Do not pretend old saves already contain accurate planetary
+geography. - Keep the existing game playable during staged migration
+where feasible. - Do not remove working UI or simulation systems simply
+to make the new terrain demo pass. - Do not introduce unrelated
+civilization features in this task.
+
+TESTING AND ACCEPTANCE CRITERIA Run and report exact results. Do not
+claim a test passed unless it was actually run.
+
+A. Build and code quality - Existing build passes. - Type checks pass. -
+Lint passes where configured. - Unit/integration tests pass. - No new
+console errors or unhandled exceptions.
+
+B. Scale and coordinates - Earth mean/equatorial dimensions and Moon
+dimensions match the specified 1:1000 scale within documented
+tolerances. - Earth–Moon center distance is 384.4 km in simulation
+coordinates. - Coordinate conversions round-trip accurately. - Pole,
+antimeridian, tile-border, and LOD seam tests pass. - Precision remains
+stable while moving from orbital to human-scale camera distances.
+
+C. Geography - All continents and major islands are present. -
+Coastlines and major terrain features align with the selected source
+datasets. - Elevation, land/water, and land-cover layers have correct
+provenance. - No fabricated source claims. - Six starting regions are
+viable, distinct, and separated. - Deterministic seeds reproduce the
+same starting locations.
+
+D. Hybrid world - Local voxel chunks load and unload without visible
+popping or simulation loss. - Local gravity, collision, walking,
+climbing, stairs, ladders, and building placement agree with spherical
+terrain. - Humans remain readable at local camera zoom without altering
+canonical physical scale. - No duplicate entities or coordinate jumps
+occur during LOD transitions.
+
+E. Moon - Correct lunar size and Earth–Moon distance. - Lunar terrain
+loads from documented data or clearly labeled fallback fixtures. - Lunar
+gravity is applied correctly. - No premature lunar claim or fake
+colonization feature.
+
+F. Performance - Capture a before/after baseline on the same
+device/browser where possible. - Test orbital, regional, and local
+camera views. - Test tile streaming, cache pressure, camera movement,
+and rapid zooming. - Test mobile and desktop where available. - Record
+average and p95 frame time, FPS, CPU subsystem costs, memory, active
+tile/chunk counts, cache hit rate, and simulation throughput. - Stress
+test multiple simultaneous regions and growing populations. - Confirm
+distant inhabitants continue meaningful simulation. - Confirm no runaway
+memory, unbounded queues, or recurring mesh rebuild storms. - Confirm
+simulation time is not silently discarded. - Confirm stuck inhabitants
+can recover through legitimate navigation logic.
+
+G. Saves and gameplay - New world creates exactly 12 founders in six
+clans. - Existing saves load safely or have a documented migration
+path. - Weekly wishes, grant/deny decisions, history, population, and
+genealogy remain intact. - No new gameplay system may reveal other clans
+to inhabitants before genuine discovery.
+
+IMPLEMENTATION DISCIPLINE - Work in dependency order. Do not skip the
+audit. - Make focused, reviewable changes with clear module
+boundaries. - Prefer data-driven and reusable systems over hard-coded
+special cases. - Do not rewrite unrelated systems. - If a major rewrite
+is genuinely necessary, explain why, define a migration plan, and
+preserve behavior before replacing it. - Do not fabricate datasets,
+benchmarks, tests, or success claims. - If an external dataset cannot be
+downloaded, create the importer and document the exact source and manual
+acquisition steps; use only small clearly labeled test fixtures for
+automated tests. - If scope exceeds the available session, complete the
+highest-priority stable foundation, clearly report what remains, and do
+not leave the repository in a broken half-migrated state. - Do not
+commit, push, merge, or alter remote branches unless explicitly
+authorized.
+
+FINAL REPORT REQUIRED Return a detailed, honest implementation report
+containing: 1. Repository branch and starting commit inspected. 2.
+Baseline build/test results. 3. Architecture findings and bottlenecks.
+4. Exact files created, modified, replaced, or removed. 5. Earth/Moon
+scale constants and coordinate model. 6. Geographic datasets actually
+acquired/processed, their provenance, license, resolution, and any
+missing sources. 7. Terrain architecture, LOD strategy, streaming, and
+cache behavior. 8. Six starting regions with their geographic metadata
+and suitability reasoning. 9. Hybrid voxel integration and local
+gravity/collision status. 10. Moon implementation status. 11.
+Performance before/after measurements on each tested device. 12.
+Navigation/stuck-recovery status. 13. Save compatibility and migration
+results. 14. Tests actually run and pass/fail results. 15. Known bugs,
+limitations, deferred work, and manual testing still required. 16. Git
+status: files changed, commit/push status, and any uncommitted work.
+
+Do not claim the full Earth is geographically accurate unless the actual
+imported data supports that claim. Distinguish completed systems from
+prototypes, placeholders, approximations, and planned work.
+
+DEFINITION OF SUCCESS The result should be the foundation of a real,
+connected, spherical, geographically authentic 1:1000 Earth–Moon
+simulation. The Earth must be explorable from orbit down to local voxel
+civilization scale; six viable founding clans must be placed on one
+connected world; the Moon must exist at its correct scale and distance;
+and the architecture must be designed for stable, responsive performance
+on mobile and PC.
+
+Build the foundation carefully. Accuracy, performance, stability, and
+preservation of the living simulation matter more than a flashy but
+shallow globe demo.

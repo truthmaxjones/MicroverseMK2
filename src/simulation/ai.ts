@@ -57,6 +57,9 @@ export interface AIContext {
   history?: HistoryLog;
   advisor?: ReasoningAdvisor;
   onDecision?: () => void;
+  onNavRecoveryEvent?: (
+    event: 'stuck' | 'reroute_attempt' | 'reroute_success' | 'safe_local_recovery'
+  ) => void;
 }
 
 function posKey(x: number, y: number, z: number): string {
@@ -1284,22 +1287,63 @@ function executeMoveStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx: AI
     agent.vy = 0;
   }
 
-  // Stuck detection: ensure agents never stay permanently stuck
+  // Multi-stage stuck detection & legitimate obstacle-aware recovery (no routine teleportation)
   const moved = Math.hypot(
     agent.x - agent.lastProgressPos.x,
     agent.z - agent.lastProgressPos.z
   );
-  if (moved > 0.35) {
+  if (moved > 0.32) {
     agent.lastProgressPos = { x: agent.x, y: agent.y, z: agent.z };
     agent.stuckTimerSec = 0;
   } else {
+    const prevStuck = agent.stuckTimerSec;
     agent.stuckTimerSec += dt;
-    if (agent.stuckTimerSec > 3.2) {
+
+    // Stage 1 (1.6s stall): invalidate stale route & attempt bounded obstacle-aware A* reroute
+    if (prevStuck < 1.6 && agent.stuckTimerSec >= 1.6) {
+      ctx.onNavRecoveryEvent?.('stuck');
+      ctx.onNavRecoveryEvent?.('reroute_attempt');
+      const startCell: Vec3i = {
+        x: Math.floor(agent.x),
+        y: Math.round(agent.y),
+        z: Math.floor(agent.z),
+      };
+      const pathReach = nextStepType === 'DRINK' ? 0 : agent.plan.length > 1 ? 1 : 0;
+      const freshPath = findVoxelPath(world, startCell, target, pathReach, 420);
+      if (freshPath && freshPath.length > 0) {
+        agent.path = freshPath;
+        ctx.onNavRecoveryEvent?.('reroute_success');
+        return;
+      }
+    }
+
+    // Stage 2 (3.2s stall): blacklist blocked target, clear route, and nudge toward adjacent standable cell if wedged
+    if (agent.stuckTimerSec >= 3.2) {
       blacklistTarget(agent, target.x, target.y, target.z, tick, 'Movement obstructed / stuck');
       markLastDecisionOutcome(agent, 'failed');
       agent.plan = [];
       agent.path = [];
       agent.stuckTimerSec = 0;
+
+      const ix = Math.floor(agent.x);
+      const iy = Math.round(agent.y);
+      const iz = Math.floor(agent.z);
+      if (!world.isStandable(ix, iy, iz)) {
+        // Last-resort legitimate local 1-voxel step onto nearest adjacent standable ground
+        const neighbors: Array<[number, number]> = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+        for (const [ox, oz] of neighbors) {
+          const sy = world.getSurfaceY(ix + ox, iz + oz);
+          if (Math.abs(sy - iy) <= 2 && world.isStandable(ix + ox, sy, iz + oz)) {
+            agent.x = ix + ox + 0.5;
+            agent.y = sy;
+            agent.z = iz + oz + 0.5;
+            agent.vx = 0;
+            agent.vz = 0;
+            ctx.onNavRecoveryEvent?.('safe_local_recovery');
+            break;
+          }
+        }
+      }
     }
   }
 }

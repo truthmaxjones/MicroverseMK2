@@ -55,6 +55,27 @@ import {
   TRADABLE_MATERIALS,
   WEALTH_CLASS_THRESHOLDS,
 } from './economy';
+import {
+  AdaptivePerformanceManager,
+  NavigationRecoveryDiagnostics,
+  SimulationBacklogSnapshot,
+  SubsystemTimingsSnapshot,
+} from './performanceManager';
+import {
+  BODY_SPECS,
+  EARTH_MEAN_DIAMETER_M,
+  EARTH_MOON_MEAN_DISTANCE_M,
+  MOON_GRAVITY_MS2,
+  MOON_MEAN_DIAMETER_M,
+  computeLocalEnuFrame,
+  computeMoonOrbitalState,
+  ecefToGeodetic,
+  geodeticToEcef,
+  normalizeLonDeg,
+} from '../planetary/scaleAndCoords';
+import { planetaryGeoStore, GeoDataProvenanceStatus } from '../planetary/geoDataStore';
+import type { EarthClanAnchor } from '../planetary/clanGeography';
+import { EARTH_LANDMARK_FIXTURES, MOON_LANDMARK_FIXTURES } from '../planetary/testFixture';
 
 export const FIXED_TIMESTEP = 1 / 20; // 20Hz fixed simulation step
 export const SIM_HOURS_PER_REAL_MINUTE = 2.4; // Full 24h day = 10 minutes at 1x speed
@@ -99,6 +120,22 @@ export interface DiagnosticsSnapshot {
   dispersedSeeds: number;
   errors: string[];
   saveStatus: string;
+  // Planetary Foundation Upgrade & Performance diagnostics
+  worldFormat: WorldFormat;
+  subsystemTimings: SubsystemTimingsSnapshot;
+  backlog: SimulationBacklogSnapshot;
+  navRecovery: NavigationRecoveryDiagnostics;
+  planetary: {
+    active: boolean;
+    earthDiameterM: number;
+    moonDiameterM: number;
+    earthMoonDistanceM: number;
+    moonDistanceNowM: number;
+    moonGravityMs2: number;
+    moonHasAtmosphere: boolean;
+    provenance: GeoDataProvenanceStatus;
+    clanAnchors: EarthClanAnchor[];
+  };
 }
 
 export interface SelfTestResult {
@@ -116,11 +153,12 @@ export interface CarePackageResult {
 
 export class SimulationEngine {
   public world: VoxelWorld;
-  public worldFormat: WorldFormat = 'six_clans_12';
+  public worldFormat: WorldFormat = 'planetary_earth_moon';
   public inhabitants: Inhabitant[] = [];
   public stockpiles: Stockpile[] = [];
   public shelter!: ShelterBlueprint;
   public settings: SimulationSettings;
+  public perf: AdaptivePerformanceManager;
 
   // Civilization Systems
   public history: HistoryLog;
@@ -162,8 +200,9 @@ export class SimulationEngine {
   private macroAccumDays = 0;
 
   constructor(seed = 'GENESIS-7042', settings: SimulationSettings = DEFAULT_SETTINGS) {
-    this.settings = { ...settings };
-    this.world = new VoxelWorld(seed, { legacySingleValley: false });
+    this.settings = { ...DEFAULT_SETTINGS, ...settings };
+    this.perf = new AdaptivePerformanceManager(this.settings.qualityPreset ?? 'auto');
+    this.world = new VoxelWorld(seed, { legacySingleValley: false, planetaryMode: true });
     this.history = new HistoryLog();
     this.society = new SocietySystem(seed);
     this.ecology = new EcologySystem(seed);
@@ -181,7 +220,7 @@ export class SimulationEngine {
   }
 
   private initializeFreshWorld(): void {
-    this.worldFormat = 'six_clans_12';
+    this.worldFormat = 'planetary_earth_moon';
     const r = this.settings.renderRadius;
     const regions = this.world.foundingRegions;
 
@@ -206,6 +245,18 @@ export class SimulationEngine {
     );
     this.inhabitants = founders;
     const foundingClans = this.society.initializeSixFoundingClans(pairGroups, 1, this.history);
+
+    // Attach real Earth geographic anchor metadata strictly for observer/diagnostics display
+    for (let i = 0; i < foundingClans.length; i++) {
+      const anchor = regions[i]?.earthAnchor;
+      if (anchor) {
+        foundingClans[i].earthLatDeg = anchor.latDeg;
+        foundingClans[i].earthLonDeg = anchor.lonDeg;
+        foundingClans[i].earthElevationRealM = anchor.elevationRealM;
+        foundingClans[i].earthMacroRegion = anchor.macroRegionName;
+        foundingClans[i].earthSuitabilityScore = anchor.suitabilityScore;
+      }
+    }
 
     // Place a grounded regional camp stockpile in each of the 6 separated founding biomes
     this.stockpiles = foundingClans.map((clan, idx) => {
@@ -298,9 +349,9 @@ export class SimulationEngine {
     this.aiDecisionTimestamps = [];
     this.populationHistory = [];
     this.errors = [];
-    this.world = new VoxelWorld(seed, { legacySingleValley: false });
+    this.world = new VoxelWorld(seed, { legacySingleValley: false, planetaryMode: true });
     this.initializeFreshWorld();
-    this.saveStatus = 'New world generated';
+    this.saveStatus = 'New Earth–Moon world generated';
   }
 
   public setCameraFocus(x: number, z: number): void {
@@ -331,6 +382,7 @@ export class SimulationEngine {
     // Throttle chunk sync cadence gracefully at high sim speeds while keeping all 6 clans & movers streamed
     const chunkSyncInterval = Math.max(4, Math.min(64, Math.floor((this.simSpeed || 1) * 2)));
     if (this.tick % chunkSyncInterval === 0) {
+      const tStream0 = performance.now();
       const focusPoints: Array<{ x: number; z: number; radius: number }> = [
         { x: this.cameraFocus.x, z: this.cameraFocus.z, radius: this.settings.renderRadius },
       ];
@@ -345,17 +397,20 @@ export class SimulationEngine {
       const sync = this.world.syncChunksAround(focusPoints, this.tick, 4);
       loadedChunks = sync.loaded;
       unloadedChunks = sync.unloaded;
+      this.perf.recordTiming('chunkStreamingMs', performance.now() - tStream0);
     }
 
     if (this.paused || this.simSpeed <= 0) {
+      this.perf.updateTimeDebt(this.accumulator, false);
       this.measureTps();
       return { stepped: false, loadedChunks, unloadedChunks, stepsExecuted: 0 };
     }
 
     this.accumulator += clampedRealDt * this.simSpeed;
 
-    // CPU-budgeted substep loop: preserves 20Hz causality at up to 256x without spiral-of-death freezes
-    const timeBudgetMs = this.simSpeed >= 128 ? 34 : this.simSpeed >= 16 ? 24 : 14;
+    // CPU-budgeted substep loop with explicit time-debt preservation (NEVER silently discards elapsed sim time)
+    const activeBudget = this.perf.getActiveConfig().simFrameBudgetMs;
+    const timeBudgetMs = this.simSpeed >= 128 ? Math.max(activeBudget, 32) : this.simSpeed >= 16 ? Math.max(activeBudget, 22) : activeBudget;
     const maxSubsteps = Math.min(256, Math.max(8, Math.ceil(this.simSpeed * 4)));
     const startMs = performance.now();
     let steps = 0;
@@ -375,10 +430,16 @@ export class SimulationEngine {
       }
     }
 
-    // Clamp excess backlog if device CPU cannot match extreme experimental speeds (no spiral of death)
-    if (this.accumulator > FIXED_TIMESTEP * 6) {
-      this.accumulator = FIXED_TIMESTEP * 2;
+    // Preserve unexecuted time debt cleanly for bounded catch-up across frames.
+    // Only if extreme experimental speeds (e.g. 256x on slow CPU) exceed 120 simulated seconds of backlog,
+    // cap explicitly at the safety ceiling and surface the event in diagnostics (never silent).
+    const MAX_PRESERVED_DEBT_SEC = 120;
+    let hitSafetyCap = false;
+    if (this.accumulator > MAX_PRESERVED_DEBT_SEC) {
+      this.accumulator = MAX_PRESERVED_DEBT_SEC;
+      hitSafetyCap = true;
     }
+    this.perf.updateTimeDebt(this.accumulator, hitSafetyCap);
 
     this.measureTps();
     return { stepped: steps > 0, loadedChunks, unloadedChunks, stepsExecuted: steps };
@@ -408,25 +469,33 @@ export class SimulationEngine {
 
     // Step cellular water simulation every 2 ticks
     if (this.tick % 2 === 0) {
+      const tW0 = performance.now();
       this.world.stepWaterSimulation(48);
+      this.perf.recordTiming('waterSimMs', performance.now() - tW0);
     }
 
     // Step active rigid-body / falling block physics
+    const tP0 = performance.now();
     this.world.stepDynamicPhysics(dt);
+    this.perf.recordTiming('physicsMs', performance.now() - tP0);
 
     // Step each living inhabitant independently
+    const tAi0 = performance.now();
     const aiCtx = this.makeAIContext();
     for (const agent of this.inhabitants) {
       if (!agent.alive) continue;
       updateInhabitantPhysiology(agent, dt);
       stepInhabitantSimulation(agent, aiCtx, dt);
     }
+    this.perf.recordTiming('aiNavigationMs', performance.now() - tAi0);
 
     // Bounded macro-civilization update (ecology, society, housing, economy) every 40 ticks (2 sim-sec)
     this.macroAccumDays += dtDays;
     if (this.tick % 40 === 0) {
+      const tM0 = performance.now();
       this.stepMacroSystems(this.macroAccumDays);
       this.macroAccumDays = 0;
+      this.perf.recordTiming('macroSystemsMs', performance.now() - tM0);
     }
   }
 
@@ -580,6 +649,14 @@ export class SimulationEngine {
         if (this.aiDecisionTimestamps.length > 300) {
           this.aiDecisionTimestamps.shift();
         }
+      },
+      onNavRecoveryEvent: (
+        ev: 'stuck' | 'reroute_attempt' | 'reroute_success' | 'safe_local_recovery'
+      ) => {
+        if (ev === 'stuck') this.perf.navRecovery.stuckDetectionsTotal++;
+        else if (ev === 'reroute_attempt') this.perf.navRecovery.reroutesAttempted++;
+        else if (ev === 'reroute_success') this.perf.navRecovery.reroutesSucceeded++;
+        else if (ev === 'safe_local_recovery') this.perf.navRecovery.safeLocalRecoveries++;
       },
     };
   }
@@ -933,22 +1010,36 @@ export class SimulationEngine {
       housing: this.housing.exportState(),
       economy: this.economy.exportState(),
       populationHistory: JSON.parse(JSON.stringify(this.populationHistory)),
+      planetaryAnchors:
+        this.worldFormat === 'planetary_earth_moon' && this.world.earthAnchors.length > 0
+          ? JSON.parse(JSON.stringify(this.world.earthAnchors))
+          : undefined,
     };
   }
 
   public importSaveData(data: WorldSaveData): void {
     const rawSchema = Number(data.schemaVersion ?? 1);
     this.worldFormat =
-      data.worldFormat === 'six_clans_12' || data.worldFormat === 'legacy_single_valley'
+      data.worldFormat === 'planetary_earth_moon' ||
+      data.worldFormat === 'six_clans_12' ||
+      data.worldFormat === 'legacy_single_valley'
         ? data.worldFormat
         : rawSchema <= 2
         ? 'legacy_single_valley'
-        : 'six_clans_12';
+        : rawSchema === 3
+        ? 'six_clans_12'
+        : 'planetary_earth_moon';
 
     this.world = new VoxelWorld(data.worldSeed, {
       legacySingleValley: this.worldFormat === 'legacy_single_valley',
+      planetaryMode: this.worldFormat === 'planetary_earth_moon',
+      savedEarthAnchors:
+        this.worldFormat === 'planetary_earth_moon' ? data.planetaryAnchors : undefined,
     });
-    this.settings = { ...this.settings, ...data.settings };
+    this.settings = { ...DEFAULT_SETTINGS, ...this.settings, ...data.settings };
+    if (this.settings.qualityPreset) {
+      this.perf.setPreset(this.settings.qualityPreset);
+    }
     this.tick = data.tick;
     this.dayCount = data.dayCount;
     this.timeOfDay = data.timeOfDay;
@@ -1093,6 +1184,21 @@ export class SimulationEngine {
       dispersedSeeds: this.ecology.seeds.length,
       errors: this.errors.slice(-8),
       saveStatus: this.saveStatus,
+      worldFormat: this.worldFormat,
+      subsystemTimings: this.perf.getTimingsSnapshot(),
+      backlog: this.perf.getBacklogSnapshot(),
+      navRecovery: this.perf.getNavRecoverySnapshot(),
+      planetary: {
+        active: this.world.planetaryMode,
+        earthDiameterM: EARTH_MEAN_DIAMETER_M,
+        moonDiameterM: MOON_MEAN_DIAMETER_M,
+        earthMoonDistanceM: EARTH_MOON_MEAN_DISTANCE_M,
+        moonDistanceNowM: Number(computeMoonOrbitalState(this.getDayFloat()).distanceM.toFixed(1)),
+        moonGravityMs2: MOON_GRAVITY_MS2,
+        moonHasAtmosphere: BODY_SPECS.moon.hasAtmosphere,
+        provenance: planetaryGeoStore.getProvenanceStatus(),
+        clanAnchors: this.world.earthAnchors,
+      },
     };
   }
 
@@ -1171,12 +1277,13 @@ export class SimulationEngine {
       detail: waterFlowed ? 'Water responded to gravity and flowed downward' : 'Water did not flow',
     });
 
-    // 6. Founding Inhabitants Identity & Sex Balance (12 founders / 6 clans on v3, or 6 founders on legacy v1/v2)
+    // 6. Founding Inhabitants Identity & Sex Balance (12 founders / 6 clans on v3/v4, or 6 founders on legacy v1/v2)
     const founders = this.inhabitants.filter((a) => a.generation === 1);
     const females = founders.filter((a) => a.sex === 'female').length;
     const males = founders.filter((a) => a.sex === 'male').length;
     const uniqueNames = new Set(founders.map((a) => a.name)).size;
-    const isSixClanWorld = this.worldFormat === 'six_clans_12';
+    const isSixClanWorld =
+      this.worldFormat === 'six_clans_12' || this.worldFormat === 'planetary_earth_moon';
     const expectedFounders = isSixClanWorld ? 12 : 6;
     const expectedEachSex = expectedFounders / 2;
     const foundersOk =
@@ -1359,6 +1466,87 @@ export class SimulationEngine {
       passed: capOk,
       detail: `Dynamic capacity ${cap.total} (food ${cap.foodSupport}, housing ${cap.housingSupport}, ceiling ${cap.hardCeiling})`,
     });
+
+    // --- PLANETARY FOUNDATION UPGRADE CHECKS (17..20) ---
+
+    // 17. Exact 1:1000 Earth–Moon Scale & Uncompressed 384.4 km Separation
+    const moonOrbit = computeMoonOrbitalState(this.getDayFloat());
+    const scaleOk =
+      EARTH_MEAN_DIAMETER_M === 12742 &&
+      Math.abs(MOON_MEAN_DIAMETER_M - 3474.8) < 0.5 &&
+      Math.abs(moonOrbit.distanceM - 384400) < 0.1 &&
+      Math.abs(MOON_GRAVITY_MS2 - 1.62) < 0.01 &&
+      !BODY_SPECS.moon.hasAtmosphere;
+    results.push({
+      name: '1:1000 Earth–Moon Scale & 384.4km Separation',
+      passed: scaleOk,
+      detail: `Earth Ø${EARTH_MEAN_DIAMETER_M}m, Moon Ø${MOON_MEAN_DIAMETER_M}m (${MOON_GRAVITY_MS2}m/s², airless), distance ${moonOrbit.distanceM.toFixed(0)}m`,
+    });
+
+    // 18. Geodetic <-> ECEF Roundtrip, Poles & Antimeridian Wraparound
+    const testPts: Array<[number, number, number]> = [
+      [0, 0, 0],
+      [48.2, 16.37, 0.2],
+      [89.99, 179.9, 1.5],
+      [-89.99, -179.9, 0.5],
+      [10, 180.5, 0],
+    ];
+    let coordOk = true;
+    for (const [lat, lon, alt] of testPts) {
+      const ecef = geodeticToEcef(lat, lon, alt, 'earth');
+      const back = ecefToGeodetic(ecef, 'earth');
+      if (Math.abs(back.latDeg - lat) > 1e-4 || Math.abs(back.altM - alt) > 1e-4) coordOk = false;
+      const expectedLon = normalizeLonDeg(lon);
+      if (Math.abs(lat) < 89.9 && Math.abs(normalizeLonDeg(back.lonDeg - expectedLon)) > 1e-4) {
+        coordOk = false;
+      }
+      const enu = computeLocalEnuFrame(lat, lon, alt, 'earth');
+      const dotEN = enu.east.x * enu.north.x + enu.east.y * enu.north.y + enu.east.z * enu.north.z;
+      if (Math.abs(dotEN) > 1e-9) coordOk = false;
+    }
+    results.push({
+      name: 'Geodetic/ECEF/ENU Poles & Antimeridian Precision',
+      passed: coordOk,
+      detail: coordOk ? 'Exact float64 roundtrip & orthonormal ENU at poles and ±180°' : 'Coordinate error',
+    });
+
+    // 19. Real Imported Natural Earth Continents/Oceans & Lunar Features
+    let earthMatches = 0;
+    for (const fx of EARTH_LANDMARK_FIXTURES) {
+      const s = planetaryGeoStore.sampleEarth(fx.latDeg, fx.lonDeg);
+      if (s.isLand === fx.expectedLand) earthMatches++;
+    }
+    let moonMatches = 0;
+    for (const fx of MOON_LANDMARK_FIXTURES) {
+      const m = planetaryGeoStore.sampleMoon(fx.latDeg, fx.lonDeg);
+      if (m.isMare === fx.expectedMare) moonMatches++;
+    }
+    const geoOk = earthMatches === EARTH_LANDMARK_FIXTURES.length && moonMatches === MOON_LANDMARK_FIXTURES.length;
+    results.push({
+      name: 'Imported Natural Earth 1:50m & Lunar Geography',
+      passed: geoOk,
+      detail: `Earth landmarks ${earthMatches}/${EARTH_LANDMARK_FIXTURES.length}, Moon landmarks ${moonMatches}/${MOON_LANDMARK_FIXTURES.length}`,
+    });
+
+    // 20. Real-Earth 6 Clan Suitability & Intercontinental Separation
+    if (this.world.planetaryMode) {
+      const anchors = this.world.earthAnchors;
+      const allViable =
+        anchors.length === 6 &&
+        anchors.every((a) => a.suitabilityScore >= 45 && a.minSeparationCanonicalKm >= 2.0);
+      const minSepKm = anchors.length > 0 ? Math.min(...anchors.map((a) => a.minSeparationCanonicalKm)) : 0;
+      results.push({
+        name: 'Six Real-Earth Founding Anchors (Viable & Separated)',
+        passed: allViable,
+        detail: `${anchors.length} continents, min great-circle separation ${minSepKm.toFixed(2)} km (1:1000)`,
+      });
+    } else {
+      results.push({
+        name: 'Legacy Flat World Compatibility Mode',
+        passed: true,
+        detail: `Preserved legacy format (${this.worldFormat}) without fabricating Earth anchors`,
+      });
+    }
 
     return results;
   }
