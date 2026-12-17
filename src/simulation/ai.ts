@@ -1,0 +1,1322 @@
+import {
+  MaterialId,
+  getMaterial,
+  isEdibleMaterial,
+  isFluidMaterial,
+  isSolidMaterial,
+} from './materials';
+import {
+  Inhabitant,
+  AgentGoalType,
+  KnownLocation,
+  consumeFoodFromInventory,
+  logAgentDecision,
+  markLastDecisionOutcome,
+} from './inhabitants';
+import {
+  ShelterBlueprint,
+  Stockpile,
+  addItemToInventory,
+  findFirstEdible,
+  getInventoryMassKg,
+  getItemCount,
+  getTotalEdibleCount,
+  removeItemFromInventory,
+  transferItem,
+} from './inventory';
+import { VoxelWorld, Vec3i, MAX_WATER_VOLUME } from './world';
+
+/**
+ * Clean extension point for future advanced reasoning systems (e.g. strategic/cultural planning)
+ * without calling external models during real-time simulation ticks.
+ */
+export interface ReasoningAdvisor {
+  suggestGoalBias?(agent: Inhabitant, context: AIContext): Partial<Record<AgentGoalType, number>>;
+}
+
+export interface AIContext {
+  world: VoxelWorld;
+  inhabitants: Inhabitant[];
+  stockpiles: Stockpile[];
+  shelter: ShelterBlueprint;
+  tick: number;
+  timeOfDay: number; // 0..24
+  advisor?: ReasoningAdvisor;
+  onDecision?: () => void;
+}
+
+function posKey(x: number, y: number, z: number): string {
+  return `${x},${y},${z}`;
+}
+
+function isTargetBlacklisted(agent: Inhabitant, x: number, y: number, z: number, tick: number): boolean {
+  const k = posKey(x, y, z);
+  return agent.memory.failedTargets.some((f) => f.key === k && f.expiresAtTick > tick);
+}
+
+function blacklistTarget(agent: Inhabitant, x: number, y: number, z: number, tick: number, reason: string): void {
+  const k = posKey(x, y, z);
+  agent.memory.failedTargets = agent.memory.failedTargets.filter((f) => f.expiresAtTick > tick && f.key !== k);
+  agent.memory.failedTargets.push({ key: k, expiresAtTick: tick + 260, reason });
+  if (agent.memory.failedTargets.length > 24) {
+    agent.memory.failedTargets.shift();
+  }
+}
+
+function upsertKnownLocation(list: KnownLocation[], loc: KnownLocation, maxLen = 16): void {
+  const existing = list.find((l) => l.x === loc.x && l.y === loc.y && l.z === loc.z);
+  if (existing) {
+    existing.materialId = loc.materialId;
+    existing.lastSeenTick = loc.lastSeenTick;
+    existing.confidence = Math.min(1, existing.confidence + 0.2);
+    return;
+  }
+  list.push(loc);
+  if (list.length > maxLen) {
+    list.sort((a, b) => b.lastSeenTick - a.lastSeenTick);
+    list.length = maxLen;
+  }
+}
+
+/**
+ * Environmental observation sweep around an inhabitant.
+ * Populates individual memories of food, water banks, trees, and exposed stone.
+ */
+export function observeEnvironment(agent: Inhabitant, ctx: AIContext, radius = 13): void {
+  const { world, tick } = ctx;
+  const ax = Math.floor(agent.x);
+  const az = Math.floor(agent.z);
+
+  // Sample grid around agent (step 1 near, step 2 further out for speed)
+  for (let dz = -radius; dz <= radius; dz++) {
+    for (let dx = -radius; dx <= radius; dx++) {
+      if (dx * dx + dz * dz > radius * radius) continue;
+      if (Math.abs(dx) > 6 && (dx & 1) !== 0) continue;
+      if (Math.abs(dz) > 6 && (dz & 1) !== 0) continue;
+
+      const wx = ax + dx;
+      const wz = az + dz;
+
+      // Scan vertical band around surface
+      const surfY = world.getSurfaceY(wx, wz);
+      for (let dy = -2; dy <= 3; dy++) {
+        const wy = surfY + dy;
+        const mat = world.getVoxel(wx, wy, wz);
+        if (mat === MaterialId.AIR) continue;
+
+        if (mat === MaterialId.BERRY_BUSH || mat === MaterialId.WILD_PLANT) {
+          upsertKnownLocation(agent.memory.foodSites, {
+            x: wx,
+            y: wy,
+            z: wz,
+            materialId: mat,
+            lastSeenTick: tick,
+            confidence: 1,
+          });
+        } else if (mat === MaterialId.WOOD) {
+          // Record reachable lower trunk blocks
+          if (wy <= surfY + 2) {
+            upsertKnownLocation(agent.memory.woodSites, {
+              x: wx,
+              y: wy,
+              z: wz,
+              materialId: mat,
+              lastSeenTick: tick,
+              confidence: 1,
+            });
+          }
+        } else if (
+          (mat === MaterialId.RAW_STONE || mat === MaterialId.STONE || mat === MaterialId.IRON_ORE || mat === MaterialId.COPPER_ORE || mat === MaterialId.COAL) &&
+          wy >= surfY - 1
+        ) {
+          // Ensure exposed (has air adjacent)
+          if (
+            world.getVoxel(wx, wy + 1, wz) === MaterialId.AIR ||
+            world.getVoxel(wx + 1, wy, wz) === MaterialId.AIR ||
+            world.getVoxel(wx - 1, wy, wz) === MaterialId.AIR
+          ) {
+            upsertKnownLocation(agent.memory.stoneSites, {
+              x: wx,
+              y: wy,
+              z: wz,
+              materialId: mat,
+              lastSeenTick: tick,
+              confidence: 1,
+            });
+          }
+        }
+      }
+
+      // Check standable shoreline adjacent to drinkable water
+      if (world.isStandable(wx, surfY, wz) && world.hasAdjacentWater(wx, surfY, wz)) {
+        upsertKnownLocation(agent.memory.waterSites, {
+          x: wx,
+          y: surfY,
+          z: wz,
+          materialId: MaterialId.WATER,
+          lastSeenTick: tick,
+          confidence: 1,
+        });
+      }
+    }
+  }
+
+  // Prune depleted sites from memory if nearby
+  const pruneIfDepleted = (list: KnownLocation[], validCheck: (loc: KnownLocation) => boolean) => {
+    for (let i = list.length - 1; i >= 0; i--) {
+      const l = list[i];
+      const dist = Math.hypot(l.x - agent.x, l.z - agent.z);
+      if (dist < 10 && !validCheck(l)) {
+        list.splice(i, 1);
+      }
+    }
+  };
+
+  pruneIfDepleted(agent.memory.foodSites, (l) => {
+    const m = world.getVoxel(l.x, l.y, l.z);
+    return m === MaterialId.BERRY_BUSH || m === MaterialId.WILD_PLANT;
+  });
+  pruneIfDepleted(agent.memory.woodSites, (l) => world.getVoxel(l.x, l.y, l.z) === MaterialId.WOOD);
+  pruneIfDepleted(agent.memory.stoneSites, (l) => {
+    const m = world.getVoxel(l.x, l.y, l.z);
+    return m === MaterialId.RAW_STONE || m === MaterialId.STONE || m === MaterialId.IRON_ORE || m === MaterialId.COPPER_ORE || m === MaterialId.COAL;
+  });
+  pruneIfDepleted(agent.memory.waterSites, (l) => Boolean(world.hasAdjacentWater(l.x, l.y, l.z)));
+}
+
+/**
+ * Bounded 3D grid A* pathfinder across voxel terrain.
+ * Supports stepping up/down 1 voxel elevation and avoids deep water & solid obstacles.
+ */
+export function findVoxelPath(
+  world: VoxelWorld,
+  start: Vec3i,
+  goal: Vec3i,
+  reachRadius = 1,
+  maxExpansions = 320
+): Vec3i[] | null {
+  const startNode: Vec3i = { x: start.x, y: start.y, z: start.z };
+
+  // Snap start Y to standable if slightly off
+  if (!world.isStandable(startNode.x, startNode.y, startNode.z)) {
+    for (let dy = -2; dy <= 2; dy++) {
+      if (world.isStandable(startNode.x, startNode.y + dy, startNode.z)) {
+        startNode.y += dy;
+        break;
+      }
+    }
+  }
+
+  interface Node {
+    x: number;
+    y: number;
+    z: number;
+    g: number;
+    f: number;
+    parent: Node | null;
+  }
+
+  const h = (x: number, y: number, z: number) =>
+    Math.abs(x - goal.x) + Math.abs(z - goal.z) + Math.abs(y - goal.y) * 1.3;
+
+  const open: Node[] = [{ ...startNode, g: 0, f: h(startNode.x, startNode.y, startNode.z), parent: null }];
+  const gScores = new Map<string, number>();
+  const closed = new Set<string>();
+  gScores.set(posKey(startNode.x, startNode.y, startNode.z), 0);
+
+  let bestNode = open[0];
+  let bestH = h(startNode.x, startNode.y, startNode.z);
+
+  const dirs: Array<[number, number]> = [
+    [1, 0], [-1, 0], [0, 1], [0, -1],
+    [1, 1], [1, -1], [-1, 1], [-1, -1],
+  ];
+
+  let expansions = 0;
+
+  while (open.length > 0 && expansions < maxExpansions) {
+    // Pop lowest f
+    let bestIdx = 0;
+    for (let i = 1; i < open.length; i++) {
+      if (open[i].f < open[bestIdx].f) bestIdx = i;
+    }
+    const cur = open[bestIdx];
+    open[bestIdx] = open[open.length - 1];
+    open.pop();
+
+    const cKey = posKey(cur.x, cur.y, cur.z);
+    if (closed.has(cKey)) continue;
+    closed.add(cKey);
+    expansions++;
+
+    const distToGoal = Math.hypot(cur.x - goal.x, cur.z - goal.z);
+    const dyGoal = Math.abs(cur.y - goal.y);
+    if (distToGoal <= reachRadius + 0.35 && dyGoal <= 2) {
+      return reconstructPath(cur);
+    }
+
+    const curH = h(cur.x, cur.y, cur.z);
+    if (curH < bestH) {
+      bestH = curH;
+      bestNode = cur;
+    }
+
+    for (const [dx, dz] of dirs) {
+      const nx = cur.x + dx;
+      const nz = cur.z + dz;
+
+      // Prevent diagonal corner cutting through solid blocks
+      if (dx !== 0 && dz !== 0) {
+        if (
+          isSolidMaterial(world.getVoxel(cur.x + dx, cur.y, cur.z)) ||
+          isSolidMaterial(world.getVoxel(cur.x, cur.y, cur.z + dz))
+        ) {
+          continue;
+        }
+      }
+
+      // Try same level, step up +1, step down -1, drop -2
+      for (const dy of [0, 1, -1, -2]) {
+        const ny = cur.y + dy;
+        if (!world.isStandable(nx, ny, nz)) continue;
+        // When stepping up, ensure headroom above current cell
+        if (dy > 0 && isSolidMaterial(world.getVoxel(cur.x, cur.y + 2, cur.z))) continue;
+
+        const nKey = posKey(nx, ny, nz);
+        if (closed.has(nKey)) continue;
+
+        const stepCost = (dx !== 0 && dz !== 0 ? 1.414 : 1.0) + Math.abs(dy) * 0.45;
+        const ng = cur.g + stepCost;
+        const prevG = gScores.get(nKey);
+        if (prevG === undefined || ng < prevG) {
+          gScores.set(nKey, ng);
+          open.push({
+            x: nx,
+            y: ny,
+            z: nz,
+            g: ng,
+            f: ng + h(nx, ny, nz),
+            parent: cur,
+          });
+        }
+        break; // found valid elevation for (nx, nz)
+      }
+    }
+  }
+
+  // If we made meaningful progress toward goal, return partial path
+  if (bestNode !== open[0] && bestH < h(startNode.x, startNode.y, startNode.z) - 1.5) {
+    return reconstructPath(bestNode);
+  }
+  return null;
+}
+
+function reconstructPath(node: { x: number; y: number; z: number; parent: any }): Vec3i[] {
+  const path: Vec3i[] = [];
+  let cur: any = node;
+  while (cur) {
+    path.push({ x: cur.x, y: cur.y, z: cur.z });
+    cur = cur.parent;
+  }
+  path.reverse();
+  if (path.length > 0) path.shift(); // skip current tile
+  return path;
+}
+
+function findNearestKnown(
+  agent: Inhabitant,
+  list: KnownLocation[],
+  tick: number
+): KnownLocation | null {
+  let best: KnownLocation | null = null;
+  let bestDist = Infinity;
+  for (const l of list) {
+    if (isTargetBlacklisted(agent, l.x, l.y, l.z, tick)) continue;
+    const d = Math.hypot(l.x - agent.x, l.z - agent.z);
+    if (d < bestDist) {
+      bestDist = d;
+      best = l;
+    }
+  }
+  return best;
+}
+
+function getPrimaryStockpile(ctx: AIContext): Stockpile | null {
+  return ctx.stockpiles[0] ?? null;
+}
+
+function getLearnedBias(agent: Inhabitant, goal: AgentGoalType): number {
+  let s = 0;
+  let f = 0;
+  for (const [key, stat] of Object.entries(agent.memory.actionSuccessCounts)) {
+    if (key.startsWith(`${goal}:`)) {
+      s += stat.success;
+      f += stat.fail;
+    }
+  }
+  if (s + f === 0) return 0;
+  return ((s - f * 1.2) / (s + f + 3)) * 12;
+}
+
+/**
+ * Evaluates utility of candidate goals and constructs a concrete multi-step ActionPlan.
+ */
+export function selectGoalAndPlan(agent: Inhabitant, ctx: AIContext): void {
+  if (!agent.alive) return;
+  observeEnvironment(agent, ctx, 14);
+  ctx.onDecision?.();
+
+  const { world, tick, timeOfDay, shelter } = ctx;
+  const stockpile = getPrimaryStockpile(ctx);
+  const isNight = timeOfDay < 5.5 || timeOfDay >= 20.5;
+
+  const carriedFood = getTotalEdibleCount(agent.inventory);
+  const carriedWood = getItemCount(agent.inventory, MaterialId.WOOD);
+  const carriedStone = getItemCount(agent.inventory, MaterialId.RAW_STONE);
+  const carriedMass = getInventoryMassKg(agent.inventory);
+  const carryRatio = carriedMass / Math.max(1, agent.inventory.maxCapacityKg);
+
+  const stockFood = stockpile ? getTotalEdibleCount(stockpile.inventory) : 0;
+  const stockWood = stockpile ? getItemCount(stockpile.inventory, MaterialId.WOOD) : 0;
+  const stockStone = stockpile ? getItemCount(stockpile.inventory, MaterialId.RAW_STONE) : 0;
+
+  // Immediate environmental danger check (standing submerged in deep water)
+  const feetMat = world.getVoxel(Math.floor(agent.x), Math.floor(agent.y), Math.floor(agent.z));
+  const headMat = world.getVoxel(Math.floor(agent.x), Math.floor(agent.y + 1), Math.floor(agent.z));
+  if (isFluidMaterial(headMat) || (isFluidMaterial(feetMat) && world.getWaterLevel(Math.floor(agent.x), Math.floor(agent.y), Math.floor(agent.z)) >= 6)) {
+    const safeSpot = findNearestDryGround(world, Math.floor(agent.x), Math.floor(agent.z));
+    if (safeSpot) {
+      agent.currentGoal = 'ESCAPE_DANGER';
+      agent.goalReason = 'Moving out of deep water to dry ground';
+      agent.plan = [{ type: 'MOVE', targetPos: safeSpot }];
+      agent.path = [];
+      logAgentDecision(agent, tick, 'ESCAPE_DANGER', 'MOVE', agent.goalReason);
+      return;
+    }
+  }
+
+  // Score candidate goals using utility curves + personality + learned biases
+  const scores: Record<AgentGoalType, number> = {
+    ESCAPE_DANGER: 0,
+    SATISFY_THIRST:
+      agent.hydration < 25
+        ? 115 + (25 - agent.hydration) * 2
+        : agent.hydration < 52
+        ? 45 + (52 - agent.hydration) * 1.8
+        : 0,
+    SATISFY_HUNGER:
+      agent.hunger > 75
+        ? 110 + (agent.hunger - 75) * 2
+        : agent.hunger > 46
+        ? 42 + (agent.hunger - 46) * 1.6
+        : 0,
+    REST_RECOVER:
+      agent.energy < 22
+        ? 92 + (22 - agent.energy) * 1.8
+        : isNight && agent.energy < 78
+        ? 48 + (78 - agent.energy) * 0.5
+        : agent.energy < 42
+        ? 36
+        : 0,
+    DEPOSIT_RESOURCES:
+      stockpile && (carryRatio > 0.55 || carriedWood >= 4 || carriedStone >= 3 || carriedFood >= 5)
+        ? 46 + carryRatio * 34 + agent.personality.diligence * 12
+        : 0,
+    BUILD_SHELTER: (() => {
+      const nextBlock = findNextBuildableShelterBlock(shelter, world);
+      if (!nextBlock) return 0;
+      const neededMat = nextBlock.costMaterialId;
+      const haveIt =
+        getItemCount(agent.inventory, neededMat) > 0 ||
+        (stockpile ? getItemCount(stockpile.inventory, neededMat) > 0 : false);
+      if (!haveIt) return 0;
+      return 38 + agent.personality.diligence * 20 + agent.skills.building * 4;
+    })(),
+    GATHER_FOOD:
+      (stockFood < 12 ? 32 : 14) +
+      (carriedFood === 0 ? 12 : 0) +
+      agent.personality.curiosity * 10 +
+      getLearnedBias(agent, 'GATHER_FOOD'),
+    GATHER_WOOD:
+      (stockWood < 14 ? 30 : 12) +
+      agent.personality.diligence * 14 +
+      (agent.body.strength > 45 ? 8 : 0) +
+      getLearnedBias(agent, 'GATHER_WOOD'),
+    GATHER_STONE:
+      (stockStone < 10 ? 27 : 10) +
+      agent.personality.diligence * 12 +
+      (agent.body.strength > 48 ? 10 : 0) +
+      getLearnedBias(agent, 'GATHER_STONE'),
+    SHARE_KNOWLEDGE: (() => {
+      const lastSocial = agent.decisions.find((d) => d.goal === 'SHARE_KNOWLEDGE');
+      if (lastSocial && tick - lastSocial.tick < 500) return 0;
+      const peer = findNearbyPeer(agent, ctx.inhabitants, 6.5);
+      if (!peer || agent.memory.foodSites.length + agent.memory.waterSites.length === 0) return 0;
+      return 16 + agent.personality.sociability * 18;
+    })(),
+    EXPLORE_TERRAIN: 16 + agent.personality.curiosity * 18 + agent.personality.boldness * 10,
+  };
+
+  // Optional future reasoning advisor bias
+  if (ctx.advisor?.suggestGoalBias) {
+    const bias = ctx.advisor.suggestGoalBias(agent, ctx);
+    for (const [g, val] of Object.entries(bias)) {
+      if (val !== undefined) scores[g as AgentGoalType] += val;
+    }
+  }
+
+  // Sort candidate goals by highest utility
+  const ranked = (Object.keys(scores) as AgentGoalType[])
+    .filter((g) => scores[g] > 0)
+    .sort((a, b) => scores[b] - scores[a]);
+
+  for (const goal of ranked) {
+    const built = buildPlanForGoal(agent, goal, ctx);
+    if (built) {
+      agent.currentGoal = goal;
+      agent.goalReason = built.reason;
+      agent.plan = built.steps;
+      agent.path = [];
+      agent.stuckTimerSec = 0;
+      const firstAction = built.steps[0]?.type ?? 'IDLE';
+      agent.currentAction = firstAction;
+      logAgentDecision(agent, tick, goal, firstAction, built.reason);
+      return;
+    }
+  }
+
+  // Safe fallback: short local exploration
+  const exploreDest = pickExplorationPoint(agent, world, tick);
+  agent.currentGoal = 'EXPLORE_TERRAIN';
+  agent.goalReason = 'Exploring nearby terrain for new resources';
+  agent.plan = [{ type: 'MOVE', targetPos: exploreDest }];
+  agent.path = [];
+  agent.currentAction = 'MOVE';
+  logAgentDecision(agent, tick, 'EXPLORE_TERRAIN', 'MOVE', agent.goalReason);
+}
+
+function buildPlanForGoal(
+  agent: Inhabitant,
+  goal: AgentGoalType,
+  ctx: AIContext
+): { reason: string; steps: Inhabitant['plan'] } | null {
+  const { world, tick, shelter } = ctx;
+  const stockpile = getPrimaryStockpile(ctx);
+
+  if (goal === 'SATISFY_HUNGER') {
+    const edible = findFirstEdible(agent.inventory);
+    if (edible) {
+      return {
+        reason: `Eating ${getMaterial(edible.materialId).name} from inventory`,
+        steps: [{ type: 'EAT', targetMaterialId: edible.materialId, durationSec: 1.5 }],
+      };
+    }
+    if (stockpile) {
+      const stockEdible = findFirstEdible(stockpile.inventory);
+      if (stockEdible) {
+        return {
+          reason: `Fetching ${getMaterial(stockEdible.materialId).name} from stockpile`,
+          steps: [
+            { type: 'MOVE', targetPos: stockpile.position },
+            { type: 'WITHDRAW', targetPos: stockpile.position, targetMaterialId: stockEdible.materialId },
+            { type: 'EAT', targetMaterialId: stockEdible.materialId, durationSec: 1.5 },
+          ],
+        };
+      }
+    }
+    const foodSite = findNearestKnown(agent, agent.memory.foodSites, tick);
+    if (foodSite) {
+      return {
+        reason: `Foraging ${getMaterial(foodSite.materialId).name} at (${foodSite.x}, ${foodSite.z})`,
+        steps: [
+          { type: 'MOVE', targetPos: { x: foodSite.x, y: foodSite.y, z: foodSite.z } },
+          {
+            type: 'HARVEST',
+            targetPos: { x: foodSite.x, y: foodSite.y, z: foodSite.z },
+            targetMaterialId: foodSite.materialId,
+            durationSec: getMaterial(foodSite.materialId).harvest?.harvestTimeSec ?? 1.2,
+          },
+          { type: 'EAT', durationSec: 1.5 },
+        ],
+      };
+    }
+    // Search wider if hungry and no food in memory
+    observeEnvironment(agent, ctx, 20);
+    const wideFood = findNearestKnown(agent, agent.memory.foodSites, tick);
+    if (wideFood) {
+      return {
+        reason: `Traveling to distant food at (${wideFood.x}, ${wideFood.z})`,
+        steps: [
+          { type: 'MOVE', targetPos: { x: wideFood.x, y: wideFood.y, z: wideFood.z } },
+          {
+            type: 'HARVEST',
+            targetPos: { x: wideFood.x, y: wideFood.y, z: wideFood.z },
+            targetMaterialId: wideFood.materialId,
+            durationSec: 1.2,
+          },
+          { type: 'EAT', durationSec: 1.5 },
+        ],
+      };
+    }
+    return null;
+  }
+
+  if (goal === 'SATISFY_THIRST') {
+    let waterSite = findNearestKnown(agent, agent.memory.waterSites, tick);
+    if (!waterSite) {
+      observeEnvironment(agent, ctx, 24);
+      waterSite = findNearestKnown(agent, agent.memory.waterSites, tick);
+    }
+    if (waterSite) {
+      return {
+        reason: `Drinking fresh water at riverbank (${waterSite.x}, ${waterSite.z})`,
+        steps: [
+          { type: 'MOVE', targetPos: { x: waterSite.x, y: waterSite.y, z: waterSite.z } },
+          { type: 'DRINK', targetPos: { x: waterSite.x, y: waterSite.y, z: waterSite.z }, durationSec: 1.8 },
+        ],
+      };
+    }
+    return null;
+  }
+
+  if (goal === 'REST_RECOVER') {
+    const restSpot = {
+      x: shelter.origin.x + 2,
+      y: shelter.origin.y,
+      z: shelter.origin.z + 2,
+    };
+    const distToCamp = Math.hypot(agent.x - restSpot.x, agent.z - restSpot.z);
+    if (distToCamp > 3.5 && world.isStandable(restSpot.x, restSpot.y, restSpot.z)) {
+      return {
+        reason: 'Returning to shelter camp to rest and recover energy',
+        steps: [
+          { type: 'MOVE', targetPos: restSpot },
+          { type: 'REST', durationSec: 6.0 },
+        ],
+      };
+    }
+    return {
+      reason: 'Resting to restore energy and stamina',
+      steps: [{ type: 'REST', durationSec: 5.5 }],
+    };
+  }
+
+  if (goal === 'DEPOSIT_RESOURCES' && stockpile) {
+    return {
+      reason: 'Storing gathered materials in the settlement stockpile',
+      steps: [
+        { type: 'MOVE', targetPos: stockpile.position },
+        { type: 'DEPOSIT', targetPos: stockpile.position, durationSec: 1.0 },
+      ],
+    };
+  }
+
+  if (goal === 'BUILD_SHELTER') {
+    const nextIdx = shelter.blocks.findIndex(
+      (b) => !b.built && world.getVoxel(b.x, b.y, b.z) !== b.materialId
+    );
+    if (nextIdx === -1) return null;
+    const block = shelter.blocks[nextIdx];
+    const hasMat = getItemCount(agent.inventory, block.costMaterialId) > 0;
+    if (hasMat) {
+      return {
+        reason: `Building ${getMaterial(block.materialId).name} for ${shelter.name}`,
+        steps: [
+          { type: 'MOVE', targetPos: { x: block.x, y: Math.max(shelter.origin.y, block.y - 1), z: block.z } },
+          {
+            type: 'BUILD',
+            targetPos: { x: block.x, y: block.y, z: block.z },
+            targetMaterialId: block.materialId,
+            blueprintIndex: nextIdx,
+            durationSec: 1.8,
+          },
+        ],
+      };
+    }
+    if (stockpile && getItemCount(stockpile.inventory, block.costMaterialId) > 0) {
+      return {
+        reason: `Withdrawing ${getMaterial(block.costMaterialId).name} to construct shelter`,
+        steps: [
+          { type: 'MOVE', targetPos: stockpile.position },
+          { type: 'WITHDRAW', targetPos: stockpile.position, targetMaterialId: block.costMaterialId },
+          { type: 'MOVE', targetPos: { x: block.x, y: Math.max(shelter.origin.y, block.y - 1), z: block.z } },
+          {
+            type: 'BUILD',
+            targetPos: { x: block.x, y: block.y, z: block.z },
+            targetMaterialId: block.materialId,
+            blueprintIndex: nextIdx,
+            durationSec: 1.8,
+          },
+        ],
+      };
+    }
+    return null;
+  }
+
+  if (goal === 'GATHER_FOOD') {
+    const site = findNearestKnown(agent, agent.memory.foodSites, tick);
+    if (!site) return null;
+    return {
+      reason: `Harvesting ${getMaterial(site.materialId).name} for provisions`,
+      steps: [
+        { type: 'MOVE', targetPos: { x: site.x, y: site.y, z: site.z } },
+        {
+          type: 'HARVEST',
+          targetPos: { x: site.x, y: site.y, z: site.z },
+          targetMaterialId: site.materialId,
+          durationSec: getMaterial(site.materialId).harvest?.harvestTimeSec ?? 1.2,
+        },
+      ],
+    };
+  }
+
+  if (goal === 'GATHER_WOOD') {
+    const site = findNearestKnown(agent, agent.memory.woodSites, tick);
+    if (!site) return null;
+    return {
+      reason: `Felling hardwood timber at (${site.x}, ${site.z})`,
+      steps: [
+        { type: 'MOVE', targetPos: { x: site.x, y: site.y, z: site.z } },
+        {
+          type: 'HARVEST',
+          targetPos: { x: site.x, y: site.y, z: site.z },
+          targetMaterialId: MaterialId.WOOD,
+          durationSec: getMaterial(MaterialId.WOOD).harvest?.harvestTimeSec ?? 2.0,
+        },
+      ],
+    };
+  }
+
+  if (goal === 'GATHER_STONE') {
+    const site = findNearestKnown(agent, agent.memory.stoneSites, tick);
+    if (!site) return null;
+    return {
+      reason: `Quarrying ${getMaterial(site.materialId).name} at (${site.x}, ${site.z})`,
+      steps: [
+        { type: 'MOVE', targetPos: { x: site.x, y: site.y, z: site.z } },
+        {
+          type: 'HARVEST',
+          targetPos: { x: site.x, y: site.y, z: site.z },
+          targetMaterialId: site.materialId,
+          durationSec: getMaterial(site.materialId).harvest?.harvestTimeSec ?? 2.4,
+        },
+      ],
+    };
+  }
+
+  if (goal === 'SHARE_KNOWLEDGE') {
+    const peer = findNearbyPeer(agent, ctx.inhabitants, 7);
+    if (!peer) return null;
+    return {
+      reason: `Sharing resource discoveries with ${peer.name}`,
+      steps: [{ type: 'SOCIALIZE', targetAgentId: peer.id, durationSec: 1.6 }],
+    };
+  }
+
+  if (goal === 'EXPLORE_TERRAIN') {
+    const dest = pickExplorationPoint(agent, world, tick);
+    return {
+      reason: `Scouting terrain toward (${dest.x}, ${dest.z})`,
+      steps: [{ type: 'MOVE', targetPos: dest }],
+    };
+  }
+
+  return null;
+}
+
+/**
+ * Executes the inhabitant's active plan step and kinematics for one fixed timestep `dt`.
+ */
+export function stepInhabitantSimulation(agent: Inhabitant, ctx: AIContext, dt: number): void {
+  if (!agent.alive) return;
+
+  const { world, tick } = ctx;
+
+  // Pick up any nearby loose dropped collectible objects automatically
+  for (let i = world.dynamicObjects.length - 1; i >= 0; i--) {
+    const obj = world.dynamicObjects[i];
+    if (obj.isFallingBlock || obj.ageSec < 0.4) continue;
+    const dist = Math.hypot(obj.x - agent.x, obj.z - agent.z);
+    if (dist < 1.35 && Math.abs(obj.y - agent.y) < 1.8) {
+      const added = addItemToInventory(agent.inventory, obj.materialId, obj.quantity, 1.0);
+      if (added > 0) {
+        obj.quantity -= added;
+        if (obj.quantity <= 0) {
+          world.dynamicObjects.splice(i, 1);
+        }
+      }
+    }
+  }
+
+  // Re-evaluate high-urgency survival interrupts even mid-plan
+  const criticalThirst = agent.hydration < 22 && agent.currentGoal !== 'SATISFY_THIRST';
+  const criticalHunger = agent.hunger > 80 && agent.currentGoal !== 'SATISFY_HUNGER';
+  if (criticalThirst || criticalHunger) {
+    agent.plan = [];
+    agent.path = [];
+    selectGoalAndPlan(agent, ctx);
+  } else if (agent.plan.length === 0 && tick >= agent.nextDecisionTick) {
+    selectGoalAndPlan(agent, ctx);
+    agent.nextDecisionTick = tick + 8 + (agent.id.charCodeAt(agent.id.length - 1) % 6);
+  }
+
+  const step = agent.plan[0];
+  if (!step) {
+    agent.currentAction = 'IDLE';
+    agent.heldMaterialId = null;
+    applyCharacterGravityAndCollision(agent, world, dt);
+    return;
+  }
+
+  agent.currentAction = step.type;
+  agent.targetPos = step.targetPos ?? null;
+
+  switch (step.type) {
+    case 'MOVE':
+      executeMoveStep(agent, step, ctx, dt);
+      break;
+    case 'HARVEST':
+      executeHarvestStep(agent, step, ctx, dt);
+      break;
+    case 'EAT':
+      executeEatStep(agent, step, dt);
+      break;
+    case 'DRINK':
+      executeDrinkStep(agent, step, ctx, dt);
+      break;
+    case 'REST':
+      executeRestStep(agent, step, dt);
+      break;
+    case 'DEPOSIT':
+      executeDepositStep(agent, step, ctx, dt);
+      break;
+    case 'WITHDRAW':
+      executeWithdrawStep(agent, step, ctx);
+      break;
+    case 'BUILD':
+      executeBuildStep(agent, step, ctx, dt);
+      break;
+    case 'SOCIALIZE':
+      executeSocializeStep(agent, step, ctx, dt);
+      break;
+    default:
+      agent.plan.shift();
+      break;
+  }
+
+  applyCharacterGravityAndCollision(agent, world, dt);
+  agent.animPhase += dt * (agent.currentAction === 'MOVE' ? 7.5 : 3.2);
+}
+
+function executeMoveStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx: AIContext, dt: number): void {
+  const { world, tick } = ctx;
+  const target = step.targetPos;
+  if (!target) {
+    agent.plan.shift();
+    return;
+  }
+
+  const distToTarget = Math.hypot(target.x + 0.5 - agent.x, target.z + 0.5 - agent.z);
+  const nextStepType = agent.plan[1]?.type;
+  const reachDist = nextStepType === 'DRINK' ? 1.05 : agent.plan.length > 1 ? 1.95 : 1.15;
+
+  if (distToTarget <= reachDist && Math.abs(target.y - agent.y) <= 2.6) {
+    agent.vx = 0;
+    agent.vz = 0;
+    agent.path = [];
+    agent.plan.shift();
+    agent.skills.navigation = Number(Math.min(5, agent.skills.navigation + 0.005).toFixed(3));
+    if (agent.plan.length === 0) markLastDecisionOutcome(agent, 'success');
+    return;
+  }
+
+  // Compute A* path if needed (reachRadius strictly <= reachDist so empty path never deadlocks)
+  if (agent.path.length === 0) {
+    const startCell: Vec3i = {
+      x: Math.floor(agent.x),
+      y: Math.round(agent.y),
+      z: Math.floor(agent.z),
+    };
+    const pathReach = nextStepType === 'DRINK' ? 0 : agent.plan.length > 1 ? 1 : 0;
+    const path = findVoxelPath(world, startCell, target, pathReach);
+    if (!path || path.length === 0) {
+      blacklistTarget(agent, target.x, target.y, target.z, tick, 'Unreachable by pathfinder');
+      markLastDecisionOutcome(agent, 'failed');
+      agent.plan = [];
+      agent.path = [];
+      return;
+    }
+    agent.path = path;
+  }
+
+  // Follow next waypoint
+  const wp = agent.path[0];
+  const wx = wp.x + 0.5;
+  const wz = wp.z + 0.5;
+  const dx = wx - agent.x;
+  const dz = wz - agent.z;
+  const distWp = Math.hypot(dx, dz);
+
+  if (distWp < 0.28) {
+    agent.path.shift();
+    return;
+  }
+
+  // Movement speed affected by carrying load, stamina, and navigation skill
+  const loadRatio = getInventoryMassKg(agent.inventory) / Math.max(1, agent.inventory.maxCapacityKg);
+  const baseSpeed = 2.65 * (1 - loadRatio * 0.22) * (0.72 + (agent.stamina / 100) * 0.28);
+  const speed = Math.max(1.2, baseSpeed);
+
+  const nx = dx / distWp;
+  const nz = dz / distWp;
+  agent.vx = nx * speed;
+  agent.vz = nz * speed;
+  agent.yaw = Math.atan2(nx, nz);
+
+  // Step up 1 block smoothly when waypoint is higher
+  if (wp.y > agent.y + 0.15 && agent.grounded) {
+    agent.y = Math.min(wp.y, agent.y + 4.5 * dt);
+    agent.vy = 0;
+  }
+
+  // Stuck detection: ensure agents never stay permanently stuck
+  const moved = Math.hypot(
+    agent.x - agent.lastProgressPos.x,
+    agent.z - agent.lastProgressPos.z
+  );
+  if (moved > 0.35) {
+    agent.lastProgressPos = { x: agent.x, y: agent.y, z: agent.z };
+    agent.stuckTimerSec = 0;
+  } else {
+    agent.stuckTimerSec += dt;
+    if (agent.stuckTimerSec > 3.2) {
+      blacklistTarget(agent, target.x, target.y, target.z, tick, 'Movement obstructed / stuck');
+      markLastDecisionOutcome(agent, 'failed');
+      agent.plan = [];
+      agent.path = [];
+      agent.stuckTimerSec = 0;
+    }
+  }
+}
+
+function executeHarvestStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx: AIContext, dt: number): void {
+  const { world, tick } = ctx;
+  const target = step.targetPos;
+  if (!target) {
+    agent.plan.shift();
+    return;
+  }
+
+  const currentMat = world.getVoxel(target.x, target.y, target.z);
+  const matDef = getMaterial(currentMat);
+  if (currentMat === MaterialId.AIR || !matDef.behavior.harvestable || !matDef.harvest) {
+    // Resource already harvested by another agent or removed! Reconsider plan cleanly.
+    markLastDecisionOutcome(agent, 'failed');
+    agent.plan = [];
+    agent.heldMaterialId = null;
+    return;
+  }
+
+  // Face the resource block
+  agent.vx = 0;
+  agent.vz = 0;
+  agent.yaw = Math.atan2(target.x + 0.5 - agent.x, target.z + 0.5 - agent.z);
+  agent.heldMaterialId = currentMat;
+
+  const skillBonus =
+    currentMat === MaterialId.WOOD
+      ? agent.skills.woodcutting
+      : currentMat === MaterialId.BERRY_BUSH || currentMat === MaterialId.WILD_PLANT
+      ? agent.skills.foraging
+      : agent.skills.mining;
+
+  const duration = (step.durationSec ?? matDef.harvest.harvestTimeSec) / (agent.body.workOutputMultiplier * (0.7 + skillBonus * 0.3));
+  step.progressSec = (step.progressSec ?? 0) + dt;
+
+  if (step.progressSec >= Math.max(0.5, duration)) {
+    const harvest = matDef.harvest;
+    // Actually remove resource from voxel world BEFORE adding to inventory (zero duplication!)
+    world.setVoxel(target.x, target.y, target.z, harvest.depleteToMaterialId, true, 0);
+
+    const added = addItemToInventory(agent.inventory, harvest.dropMaterialId, harvest.dropQty, 1.0);
+    const leftover = harvest.dropQty - added;
+    if (leftover > 0) {
+      // Drop any excess that didn't fit in inventory into the physical world
+      world.spawnDynamicObject(
+        harvest.dropMaterialId,
+        leftover,
+        target.x + 0.5,
+        target.y + 0.6,
+        target.z + 0.5,
+        false,
+        (Math.random() - 0.5) * 1.2,
+        1.8,
+        (Math.random() - 0.5) * 1.2
+      );
+    }
+
+    if (harvest.secondaryDropId && harvest.secondaryDropChance && Math.random() < harvest.secondaryDropChance) {
+      addItemToInventory(agent.inventory, harvest.secondaryDropId, 1, 1.0);
+    }
+
+    // Skill gain + observational learning by nearby agents
+    if (currentMat === MaterialId.WOOD) agent.skills.woodcutting = Number(Math.min(5, agent.skills.woodcutting + 0.04).toFixed(3));
+    else if (currentMat === MaterialId.BERRY_BUSH || currentMat === MaterialId.WILD_PLANT) agent.skills.foraging = Number(Math.min(5, agent.skills.foraging + 0.04).toFixed(3));
+    else agent.skills.mining = Number(Math.min(5, agent.skills.mining + 0.04).toFixed(3));
+
+    agent.memory.discoveriesCount += 1;
+    broadcastObservationalLearning(agent, currentMat, ctx);
+    agent.heldMaterialId = null;
+    agent.plan.shift();
+    if (agent.plan.length === 0) markLastDecisionOutcome(agent, 'success');
+    // Remove depleted site from own memory immediately
+    agent.memory.foodSites = agent.memory.foodSites.filter((l) => !(l.x === target.x && l.y === target.y && l.z === target.z));
+    agent.memory.woodSites = agent.memory.woodSites.filter((l) => !(l.x === target.x && l.y === target.y && l.z === target.z));
+    agent.memory.stoneSites = agent.memory.stoneSites.filter((l) => !(l.x === target.x && l.y === target.y && l.z === target.z));
+    // Re-observe quickly so they spot adjacent logs/bushes
+    if (tick % 2 === 0) observeEnvironment(agent, ctx, 8);
+  }
+}
+
+function executeEatStep(agent: Inhabitant, step: Inhabitant['plan'][0], dt: number): void {
+  agent.vx = 0;
+  agent.vz = 0;
+  const foodItem = step.targetMaterialId
+    ? agent.inventory.items.find((i) => i.materialId === step.targetMaterialId && i.quantity > 0) ??
+      findFirstEdible(agent.inventory)
+    : findFirstEdible(agent.inventory);
+
+  if (!foodItem) {
+    markLastDecisionOutcome(agent, 'failed');
+    agent.plan = [];
+    agent.heldMaterialId = null;
+    return;
+  }
+
+  agent.heldMaterialId = foodItem.materialId;
+  step.progressSec = (step.progressSec ?? 0) + dt;
+  if (step.progressSec >= (step.durationSec ?? 1.5)) {
+    const ok = consumeFoodFromInventory(agent, foodItem.materialId);
+    agent.heldMaterialId = null;
+    agent.plan.shift();
+    markLastDecisionOutcome(agent, ok ? 'success' : 'failed');
+  }
+}
+
+function executeDrinkStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx: AIContext, dt: number): void {
+  agent.vx = 0;
+  agent.vz = 0;
+  const { world } = ctx;
+  const ax = Math.floor(agent.x);
+  const ay = Math.round(agent.y);
+  const az = Math.floor(agent.z);
+  const adjWater =
+    world.hasAdjacentWater(ax, ay, az) ??
+    (step.targetPos ? world.hasAdjacentWater(step.targetPos.x, step.targetPos.y, step.targetPos.z) : null);
+  if (!adjWater) {
+    markLastDecisionOutcome(agent, 'failed');
+    agent.plan = [];
+    return;
+  }
+  agent.yaw = Math.atan2(adjWater.x + 0.5 - agent.x, adjWater.z + 0.5 - agent.z);
+  agent.heldMaterialId = MaterialId.WATER;
+
+  step.progressSec = (step.progressSec ?? 0) + dt;
+  if (step.progressSec >= (step.durationSec ?? 1.8)) {
+    const waterNutrition = getMaterial(MaterialId.WATER).nutrition;
+    agent.hydration = Math.min(100, agent.hydration + (waterNutrition?.hydration ?? 34) * 1.45);
+    agent.stamina = Math.min(100, agent.stamina + 10);
+    // Gently draw 1 unit of fluid if isolated puddle (river self-replenishes from neighbors)
+    const curVol = world.getWaterLevel(adjWater.x, adjWater.y, adjWater.z);
+    if (curVol > 1 && curVol < MAX_WATER_VOLUME) {
+      world.setVoxel(adjWater.x, adjWater.y, adjWater.z, MaterialId.WATER, true, curVol - 1);
+    }
+    agent.heldMaterialId = null;
+    agent.plan.shift();
+    markLastDecisionOutcome(agent, 'success');
+  }
+}
+
+function executeRestStep(agent: Inhabitant, step: Inhabitant['plan'][0], dt: number): void {
+  agent.vx = 0;
+  agent.vz = 0;
+  agent.heldMaterialId = null;
+  step.progressSec = (step.progressSec ?? 0) + dt;
+  if (step.progressSec >= (step.durationSec ?? 5.5) || agent.energy >= 95) {
+    agent.plan.shift();
+    markLastDecisionOutcome(agent, 'success');
+  }
+}
+
+function executeDepositStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx: AIContext, dt: number): void {
+  agent.vx = 0;
+  agent.vz = 0;
+  const stockpile = getPrimaryStockpile(ctx);
+  if (!stockpile) {
+    agent.plan.shift();
+    return;
+  }
+
+  step.progressSec = (step.progressSec ?? 0) + dt;
+  if (step.progressSec >= (step.durationSec ?? 0.9)) {
+    // Deposit all surplus construction/mineral items and keep 2 emergency food units
+    const snapshot = [...agent.inventory.items];
+    let depositedAny = false;
+    for (const item of snapshot) {
+      if (isEdibleMaterial(item.materialId)) {
+        const keep = 2;
+        if (item.quantity > keep) {
+          const moved = transferItem(agent.inventory, stockpile.inventory, item.materialId, item.quantity - keep);
+          if (moved > 0) depositedAny = true;
+        }
+      } else {
+        const moved = transferItem(agent.inventory, stockpile.inventory, item.materialId, item.quantity);
+        if (moved > 0) depositedAny = true;
+      }
+    }
+    agent.plan.shift();
+    markLastDecisionOutcome(agent, depositedAny ? 'success' : 'failed');
+  }
+}
+
+function executeWithdrawStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx: AIContext): void {
+  const stockpile = getPrimaryStockpile(ctx);
+  if (!stockpile || !step.targetMaterialId) {
+    agent.plan = [];
+    return;
+  }
+  const moved = transferItem(stockpile.inventory, agent.inventory, step.targetMaterialId, 2);
+  if (moved <= 0) {
+    markLastDecisionOutcome(agent, 'failed');
+    agent.plan = [];
+    return;
+  }
+  agent.plan.shift();
+}
+
+function executeBuildStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx: AIContext, dt: number): void {
+  const { world, shelter } = ctx;
+  if (step.blueprintIndex === undefined || !step.targetPos) {
+    agent.plan.shift();
+    return;
+  }
+  const block = shelter.blocks[step.blueprintIndex];
+  if (!block || block.built) {
+    agent.plan.shift();
+    return;
+  }
+
+  if (getItemCount(agent.inventory, block.costMaterialId) <= 0) {
+    markLastDecisionOutcome(agent, 'failed');
+    agent.plan = [];
+    agent.heldMaterialId = null;
+    return;
+  }
+
+  agent.vx = 0;
+  agent.vz = 0;
+  agent.yaw = Math.atan2(block.x + 0.5 - agent.x, block.z + 0.5 - agent.z);
+  agent.heldMaterialId = block.materialId;
+
+  step.progressSec = (step.progressSec ?? 0) + dt;
+  const duration = (step.durationSec ?? 1.8) / agent.body.workOutputMultiplier;
+  if (step.progressSec >= Math.max(0.6, duration)) {
+    const consumed = removeItemFromInventory(agent.inventory, block.costMaterialId, 1);
+    if (consumed > 0) {
+      world.setVoxel(block.x, block.y, block.z, block.materialId, true, 0);
+      block.built = true;
+      agent.skills.building = Number(Math.min(5, agent.skills.building + 0.08).toFixed(3));
+      markLastDecisionOutcome(agent, 'success');
+    } else {
+      markLastDecisionOutcome(agent, 'failed');
+    }
+    agent.heldMaterialId = null;
+    agent.plan.shift();
+  }
+}
+
+function executeSocializeStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx: AIContext, dt: number): void {
+  const peer = ctx.inhabitants.find((i) => i.id === step.targetAgentId && i.alive);
+  if (!peer) {
+    agent.plan.shift();
+    return;
+  }
+
+  agent.vx = 0;
+  agent.vz = 0;
+  agent.yaw = Math.atan2(peer.x - agent.x, peer.z - agent.z);
+
+  step.progressSec = (step.progressSec ?? 0) + dt;
+  if (step.progressSec >= (step.durationSec ?? 1.6)) {
+    // Share top known resource sites bilaterally
+    let shared = 0;
+    const shareList = (from: KnownLocation[], to: KnownLocation[]) => {
+      for (const loc of from.slice(0, 4)) {
+        const before = to.length;
+        upsertKnownLocation(to, { ...loc, confidence: loc.confidence * 0.9 });
+        if (to.length > before) shared++;
+      }
+    };
+    shareList(agent.memory.foodSites, peer.memory.foodSites);
+    shareList(agent.memory.waterSites, peer.memory.waterSites);
+    shareList(agent.memory.stoneSites, peer.memory.stoneSites);
+    shareList(peer.memory.foodSites, agent.memory.foodSites);
+    shareList(peer.memory.waterSites, agent.memory.waterSites);
+
+    const relA = agent.relationships[peer.id] ?? { affinity: 0.55, sharedDiscoveries: 0 };
+    relA.affinity = Number(Math.min(1, relA.affinity + 0.03).toFixed(2));
+    relA.sharedDiscoveries += Math.max(1, shared);
+    agent.relationships[peer.id] = relA;
+
+    const relB = peer.relationships[agent.id] ?? { affinity: 0.55, sharedDiscoveries: 0 };
+    relB.affinity = Number(Math.min(1, relB.affinity + 0.03).toFixed(2));
+    relB.sharedDiscoveries += Math.max(1, shared);
+    peer.relationships[agent.id] = relB;
+
+    agent.plan.shift();
+    markLastDecisionOutcome(agent, 'success');
+  }
+}
+
+function broadcastObservationalLearning(actor: Inhabitant, harvestedMat: MaterialId, ctx: AIContext): void {
+  for (const peer of ctx.inhabitants) {
+    if (peer.id === actor.id || !peer.alive) continue;
+    const d = Math.hypot(peer.x - actor.x, peer.z - actor.z);
+    if (d < 9) {
+      if (harvestedMat === MaterialId.WOOD) {
+        peer.skills.woodcutting = Number(Math.min(5, peer.skills.woodcutting + 0.012).toFixed(3));
+      } else if (harvestedMat === MaterialId.BERRY_BUSH || harvestedMat === MaterialId.WILD_PLANT) {
+        peer.skills.foraging = Number(Math.min(5, peer.skills.foraging + 0.012).toFixed(3));
+      } else {
+        peer.skills.mining = Number(Math.min(5, peer.skills.mining + 0.012).toFixed(3));
+      }
+    }
+  }
+}
+
+function applyCharacterGravityAndCollision(agent: Inhabitant, world: VoxelWorld, dt: number): void {
+  const GRAVITY = -18.0;
+  const radius = 0.28;
+
+  // Horizontal movement with solid terrain collision
+  const nextX = agent.x + agent.vx * dt;
+  const nextZ = agent.z + agent.vz * dt;
+  const footY = Math.floor(agent.y + 0.1);
+  const headY = Math.floor(agent.y + 1.4);
+
+  const alreadyInWater = isFluidMaterial(world.getVoxel(Math.floor(agent.x), footY, Math.floor(agent.z)));
+  const checkBlocked = (tx: number, tz: number): boolean => {
+    const ix = Math.floor(tx);
+    const iz = Math.floor(tz);
+    if (
+      isSolidMaterial(world.getVoxel(ix, footY, iz)) ||
+      isSolidMaterial(world.getVoxel(ix, headY, iz))
+    ) {
+      return true;
+    }
+    // Avoid accidentally slipping off a riverbank into deep water while dry
+    if (!alreadyInWater) {
+      const belowTarget = world.getVoxel(ix, footY - 1, iz);
+      const atTarget = world.getVoxel(ix, footY, iz);
+      if (isFluidMaterial(atTarget) || isFluidMaterial(belowTarget)) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  if (!checkBlocked(nextX + Math.sign(agent.vx) * radius, agent.z)) {
+    agent.x = nextX;
+  } else {
+    // Try smooth 1-block auto-step if climbing
+    const stepUpSolid = isSolidMaterial(world.getVoxel(Math.floor(nextX), footY + 1, Math.floor(agent.z)));
+    const headClear = !isSolidMaterial(world.getVoxel(Math.floor(nextX), footY + 2, Math.floor(agent.z)));
+    if (!stepUpSolid && headClear && agent.grounded) {
+      agent.y = footY + 1;
+      agent.x = nextX;
+    } else {
+      agent.vx = 0;
+    }
+  }
+
+  if (!checkBlocked(agent.x, nextZ + Math.sign(agent.vz) * radius)) {
+    agent.z = nextZ;
+  } else {
+    const stepUpSolid = isSolidMaterial(world.getVoxel(Math.floor(agent.x), footY + 1, Math.floor(nextZ)));
+    const headClear = !isSolidMaterial(world.getVoxel(Math.floor(agent.x), footY + 2, Math.floor(nextZ)));
+    if (!stepUpSolid && headClear && agent.grounded) {
+      agent.y = footY + 1;
+      agent.z = nextZ;
+    } else {
+      agent.vz = 0;
+    }
+  }
+
+  // Vertical gravity & ground support
+  agent.vy += GRAVITY * dt;
+  const nextY = agent.y + agent.vy * dt;
+  const supportY = world.getHighestSolidY(agent.x, agent.z, Math.floor(agent.y + 1.2));
+
+  if (nextY <= supportY) {
+    const fallSpeed = Math.abs(agent.vy);
+    // Physical fall damage from high drops
+    if (fallSpeed > 11.5) {
+      agent.health = Math.max(0, agent.health - (fallSpeed - 11.5) * 4.5);
+    }
+    agent.y = supportY;
+    agent.vy = 0;
+    agent.grounded = true;
+  } else {
+    agent.y = nextY;
+    agent.grounded = false;
+  }
+}
+
+function findNextBuildableShelterBlock(shelter: ShelterBlueprint, world: VoxelWorld) {
+  for (const b of shelter.blocks) {
+    if (b.built) continue;
+    if (world.getVoxel(b.x, b.y, b.z) === b.materialId) {
+      b.built = true;
+      continue;
+    }
+    return b;
+  }
+  return null;
+}
+
+function findNearbyPeer(agent: Inhabitant, all: Inhabitant[], radius: number): Inhabitant | null {
+  for (const other of all) {
+    if (other.id === agent.id || !other.alive) continue;
+    const d = Math.hypot(other.x - agent.x, other.z - agent.z);
+    if (d <= radius) return other;
+  }
+  return null;
+}
+
+function findNearestDryGround(world: VoxelWorld, cx: number, cz: number): Vec3i | null {
+  for (let r = 1; r <= 8; r++) {
+    for (let dz = -r; dz <= r; dz++) {
+      for (let dx = -r; dx <= r; dx++) {
+        const wx = cx + dx;
+        const wz = cz + dz;
+        const sy = world.getSurfaceY(wx, wz);
+        if (world.isStandable(wx, sy, wz)) {
+          return { x: wx, y: sy, z: wz };
+        }
+      }
+    }
+  }
+  return null;
+}
+
+function pickExplorationPoint(agent: Inhabitant, world: VoxelWorld, tick: number): Vec3i {
+  const angle = ((tick * 0.37 + agent.id.charCodeAt(8) * 1.9) % (Math.PI * 2));
+  const dist = 8 + (tick % 10);
+  const wx = Math.round(agent.x + Math.cos(angle) * dist);
+  const wz = Math.round(agent.z + Math.sin(angle) * dist);
+  // Keep founders within a reasonable valley radius (~48m) so they build community rather than wandering into infinity
+  const clampedX = Math.max(-44, Math.min(44, wx));
+  const clampedZ = Math.max(-44, Math.min(44, wz));
+  const sy = world.getSurfaceY(clampedX, clampedZ);
+  return { x: clampedX, y: sy, z: clampedZ };
+}

@@ -1,0 +1,342 @@
+import * as THREE from 'three';
+
+export const ATLAS_COLS = 8;
+export const ATLAS_ROWS = 4;
+export const TILE_PX = 32;
+
+function tileHash(x: number, y: number, salt: number): number {
+  let h = Math.imul(x + 17, 374761393) + Math.imul(y + 31, 668265263) + Math.imul(salt, 1442695041);
+  h = (h ^ (h >>> 13)) | 0;
+  h = Math.imul(h, 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
+function clampByte(n: number): number {
+  return Math.max(0, Math.min(255, Math.round(n)));
+}
+
+function hexToRgb(hex: string): [number, number, number] {
+  const clean = hex.replace('#', '');
+  return [
+    parseInt(clean.slice(0, 2), 16),
+    parseInt(clean.slice(2, 4), 16),
+    parseInt(clean.slice(4, 6), 16),
+  ];
+}
+
+function drawTilePixels(
+  ctx: CanvasRenderingContext2D,
+  tileIndex: number,
+  pixelFn: (px: number, py: number) => [number, number, number, number?]
+): void {
+  const col = tileIndex % ATLAS_COLS;
+  const row = Math.floor(tileIndex / ATLAS_COLS);
+  const ox = col * TILE_PX;
+  const oy = row * TILE_PX;
+  const img = ctx.createImageData(TILE_PX, TILE_PX);
+  const data = img.data;
+
+  for (let py = 0; py < TILE_PX; py++) {
+    for (let px = 0; px < TILE_PX; px++) {
+      const [r, g, b, a = 255] = pixelFn(px, py);
+      const i = (py * TILE_PX + px) * 4;
+      data[i] = clampByte(r);
+      data[i + 1] = clampByte(g);
+      data[i + 2] = clampByte(b);
+      data[i + 3] = clampByte(a);
+    }
+  }
+  ctx.putImageData(img, ox, oy);
+}
+
+function noisyRgb(base: [number, number, number], px: number, py: number, salt: number, variance: number): [number, number, number] {
+  const n = (tileHash(px, py, salt) - 0.5) * 2 * variance;
+  const macro = (tileHash(Math.floor(px / 4), Math.floor(py / 4), salt + 99) - 0.5) * variance * 0.75;
+  const d = n + macro;
+  return [base[0] + d, base[1] + d, base[2] + d];
+}
+
+/**
+ * Procedurally synthesizes the PBR voxel texture atlas and water surface material.
+ * Zero external image dependencies.
+ */
+export function createVoxelMaterials(maxAnisotropy: number, isSoftwareGl: boolean): {
+  terrainMaterial: THREE.MeshStandardMaterial;
+  waterMaterial: THREE.MeshStandardMaterial;
+  atlasTexture: THREE.CanvasTexture;
+  waterUniforms: { uTime: { value: number } };
+} {
+  const canvas = document.createElement('canvas');
+  canvas.width = ATLAS_COLS * TILE_PX;
+  canvas.height = ATLAS_ROWS * TILE_PX;
+  const ctx = canvas.getContext('2d')!;
+
+  // 0: Grass Top (rich organic meadow variations)
+  const grassA = hexToRgb('#5d8e3e');
+  const grassB = hexToRgb('#4f7e34');
+  drawTilePixels(ctx, 0, (px, py) => {
+    const n = tileHash(px, py, 1);
+    const base = n > 0.55 ? grassA : grassB;
+    const blade = tileHash(px, Math.floor(py / 2), 2) > 0.85 ? 14 : 0;
+    const rgb = noisyRgb(base, px, py, 3, 14);
+    return [rgb[0] + blade * 0.4, rgb[1] + blade, rgb[2] + blade * 0.2];
+  });
+
+  // 1: Grass Side (turf overhang + rich soil below)
+  const soilBase = hexToRgb('#72553a');
+  drawTilePixels(ctx, 1, (px, py) => {
+    const edge = 5 + Math.floor(tileHash(px, 0, 11) * 5);
+    if (py < edge) {
+      return noisyRgb(grassA, px, py, 12, 13);
+    }
+    if (py === edge) {
+      return noisyRgb(hexToRgb('#435e2c'), px, py, 13, 10);
+    }
+    const pebble = tileHash(px, py, 14) > 0.93 ? -18 : 0;
+    const rgb = noisyRgb(soilBase, px, py, 15, 16);
+    return [rgb[0] + pebble, rgb[1] + pebble, rgb[2] + pebble];
+  });
+
+  // 2: Ordinary Soil
+  drawTilePixels(ctx, 2, (px, py) => {
+    const pebble = tileHash(px, py, 21) > 0.92 ? 20 : tileHash(px, py, 22) > 0.92 ? -18 : 0;
+    const rgb = noisyRgb(soilBase, px, py, 23, 16);
+    return [rgb[0] + pebble, rgb[1] + pebble, rgb[2] + pebble];
+  });
+
+  // 3: Fertile Loam (dark rich humus)
+  const loamBase = hexToRgb('#463222');
+  drawTilePixels(ctx, 3, (px, py) => {
+    const fleck = tileHash(px, py, 31) > 0.91 ? 18 : 0;
+    const rgb = noisyRgb(loamBase, px, py, 32, 12);
+    return [rgb[0] + fleck, rgb[1] + fleck * 0.9, rgb[2] + fleck * 0.6];
+  });
+
+  // 4: Sand (fine warm silica grains + subtle ripple)
+  const sandBase = hexToRgb('#d7c290');
+  drawTilePixels(ctx, 4, (px, py) => {
+    const ripple = Math.sin((px * 0.35 + py * 0.6)) * 6;
+    const rgb = noisyRgb(sandBase, px, py, 41, 12);
+    return [rgb[0] + ripple, rgb[1] + ripple * 0.9, rgb[2] + ripple * 0.7];
+  });
+
+  // 5: Stone (layered geological strata)
+  const stoneBase = hexToRgb('#7f858b');
+  drawTilePixels(ctx, 5, (px, py) => {
+    const strata = Math.sin(py * 0.45 + tileHash(Math.floor(px / 4), Math.floor(py / 4), 51) * 2) * 10;
+    const crack = (py % 11 === 0 && tileHash(px, py, 52) > 0.35) ? -22 : 0;
+    const rgb = noisyRgb(stoneBase, px, py, 53, 14);
+    return [rgb[0] + strata + crack, rgb[1] + strata + crack, rgb[2] + strata + crack];
+  });
+
+  // 6: Alluvial Clay
+  const clayBase = hexToRgb('#9d7764');
+  drawTilePixels(ctx, 6, (px, py) => {
+    const band = Math.sin(py * 0.35 + px * 0.15) * 8;
+    const rgb = noisyRgb(clayBase, px, py, 61, 10);
+    return [rgb[0] + band, rgb[1] + band * 0.85, rgb[2] + band * 0.75];
+  });
+
+  // 7: Wood Bark Side (vertical fibrous bark ridges)
+  const barkBase = hexToRgb('#67472c');
+  drawTilePixels(ctx, 7, (px, py) => {
+    const groove = (px % 4 === 0 || (px % 7 === 0 && tileHash(px, Math.floor(py / 3), 71) > 0.4)) ? -18 : 6;
+    const rgb = noisyRgb(barkBase, px, Math.floor(py / 2), 72, 12);
+    return [rgb[0] + groove, rgb[1] + groove * 0.85, rgb[2] + groove * 0.7];
+  });
+
+  // 8: Wood Log Top (concentric growth rings)
+  const heartBase = hexToRgb('#a68258');
+  drawTilePixels(ctx, 8, (px, py) => {
+    const dist = Math.hypot(px - 15.5, py - 15.5);
+    if (dist > 13.5) return noisyRgb(barkBase, px, py, 81, 10);
+    const ring = Math.sin(dist * 1.45) > 0.25 ? -14 : 6;
+    const rgb = noisyRgb(heartBase, px, py, 82, 8);
+    return [rgb[0] + ring, rgb[1] + ring * 0.85, rgb[2] + ring * 0.7];
+  });
+
+  // 9: Leaves (dappled sunlit canopy clusters)
+  const leafDark = hexToRgb('#2d5a29');
+  const leafMid = hexToRgb('#3f7836');
+  const leafLight = hexToRgb('#589444');
+  drawTilePixels(ctx, 9, (px, py) => {
+    const cluster = tileHash(Math.floor(px / 3), Math.floor(py / 3), 91);
+    const fine = tileHash(px, py, 92);
+    const base = cluster > 0.68 ? leafLight : cluster > 0.3 ? leafMid : leafDark;
+    const d = (fine - 0.5) * 20;
+    return [base[0] + d, base[1] + d * 1.1, base[2] + d * 0.7];
+  });
+
+  // 10: Water tile fallback
+  const waterBase = hexToRgb('#2c88ab');
+  drawTilePixels(ctx, 10, (px, py) => noisyRgb(waterBase, px, py, 101, 10));
+
+  // 11: Iron Ore (stone host + rusty hematite metallic veins)
+  const ironVein = hexToRgb('#a86a4b');
+  drawTilePixels(ctx, 11, (px, py) => {
+    const v = tileHash(Math.floor(px / 3), Math.floor(py / 3), 111);
+    if (v > 0.74 && tileHash(px, py, 112) > 0.35) {
+      return noisyRgb(ironVein, px, py, 113, 18);
+    }
+    return noisyRgb(stoneBase, px, py, 114, 15);
+  });
+
+  // 12: Copper Ore (stone host + malachite green & copper flecks)
+  const copperVein = hexToRgb('#4da386');
+  const copperBright = hexToRgb('#c87649');
+  drawTilePixels(ctx, 12, (px, py) => {
+    const v = tileHash(Math.floor(px / 3), Math.floor(py / 3), 121);
+    if (v > 0.74) {
+      return noisyRgb(tileHash(px, py, 122) > 0.65 ? copperBright : copperVein, px, py, 123, 16);
+    }
+    return noisyRgb(stoneBase, px, py, 124, 15);
+  });
+
+  // 13: Coal Seam (stone host + glossy dark anthracite chunks)
+  const coalDark = hexToRgb('#202328');
+  drawTilePixels(ctx, 13, (px, py) => {
+    const v = tileHash(Math.floor(px / 4), Math.floor(py / 4), 131);
+    if (v > 0.6) {
+      const glint = tileHash(px, py, 132) > 0.9 ? 28 : 0;
+      const rgb = noisyRgb(coalDark, px, py, 133, 10);
+      return [rgb[0] + glint, rgb[1] + glint, rgb[2] + glint];
+    }
+    return noisyRgb(stoneBase, px, py, 134, 14);
+  });
+
+  // 14: Crystalline Quartz
+  const quartzBright = hexToRgb('#eae6dc');
+  drawTilePixels(ctx, 14, (px, py) => {
+    const v = tileHash(Math.floor(px / 3), Math.floor(py / 3), 141);
+    if (v > 0.64) {
+      return noisyRgb(quartzBright, px, py, 142, 12);
+    }
+    return noisyRgb(stoneBase, px, py, 143, 14);
+  });
+
+  // 15: Raw Stone (cobble fracture texture)
+  const rawStoneBase = hexToRgb('#8d9297');
+  drawTilePixels(ctx, 15, (px, py) => {
+    const seam = (px % 8 === 0 || (py + Math.floor(px / 8) * 3) % 8 === 0) ? -22 : 0;
+    const rgb = noisyRgb(rawStoneBase, px, py, 151, 16);
+    return [rgb[0] + seam, rgb[1] + seam, rgb[2] + seam];
+  });
+
+  // 16: Edible Wild Plant (lush herbs & bright shoots)
+  const herbBase = hexToRgb('#6ea842');
+  const herbTip = hexToRgb('#a4cf5e');
+  drawTilePixels(ctx, 16, (px, py) => {
+    const isBlossom = tileHash(Math.floor(px / 3), Math.floor(py / 3), 161) > 0.8;
+    return noisyRgb(isBlossom ? herbTip : herbBase, px, py, 162, 18);
+  });
+
+  // 17: Berry Bush (deep green foliage dotted with vivid crimson berries)
+  const berryRed = hexToRgb('#d43448');
+  const berryHighlight = hexToRgb('#f06c7a');
+  drawTilePixels(ctx, 17, (px, py) => {
+    const bx = Math.floor(px / 4);
+    const by = Math.floor(py / 4);
+    const hasBerry = tileHash(bx, by, 171) > 0.72;
+    const dx = (px % 4) - 1.5;
+    const dy = (py % 4) - 1.5;
+    if (hasBerry && dx * dx + dy * dy <= 2.1) {
+      return dx < 0 && dy < 0 ? berryHighlight : berryRed;
+    }
+    return noisyRgb(leafMid, px, py, 172, 16);
+  });
+
+  // 18: Timber Plank (horizontal dressed lumber planks)
+  const plankBase = hexToRgb('#b18858');
+  drawTilePixels(ctx, 18, (px, py) => {
+    const seam = py % 8 === 0 ? -32 : py % 8 === 1 ? 10 : 0;
+    const joint = ((px + Math.floor(py / 8) * 16) % 32 === 0) ? -24 : 0;
+    const grain = Math.sin(px * 0.4 + py * 0.15) * 6;
+    const rgb = noisyRgb(plankBase, px, py, 181, 10);
+    return [rgb[0] + seam + joint + grain, rgb[1] + seam + joint + grain * 0.85, rgb[2] + seam + joint + grain * 0.65];
+  });
+
+  // 19: Stone Brick (offset dressed ashlar masonry)
+  const brickBase = hexToRgb('#999ea2');
+  drawTilePixels(ctx, 19, (px, py) => {
+    const row = Math.floor(py / 8);
+    const mortarH = py % 8 === 0;
+    const mortarV = ((px + (row % 2) * 8) % 16 === 0);
+    if (mortarH || mortarV) {
+      return noisyRgb(hexToRgb('#656a6f'), px, py, 191, 8);
+    }
+    const bevel = py % 8 === 1 ? 12 : 0;
+    const rgb = noisyRgb(brickBase, px, py, 192, 12);
+    return [rgb[0] + bevel, rgb[1] + bevel, rgb[2] + bevel];
+  });
+
+  // 20: Storage Crate (framed reinforced wood chest)
+  const crateWood = hexToRgb('#9a6d42');
+  const crateFrame = hexToRgb('#5c3e24');
+  const ironBand = hexToRgb('#485058');
+  drawTilePixels(ctx, 20, (px, py) => {
+    const border = px < 3 || px >= TILE_PX - 3 || py < 3 || py >= TILE_PX - 3;
+    const diag = Math.abs(px - py) < 2;
+    const cornerIron = (px < 5 || px >= TILE_PX - 5) && (py < 5 || py >= TILE_PX - 5);
+    if (cornerIron) return noisyRgb(ironBand, px, py, 201, 10);
+    if (border || diag) return noisyRgb(crateFrame, px, py, 202, 10);
+    const slat = py % 6 === 0 ? -16 : 0;
+    const rgb = noisyRgb(crateWood, px, py, 203, 10);
+    return [rgb[0] + slat, rgb[1] + slat, rgb[2] + slat];
+  });
+
+  const atlasTexture = new THREE.CanvasTexture(canvas);
+  atlasTexture.colorSpace = THREE.SRGBColorSpace;
+  atlasTexture.magFilter = THREE.NearestFilter;
+  atlasTexture.minFilter = THREE.LinearMipmapLinearFilter;
+  atlasTexture.anisotropy = Math.min(8, maxAnisotropy);
+  atlasTexture.needsUpdate = true;
+
+  const terrainMaterial = new THREE.MeshStandardMaterial({
+    map: atlasTexture,
+    vertexColors: true,
+    roughness: 0.86,
+    metalness: 0.04,
+  });
+
+  // Translucent PBR water with subtle procedural wave displacement & shimmer
+  const waterUniforms = { uTime: { value: 0 } };
+  const waterMaterial = new THREE.MeshStandardMaterial({
+    color: new THREE.Color('#2888ac'),
+    roughness: 0.14,
+    metalness: 0.18,
+    transparent: true,
+    opacity: isSoftwareGl ? 0.72 : 0.78,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+
+  waterMaterial.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = waterUniforms.uTime;
+    shader.vertexShader = `uniform float uTime;\n` + shader.vertexShader;
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <begin_vertex>',
+      `
+      #include <begin_vertex>
+      float wave = sin(transformed.x * 1.4 + uTime * 1.8) * 0.032
+                 + cos(transformed.z * 1.25 - uTime * 1.45) * 0.026;
+      transformed.y += wave;
+      `
+    );
+  };
+
+  return { terrainMaterial, waterMaterial, atlasTexture, waterUniforms };
+}
+
+export function getAtlasUVBounds(tileIndex: number): { u0: number; v0: number; u1: number; v1: number } {
+  const col = tileIndex % ATLAS_COLS;
+  const row = Math.floor(tileIndex / ATLAS_COLS);
+  // Inset slightly by half a texel to eliminate atlas bleeding seams
+  const padU = 0.002;
+  const padV = 0.002;
+  const u0 = col / ATLAS_COLS + padU;
+  const u1 = (col + 1) / ATLAS_COLS - padU;
+  // Canvas Y=0 is top; UV V=1 is top
+  const v1 = 1 - row / ATLAS_ROWS - padV;
+  const v0 = 1 - (row + 1) / ATLAS_ROWS + padV;
+  return { u0, v0, u1, v1 };
+}

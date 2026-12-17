@@ -1,0 +1,873 @@
+# MICROVERSE MK2
+## PROMPT 1 — GENESIS: THE LIVING VOXEL UNIVERSE
+### Build the First Fully Playable Simulation Foundation
+
+You are the lead game architect, senior gameplay engineer, simulation engineer, AI systems designer, physics engineer, and technical artist for MICROVERSE MK2.
+
+We are creating an entirely new game from scratch.
+
+This is not a conventional city builder or a Minecraft clone. It is a 3D living-world simulation combining voxel-based physical environments, autonomous intelligent inhabitants, realistic resource systems, survival, experimentation, invention, and eventually civilization development.
+
+Our long-term objective is to create a world where artificial inhabitants independently learn, adapt, experiment, reproduce, invent, cooperate, compete, and build increasingly complex societies.
+
+Your immediate mission is to create a genuinely functional, playable foundation that we can expand through future development operations.
+
+Do not simply create a visual mockup, design document, or nonfunctional demonstration. Implement the actual game.
+
+---
+
+# 1. DEVELOPMENT RULES
+
+Before making changes:
+
+1. Inspect the entire existing project and its dependencies.
+2. Identify the current framework, rendering engine, application structure, and available resources.
+3. If the project is empty, establish a clean, modern architecture suitable for this game.
+4. Do not introduce unnecessary dependencies.
+5. Build modular systems that can be expanded without rewriting the foundation.
+6. Do not use placeholder interfaces for systems that are supposed to work.
+7. Do not claim that a feature works unless you have implemented and tested it.
+8. Preserve working functionality during all changes.
+9. Test the actual application, not just whether the code compiles.
+
+Use the existing project architecture where practical.
+
+If starting from an empty project, preferred technologies are:
+
+- React and TypeScript for application architecture.
+- Three.js for 3D rendering.
+- A suitable physics engine such as Rapier for rigid-body interactions.
+- A chunk-based voxel world architecture.
+- A fixed-timestep simulation loop.
+- IndexedDB for persistent world data, with an appropriate fallback.
+
+Choose practical technologies based on the actual environment.
+
+Do not spend the entire development operation building abstractions. Get a working game running.
+
+# 2. THE WORLD: A PROCEDURALLY GENERATED 3D VOXEL PLANET
+
+Create a beautiful, fully navigable 3D voxel environment.
+
+The starting environment should resemble a naturally habitable Earth-like region.
+
+Include:
+
+- Grass.
+- Soil.
+- Stone.
+- Sand.
+- Water.
+- Trees.
+- Wood.
+- Leaves.
+- Natural vegetation.
+- Basic food-producing plants.
+- Underground mineral deposits.
+- Hills.
+- Small mountains.
+- Rivers or streams.
+- Natural terrain variation.
+
+The terrain must be composed of actual voxel data, not merely a collection of decorative cubes.
+
+### World generation
+
+Implement:
+
+- Procedural terrain generation.
+- Deterministic world seeds.
+- Chunk-based terrain storage.
+- Chunk loading and unloading.
+- Persistent modifications.
+- Consistent terrain regeneration from saved seeds.
+- Different elevations and terrain formations.
+- Underground material distribution.
+- Basic environmental variation.
+
+The world should be effectively infinite through procedural chunk generation.
+
+Do not attempt to render the entire world simultaneously.
+
+Generate new terrain as the camera or inhabitants approach unexplored areas.
+
+Previously modified and explored areas must retain their state.
+
+### World presentation
+
+The world should look polished from the first playable version.
+
+Use:
+
+- Realistic material appearances.
+- Natural lighting.
+- Shadows where practical.
+- Atmospheric depth.
+- Water with a convincing visual appearance.
+- Distinct terrain materials.
+- Smooth camera movement.
+- Appropriate visual scaling.
+
+The inhabitants and terrain must have consistent proportions.
+
+Avoid a primitive-looking debugging environment as the finished presentation.
+
+# 3. THE UNIVERSAL MATERIAL SYSTEM
+
+This is one of the most important foundations in MICROVERSE MK2.
+
+Every material must have one authoritative definition used by rendering, physics, inventory, harvesting, construction, and future crafting systems.
+
+Create a centralized material registry.
+
+Each material should support the following properties where applicable:
+
+- Unique material ID.
+- Display name.
+- Elemental composition.
+- Density.
+- Mass.
+- Hardness.
+- Toughness.
+- Structural strength.
+- Durability.
+- Thermal conductivity.
+- Combustibility.
+- Temperature.
+- Moisture.
+- Nutritional properties.
+- Visual appearance.
+- Physical behavior.
+- Harvesting requirements.
+- Refinement possibilities.
+
+### Initial materials
+
+Implement at least these materials:
+
+**Natural materials**
+- Grass.
+- Fertile soil.
+- Ordinary soil.
+- Sand.
+- Stone.
+- Clay.
+- Wood.
+- Leaves.
+- Water.
+
+**Minerals and resources**
+- Iron ore.
+- Copper ore.
+- Coal.
+- Quartz.
+- Raw stone deposits.
+
+**Biological resources**
+- Edible wild plants.
+- Berries.
+- Seeds.
+- Basic harvested crops.
+
+### Physical consistency
+
+The same material must behave consistently everywhere.
+
+For example:
+
+An iron block must have the same density and material identity whether it is:
+
+- Sitting underground.
+- Being mined.
+- In an inhabitant's inventory.
+- Being transported.
+- Used in construction.
+- Dropped into the environment.
+
+Do not create separate, contradictory material definitions for different systems.
+
+### Mass and weight
+
+Calculate object mass using its material density and volume.
+
+Inventory weight must reflect actual material quantities.
+
+Transportation and carrying capacity must eventually be affected by mass.
+
+# 4. PHYSICAL WORLD SIMULATION
+
+Implement a practical physics architecture.
+
+We want convincing physical behavior without destroying performance.
+
+### Core physics
+
+Implement:
+
+- Gravity.
+- Collision detection.
+- Solid terrain collision.
+- Basic rigid-body interaction.
+- Object mass.
+- Basic friction.
+- Falling objects.
+- Basic physical damage where appropriate.
+- Ground support.
+- Block placement and removal.
+
+### Voxel physics
+
+Terrain blocks should remain part of the voxel grid until an interaction requires them to become active physical objects.
+
+Examples:
+
+- A mined block becomes a collectible resource.
+- A detached block can fall.
+- Loose debris can interact with nearby objects.
+- Unsupported structures can eventually collapse.
+
+Do not simulate every terrain voxel as an independent rigid body.
+
+Use active simulation for nearby or interacting objects.
+
+### Water
+
+Implement a basic functional water system.
+
+Water should:
+
+- Occupy defined voxel space.
+- Have mass.
+- Flow through available spaces.
+- Respond to gravity.
+- Be usable for drinking.
+- Be capable of supporting future irrigation.
+
+A simplified cellular fluid simulation is acceptable for this first operation.
+
+Do not pretend that decorative blue blocks are a working water simulation.
+
+# 5. THE SIX FOUNDING INHABITANTS
+
+Generate exactly six individually identifiable founding inhabitants.
+
+Use a balanced starting population of three male and three female inhabitants, with adult starting ages and individual identities.
+
+They must exist as actual 3D characters in the world.
+
+Each character needs:
+
+- Unique ID.
+- Name.
+- Sex.
+- Age.
+- Height.
+- Body mass.
+- Physical proportions.
+- Health.
+- Hunger.
+- Hydration.
+- Energy.
+- Stamina.
+- Strength.
+- Inventory.
+- Current activity.
+- Current goals.
+- Personality.
+- Individual memory.
+- Learning ability.
+- Relationships.
+
+Each inhabitant must have an independently maintained state.
+
+Do not create six copies sharing one artificial intelligence state.
+
+### Character appearance
+
+Use a consistent voxel-inspired humanoid art style.
+
+Provide:
+
+- Distinct character appearances.
+- Individual clothing or visual identifiers.
+- Functional movement animations.
+- Walking.
+- Idle behavior.
+- Gathering interactions.
+- Eating.
+- Drinking.
+- Carrying resources.
+
+Their physical appearance should be capable of changing as the simulation develops.
+
+# 6. AUTONOMOUS AI AGENTS
+
+The inhabitants must have genuine autonomous behavior.
+
+This is not a system where the player has to assign every action.
+
+Build an extensible agent architecture.
+
+Each agent must maintain:
+
+1. Individual needs.
+2. Individual goals.
+3. Individual priorities.
+4. Individual memories.
+5. Individual observations.
+6. An action-planning system.
+7. Learning from experience.
+8. Basic social awareness.
+
+### Initial survival priorities
+
+The agents should independently recognize and respond to:
+
+- Hunger.
+- Thirst.
+- Fatigue.
+- Immediate environmental danger.
+- Resource availability.
+- Food availability.
+- Shelter opportunities.
+
+They should be able to:
+
+- Explore nearby terrain.
+- Search for food.
+- Search for water.
+- Collect resources.
+- Return to useful locations.
+- Store collected resources.
+- Rest.
+- Eat.
+- Drink.
+- Change plans when necessary.
+
+### AI architecture
+
+Use autonomous agents with:
+
+- Goal-based decision-making.
+- Utility-based action selection.
+- Memory of previous actions.
+- Basic pathfinding.
+- Environmental observations.
+- Action validation.
+- Success and failure tracking.
+
+Create an extensible planning architecture that supports multi-step goals.
+
+For example:
+
+An agent decides it needs food.
+
+It identifies an available food source, plans a route, travels to it, harvests the food, collects it, and eats it.
+
+If the food source is unavailable, it should reconsider its plan.
+
+### Important performance rule
+
+Do not call an external language model every simulation frame.
+
+The simulation must operate independently and efficiently.
+
+Use an extensible autonomous agent architecture with local decision-making, memory, and planning.
+
+Leave clean interfaces for more advanced AI reasoning in future operations.
+
+### Social learning foundation
+
+Agents should be able to observe other agents.
+
+Create the initial architecture for:
+
+- Observational learning.
+- Sharing information.
+- Remembering useful discoveries.
+- Learning from successful actions.
+
+Advanced social communication can be expanded later, but the architecture must support it.
+
+# 7. BASIC SURVIVAL AND NUTRITION
+
+Implement working hunger, thirst, health, and energy mechanics.
+
+These must actually influence agent behavior.
+
+### Hunger
+
+Hunger increases over time.
+
+Eating consumes food from an actual inventory.
+
+Food has nutritional value.
+
+Food consumption restores energy and reduces hunger.
+
+### Hydration
+
+Hydration decreases over time.
+
+Agents must locate actual water sources and drink from them.
+
+### Nutrition
+
+Create a nutritional data system supporting:
+
+- Calories or energy value.
+- Protein.
+- Carbohydrates.
+- Fat.
+- Basic nutritional quality.
+
+Do not implement fake nutritional statistics that have no effect.
+
+### Body development foundation
+
+Implement the data model and initial mechanics for:
+
+- Body mass.
+- Energy reserves.
+- Growth.
+- Weight loss.
+- Muscle development.
+- Strength.
+
+Food intake and physical activity should influence body development.
+
+For this first operation, establish a functional simplified model.
+
+Do not create advanced medical or anatomical simulation yet.
+
+### Survival consequences
+
+Poor nutrition should affect:
+
+- Energy.
+- Health.
+- Stamina.
+- Physical development.
+- Ability to perform work.
+
+Starvation and dehydration must be meaningful survival risks.
+
+# 8. RESOURCE GATHERING AND INVENTORIES
+
+Agents must be able to interact with actual world resources.
+
+Implement working gathering mechanics.
+
+### Wood
+
+Agents should identify suitable trees and gather wood.
+
+### Stone
+
+Agents should identify exposed stone and collect it.
+
+### Food
+
+Agents should identify and harvest available edible vegetation.
+
+### Water
+
+Agents should identify and drink from accessible water.
+
+### Inventory
+
+Every inhabitant needs an individual inventory.
+
+Track:
+
+- Material IDs.
+- Quantities.
+- Total mass.
+- Capacity.
+- Resource condition where applicable.
+
+Resources must actually be removed from the environment when collected.
+
+They must be physically accounted for when transferred into inventories.
+
+Do not duplicate resources during harvesting or storage.
+
+# 9. THE INITIAL SETTLEMENT FOUNDATION
+
+We are not building a full civilization system yet.
+
+However, establish the foundation for future settlement development.
+
+Implement:
+
+- Basic resource stockpiles.
+- Simple shared storage.
+- Resource transfer between agents.
+- Basic interaction with storage.
+- The ability to place and remove construction blocks.
+- Basic shelter construction using available materials.
+
+Agents should be capable of storing resources rather than collecting and immediately discarding them.
+
+Create a basic job and task architecture that future operations can expand.
+
+Do not implement an elaborate job system prematurely.
+
+# 10. CAMERA AND PLAYER CONTROL
+
+The player must be able to interact with the simulation.
+
+Implement:
+
+- Smooth 3D camera movement.
+- Rotate.
+- Zoom.
+- Pan.
+- Select inhabitants.
+- Inspect blocks.
+- Inspect materials.
+- Inspect resources.
+- View character inventories.
+- View current AI activities.
+- Manipulate the environment.
+
+### Player powers
+
+Establish basic god-mode interactions:
+
+- Place a block.
+- Remove a block.
+- Introduce a material.
+- Add food or water.
+- Inspect physical properties.
+- Select and inspect inhabitants.
+
+All interactions must modify the actual simulation state.
+
+Do not make buttons that only change their own visual appearance.
+
+# 11. USER INTERFACE
+
+Create a polished, intuitive game interface.
+
+The world should remain the primary focus.
+
+Establish the following interface areas:
+
+**Main HUD**
+- Population.
+- Current simulation speed.
+- World information.
+- Time of day.
+- Basic resource information.
+
+**Population inspector**
+- Individual name.
+- Age.
+- Health.
+- Hunger.
+- Hydration.
+- Energy.
+- Body mass.
+- Strength.
+- Current activity.
+- Inventory.
+
+**Material inspector**
+- Material name.
+- Density.
+- Mass.
+- Hardness.
+- Composition.
+- Other available properties.
+
+**Simulation controls**
+- Pause.
+- Play.
+- Normal speed.
+- Accelerated speed.
+- Slow speed.
+
+**World controls**
+- Camera movement.
+- Selection.
+- Inspection.
+- Basic terrain editing.
+
+Design the interface to work on desktop and mobile browsers.
+
+Support touch interaction and responsive layouts.
+
+Avoid covering important gameplay areas with excessive panels.
+
+# 12. TIME AND SIMULATION MANAGEMENT
+
+Create a functioning simulation clock.
+
+Implement:
+
+- Day and night.
+- Simulation time.
+- Pause.
+- Resume.
+- Time acceleration.
+- Slow simulation.
+
+Use a fixed-timestep simulation architecture.
+
+Rendering and simulation must be decoupled.
+
+Changing simulation speed must not cause physics instability.
+
+AI decision-making should run at appropriate intervals rather than every rendered frame.
+
+# 13. SAVE AND LOAD
+
+Saving is mandatory.
+
+Implement a persistent save system.
+
+Save:
+
+- World seed.
+- World modifications.
+- Generated and modified chunks.
+- Founding inhabitants.
+- Character identities.
+- Character statistics.
+- Inventories.
+- Needs.
+- Memories.
+- Current activities.
+- Resource quantities.
+- Time.
+- Simulation settings.
+
+Use versioned save data.
+
+Create a save schema that can evolve without destroying older saves.
+
+Saving and loading must be tested.
+
+The game must not lose its founding inhabitants or world changes when refreshed.
+
+### Main menu
+
+Create:
+
+- New Game.
+- Continue.
+- Save.
+- Load.
+- Settings.
+
+New Game must genuinely create a fresh world.
+
+Continue must load an existing save.
+
+Do not leave nonfunctional menu options.
+
+# 14. PERFORMANCE AND SCALABILITY
+
+We eventually want large populations and extensive worlds.
+
+Build the foundation accordingly.
+
+Implement:
+
+- Chunk-based rendering.
+- Frustum culling.
+- Appropriate level of detail.
+- Efficient voxel mesh generation.
+- Reusable materials.
+- Efficient agent updates.
+- Simulation distance.
+- Appropriate physics activation distances.
+- Memory management.
+
+Distant regions should use simplified simulation.
+
+Nearby regions should receive more detailed simulation.
+
+Do not sacrifice the accuracy of important interactions merely to display a large number of decorative objects.
+
+Establish a mobile-friendly graphics baseline.
+
+# 15. DIAGNOSTICS AND DEVELOPMENT TOOLS
+
+Build internal debugging tools.
+
+We need visibility into what the simulation is actually doing.
+
+Provide a developer diagnostics panel showing:
+
+- Current FPS.
+- Simulation tick rate.
+- Active chunks.
+- Loaded chunks.
+- Active physics objects.
+- Agent count.
+- Agent decision updates.
+- Resource counts.
+- Simulation errors.
+- Save status.
+
+Provide an agent inspection mode.
+
+When selecting an inhabitant, show:
+
+- Current goal.
+- Current action.
+- Current needs.
+- Current inventory.
+- Recent decisions.
+- Recent successes or failures.
+- Current target.
+
+This is especially important because we need to diagnose why autonomous agents behave incorrectly.
+
+Make debugging tools accessible without cluttering normal gameplay.
+
+# 16. ACCEPTANCE TESTS — DO NOT SKIP
+
+Before declaring this operation complete, test the actual game.
+
+### World tests
+
+- A new world generates.
+- Terrain renders correctly.
+- Different materials are distinguishable.
+- Chunks load and unload.
+- World modifications persist.
+- World generation remains deterministic.
+
+### Material and physics tests
+
+- Material definitions are consistent.
+- Mass calculations work.
+- Gravity works.
+- Collision works.
+- Blocks can be removed and placed.
+- Resources do not duplicate during collection.
+
+### Inhabitant tests
+
+- Exactly six founders are created.
+- Each has a unique identity.
+- Agents can move.
+- Agents can navigate around obstacles.
+- Agents can identify food.
+- Agents can identify water.
+- Agents can collect resources.
+- Agents can eat and drink.
+- Their needs change over time.
+- Their individual inventories update correctly.
+
+### AI tests
+
+- Agents make decisions without player commands.
+- Agents respond to hunger and thirst.
+- Agents can change goals when circumstances change.
+- Agents do not endlessly repeat impossible actions.
+- Agents do not become permanently stuck.
+- Agents maintain individual state.
+
+### Interface tests
+
+- Camera controls work.
+- Inhabitants can be selected.
+- Inspection panels show correct data.
+- Simulation speed controls work.
+- Mobile and desktop layouts are usable.
+
+### Persistence tests
+
+- Save works.
+- Load works.
+- Refreshing does not destroy the save.
+- Character identities persist.
+- Inventories persist.
+- World modifications persist.
+
+### Technical tests
+
+- Build succeeds.
+- No critical runtime errors.
+- No critical console errors.
+- No obvious memory leaks.
+- No major performance regressions.
+
+If browser testing is available, test the running application.
+
+Do not treat a successful compilation as proof that the game works.
+
+# 17. IMPLEMENTATION PRIORITIES
+
+If time or development limits prevent completion of everything, prioritize in this order:
+
+1. A functioning 3D world.
+2. Actual voxel terrain and material data.
+3. Gravity and basic physics.
+4. Six functioning inhabitants.
+5. Autonomous movement and survival behavior.
+6. Food and water mechanics.
+7. Resource gathering and inventories.
+8. Camera and player interaction.
+9. Save/load.
+10. Interface polish.
+11. Additional performance improvements.
+
+Do not fake incomplete features.
+
+Report anything unfinished honestly.
+
+# 18. FINAL DEVELOPMENT REPORT
+
+When implementation is complete, provide a detailed report containing:
+
+1. What was actually implemented.
+2. Files created or modified.
+3. Architecture and systems established.
+4. Tests performed.
+5. Tests passed.
+6. Tests failed.
+7. Known bugs.
+8. Features not yet implemented.
+9. Performance observations.
+10. Any architectural limitations that could affect future operations.
+
+Include clear instructions for starting a new game and testing the six founding inhabitants.
+
+Do not begin Operation 2.
+
+Do not automatically expand the scope.
+
+Our objective is to finish, test, and stabilize Genesis before moving forward.
+
+---
+
+# FINAL DIRECTIVE
+
+MICROVERSE MK2 must become a living simulation, not a collection of disconnected features.
+
+Every system should eventually interact with the others.
+
+Materials influence physics.
+
+Physics influences survival.
+
+Survival influences behavior.
+
+Behavior influences resource gathering.
+
+Resources influence technology.
+
+Technology influences civilization.
+
+Intelligence influences discovery.
+
+Discovery influences the future of the entire world.
+
+**Build the foundation correctly. Make it playable. Test it. Preserve it.**
+
+This is the beginning of MICROVERSE MK2.

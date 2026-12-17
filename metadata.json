@@ -1,0 +1,6 @@
+{
+  "name": "MICROVERSE MK2 — Genesis",
+  "description": "A 3D living voxel world simulation with universal physical materials, fluid dynamics, and six autonomous founding inhabitants.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,418 @@
+import * as THREE from 'three';
+import type { Inhabitant } from '../simulation/inhabitants';
+import { getMaterial } from '../simulation/materials';
+
+export interface InhabitantMeshRig {
+  root: THREE.Group;
+  bodyGroup: THREE.Group;
+  headGroup: THREE.Group;
+  leftArmPivot: THREE.Group;
+  rightArmPivot: THREE.Group;
+  leftLegPivot: THREE.Group;
+  rightLegPivot: THREE.Group;
+  heldProp: THREE.Mesh;
+  heldMat: THREE.MeshStandardMaterial;
+  selectionRing: THREE.Mesh;
+  hitProxy: THREE.Mesh;
+  dispose: () => void;
+}
+
+function createContactShadowTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 64;
+  const ctx = c.getContext('2d')!;
+  const grad = ctx.createRadialGradient(32, 32, 4, 32, 32, 30);
+  grad.addColorStop(0, 'rgba(0,0,0,0.48)');
+  grad.addColorStop(0.65, 'rgba(0,0,0,0.18)');
+  grad.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 64, 64);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+let sharedShadowTex: THREE.CanvasTexture | null = null;
+
+/**
+ * Builds a composite 11-part voxel-inspired humanoid character rig grounded at y=0,
+ * reflecting the inhabitant's distinct identity, clothing, hair style, and physical proportions.
+ */
+export function createInhabitantRig(agent: Inhabitant, shadowsEnabled: boolean): InhabitantMeshRig {
+  if (!sharedShadowTex) sharedShadowTex = createContactShadowTexture();
+
+  const root = new THREE.Group();
+  root.name = `inhabitant_${agent.id}`;
+
+  const geometries: THREE.BufferGeometry[] = [];
+  const materials: THREE.Material[] = [];
+
+  const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
+    geometries.push(g);
+    return g;
+  };
+  const trackMat = <T extends THREE.Material>(m: T): T => {
+    materials.push(m);
+    return m;
+  };
+
+  const skinMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: agent.appearance.skinHex,
+      roughness: 0.72,
+      metalness: 0.02,
+    })
+  );
+  const hairMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: agent.appearance.hairHex,
+      roughness: 0.88,
+      metalness: 0.04,
+    })
+  );
+  const tunicMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: agent.appearance.tunicHex,
+      roughness: 0.82,
+      metalness: 0.02,
+    })
+  );
+  const trouserMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: agent.appearance.trouserHex,
+      roughness: 0.85,
+      metalness: 0.03,
+    })
+  );
+  const accentMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: agent.appearance.accentHex,
+      roughness: 0.45,
+      metalness: 0.28,
+    })
+  );
+  const bootMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: '#3a2b20',
+      roughness: 0.62,
+      metalness: 0.08,
+    })
+  );
+  const eyeMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: '#1b1d22',
+      roughness: 0.25,
+      metalness: 0.1,
+    })
+  );
+
+  // Soft grounded contact shadow disc (offset +0.02 to prevent Z-fighting)
+  const shadowGeo = trackGeo(new THREE.PlaneGeometry(0.95, 0.95));
+  const shadowMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      map: sharedShadowTex,
+      transparent: true,
+      depthWrite: false,
+      opacity: 0.8,
+    })
+  );
+  const contactShadow = new THREE.Mesh(shadowGeo, shadowMat);
+  contactShadow.rotation.x = -Math.PI / 2;
+  contactShadow.position.y = 0.02;
+  root.add(contactShadow);
+
+  // Crisp selection ring (hidden unless selected)
+  const ringGeo = trackGeo(new THREE.RingGeometry(0.46, 0.58, 28));
+  const ringMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: '#f5b942',
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.92,
+      depthWrite: false,
+    })
+  );
+  const selectionRing = new THREE.Mesh(ringGeo, ringMat);
+  selectionRing.rotation.x = -Math.PI / 2;
+  selectionRing.position.y = 0.035;
+  selectionRing.visible = false;
+  root.add(selectionRing);
+
+  const bodyGroup = new THREE.Group();
+  root.add(bodyGroup);
+
+  // Legs (hip pivot at y=0.68)
+  const legGeo = trackGeo(new THREE.BoxGeometry(0.18, 0.54, 0.19));
+  const bootGeo = trackGeo(new THREE.BoxGeometry(0.2, 0.16, 0.24));
+
+  const buildLeg = (xOff: number) => {
+    const pivot = new THREE.Group();
+    pivot.position.set(xOff, 0.68, 0);
+    const leg = new THREE.Mesh(legGeo, trouserMat);
+    leg.position.set(0, -0.27, 0);
+    leg.castShadow = shadowsEnabled;
+    leg.receiveShadow = shadowsEnabled;
+    pivot.add(leg);
+
+    const boot = new THREE.Mesh(bootGeo, bootMat);
+    boot.position.set(0, -0.60, 0.02);
+    boot.castShadow = shadowsEnabled;
+    pivot.add(boot);
+    bodyGroup.add(pivot);
+    return pivot;
+  };
+
+  const leftLegPivot = buildLeg(-0.115);
+  const rightLegPivot = buildLeg(0.115);
+
+  // Torso (tunic + belt + shoulder trim)
+  const torsoGeo = trackGeo(new THREE.BoxGeometry(0.46, 0.58, 0.26));
+  const torso = new THREE.Mesh(torsoGeo, tunicMat);
+  torso.position.set(0, 0.97, 0);
+  torso.castShadow = shadowsEnabled;
+  torso.receiveShadow = shadowsEnabled;
+  bodyGroup.add(torso);
+
+  const beltGeo = trackGeo(new THREE.BoxGeometry(0.49, 0.09, 0.29));
+  const belt = new THREE.Mesh(beltGeo, bootMat);
+  belt.position.set(0, 0.74, 0);
+  bodyGroup.add(belt);
+
+  const buckleGeo = trackGeo(new THREE.BoxGeometry(0.1, 0.09, 0.04));
+  const buckle = new THREE.Mesh(buckleGeo, accentMat);
+  buckle.position.set(0, 0.74, 0.15);
+  bodyGroup.add(buckle);
+
+  const collarGeo = trackGeo(new THREE.BoxGeometry(0.32, 0.07, 0.28));
+  const collar = new THREE.Mesh(collarGeo, accentMat);
+  collar.position.set(0, 1.24, 0);
+  bodyGroup.add(collar);
+
+  // Articulated Arms (shoulder pivot at y=1.2)
+  const sleeveGeo = trackGeo(new THREE.BoxGeometry(0.16, 0.34, 0.17));
+  const forearmGeo = trackGeo(new THREE.BoxGeometry(0.14, 0.26, 0.15));
+
+  const buildArm = (xOff: number) => {
+    const pivot = new THREE.Group();
+    pivot.position.set(xOff, 1.2, 0);
+
+    const sleeve = new THREE.Mesh(sleeveGeo, tunicMat);
+    sleeve.position.set(0, -0.15, 0);
+    sleeve.castShadow = shadowsEnabled;
+    pivot.add(sleeve);
+
+    const hand = new THREE.Mesh(forearmGeo, skinMat);
+    hand.position.set(0, -0.42, 0);
+    hand.castShadow = shadowsEnabled;
+    pivot.add(hand);
+
+    bodyGroup.add(pivot);
+    return pivot;
+  };
+
+  const leftArmPivot = buildArm(-0.31);
+  const rightArmPivot = buildArm(0.31);
+
+  // Dynamic held resource prop attached to right hand
+  const heldGeo = trackGeo(new THREE.BoxGeometry(0.24, 0.24, 0.24));
+  const heldMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: '#a98153',
+      roughness: 0.72,
+      metalness: 0.1,
+    })
+  );
+  const heldProp = new THREE.Mesh(heldGeo, heldMat);
+  heldProp.position.set(0, -0.56, 0.16);
+  heldProp.visible = false;
+  heldProp.castShadow = shadowsEnabled;
+  rightArmPivot.add(heldProp);
+
+  // Head + Hair + Eyes
+  const headGroup = new THREE.Group();
+  headGroup.position.set(0, 1.3, 0);
+  bodyGroup.add(headGroup);
+
+  const headGeo = trackGeo(new THREE.BoxGeometry(0.36, 0.36, 0.36));
+  const headMesh = new THREE.Mesh(headGeo, skinMat);
+  headMesh.position.set(0, 0.18, 0);
+  headMesh.castShadow = shadowsEnabled;
+  headMesh.receiveShadow = shadowsEnabled;
+  headGroup.add(headMesh);
+
+  // Eyes facing +Z
+  const eyeGeo = trackGeo(new THREE.BoxGeometry(0.055, 0.055, 0.02));
+  const leftEye = new THREE.Mesh(eyeGeo, eyeMat);
+  leftEye.position.set(-0.085, 0.20, 0.182);
+  headGroup.add(leftEye);
+  const rightEye = new THREE.Mesh(eyeGeo, eyeMat);
+  rightEye.position.set(0.085, 0.20, 0.182);
+  headGroup.add(rightEye);
+
+  // Distinct hair geometry per style
+  const hairTopGeo = trackGeo(new THREE.BoxGeometry(0.4, 0.12, 0.4));
+  const hairTop = new THREE.Mesh(hairTopGeo, hairMat);
+  hairTop.position.set(0, 0.36, -0.01);
+  hairTop.castShadow = shadowsEnabled;
+  headGroup.add(hairTop);
+
+  const hairBackGeo = trackGeo(
+    new THREE.BoxGeometry(
+      0.39,
+      agent.appearance.hairStyle === 'long' ? 0.44 : agent.appearance.hairStyle === 'bob' ? 0.30 : 0.22,
+      0.1
+    )
+  );
+  const hairBack = new THREE.Mesh(hairBackGeo, hairMat);
+  hairBack.position.set(
+    0,
+    agent.appearance.hairStyle === 'long' ? 0.14 : agent.appearance.hairStyle === 'bob' ? 0.20 : 0.24,
+    -0.17
+  );
+  headGroup.add(hairBack);
+
+  if (agent.appearance.hairStyle === 'bun') {
+    const bunGeo = trackGeo(new THREE.BoxGeometry(0.16, 0.16, 0.14));
+    const bun = new THREE.Mesh(bunGeo, hairMat);
+    bun.position.set(0, 0.32, -0.24);
+    headGroup.add(bun);
+  }
+
+  // Dedicated invisible raycast hitbox on layer 1 for effortless desktop + touch selection
+  const hitGeo = trackGeo(new THREE.BoxGeometry(0.85, 1.9, 0.85));
+  const hitMat = trackMat(new THREE.MeshBasicMaterial({ visible: false }));
+  const hitProxy = new THREE.Mesh(hitGeo, hitMat);
+  hitProxy.position.set(0, 0.95, 0);
+  hitProxy.userData.inhabitantId = agent.id;
+  hitProxy.layers.enable(1);
+  root.add(hitProxy);
+
+  return {
+    root,
+    bodyGroup,
+    headGroup,
+    leftArmPivot,
+    rightArmPivot,
+    leftLegPivot,
+    rightLegPivot,
+    heldProp,
+    heldMat,
+    selectionRing,
+    hitProxy,
+    dispose: () => {
+      geometries.forEach((g) => g.dispose());
+      materials.forEach((m) => m.dispose());
+    },
+  };
+}
+
+/**
+ * Updates 3D transform, physical proportions, held resource prop, and procedural limb animations.
+ */
+export function updateInhabitantRig(
+  rig: InhabitantMeshRig,
+  agent: Inhabitant,
+  isSelected: boolean,
+  dt: number
+): void {
+  // Smoothly interpolate visual position to keep motion silky at any simulation speed
+  const lerpAlpha = 1 - Math.exp(-16 * Math.min(0.1, dt));
+  rig.root.position.x = THREE.MathUtils.lerp(rig.root.position.x, agent.x, lerpAlpha);
+  rig.root.position.y = THREE.MathUtils.lerp(rig.root.position.y, agent.y, lerpAlpha);
+  rig.root.position.z = THREE.MathUtils.lerp(rig.root.position.z, agent.z, lerpAlpha);
+
+  // Shortest-angle yaw damping
+  let diff = agent.yaw - rig.bodyGroup.rotation.y;
+  while (diff > Math.PI) diff -= Math.PI * 2;
+  while (diff < -Math.PI) diff += Math.PI * 2;
+  rig.bodyGroup.rotation.y += diff * (1 - Math.exp(-12 * Math.min(0.1, dt)));
+
+  // Reflect actual physical body height & mass build
+  const heightScale = agent.body.heightM / 1.72;
+  const massWidthScale = 0.86 + Math.min(0.32, Math.max(0, (agent.body.bodyMassKg - 50) / 110));
+  rig.bodyGroup.scale.set(massWidthScale, heightScale, massWidthScale);
+
+  rig.selectionRing.visible = isSelected;
+
+  // Held resource prop visibility & color
+  if (agent.heldMaterialId !== null) {
+    rig.heldProp.visible = true;
+    rig.heldMat.color.set(getMaterial(agent.heldMaterialId).visual.hex);
+  } else {
+    rig.heldProp.visible = false;
+  }
+
+  // Procedural posture & limb animation
+  const p = agent.animPhase;
+  rig.bodyGroup.position.y = 0;
+  rig.bodyGroup.rotation.x = 0;
+
+  if (!agent.alive) {
+    rig.bodyGroup.rotation.x = -Math.PI / 2;
+    rig.bodyGroup.position.y = 0.16;
+    return;
+  }
+
+  switch (agent.currentAction) {
+    case 'MOVE': {
+      const swing = Math.sin(p) * 0.65;
+      rig.leftLegPivot.rotation.x = swing;
+      rig.rightLegPivot.rotation.x = -swing;
+      rig.leftArmPivot.rotation.x = -swing * 0.78;
+      rig.rightArmPivot.rotation.x = agent.heldMaterialId ? -0.65 : swing * 0.78;
+      rig.bodyGroup.position.y = Math.abs(Math.sin(p)) * 0.06;
+      rig.headGroup.rotation.y = Math.sin(p * 0.5) * 0.08;
+      break;
+    }
+    case 'HARVEST':
+    case 'BUILD': {
+      const chop = Math.sin(p * 2.4) * 0.85 - 0.55;
+      rig.rightArmPivot.rotation.x = chop;
+      rig.leftArmPivot.rotation.x = -0.35 + Math.cos(p * 2.4) * 0.25;
+      rig.leftLegPivot.rotation.x = -0.15;
+      rig.rightLegPivot.rotation.x = 0.15;
+      rig.bodyGroup.rotation.x = 0.14;
+      rig.headGroup.rotation.y = 0;
+      break;
+    }
+    case 'EAT':
+    case 'DRINK': {
+      const sip = -1.15 + Math.sin(p * 2.2) * 0.22;
+      rig.rightArmPivot.rotation.x = sip;
+      rig.leftArmPivot.rotation.x = -0.25;
+      rig.leftLegPivot.rotation.x = 0;
+      rig.rightLegPivot.rotation.x = 0;
+      rig.headGroup.rotation.x = 0.12 + Math.sin(p * 2.2) * 0.08;
+      break;
+    }
+    case 'REST': {
+      // Resting seated/crouched posture
+      rig.bodyGroup.position.y = -0.24;
+      rig.leftLegPivot.rotation.x = -1.1;
+      rig.rightLegPivot.rotation.x = -1.1;
+      rig.leftArmPivot.rotation.x = -0.45;
+      rig.rightArmPivot.rotation.x = -0.45;
+      rig.headGroup.rotation.x = 0.18 + Math.sin(p * 0.5) * 0.05;
+      break;
+    }
+    case 'SOCIALIZE': {
+      rig.leftLegPivot.rotation.x = 0;
+      rig.rightLegPivot.rotation.x = 0;
+      rig.rightArmPivot.rotation.x = -0.55 + Math.sin(p * 1.8) * 0.22;
+      rig.leftArmPivot.rotation.x = -0.25 + Math.cos(p * 1.4) * 0.15;
+      rig.headGroup.rotation.y = Math.sin(p * 0.9) * 0.18;
+      break;
+    }
+    default: {
+      // Idle gentle breathing & ambient glance
+      rig.leftLegPivot.rotation.x = 0;
+      rig.rightLegPivot.rotation.x = 0;
+      rig.leftArmPivot.rotation.x = Math.sin(p * 0.6) * 0.05;
+      rig.rightArmPivot.rotation.x = -Math.sin(p * 0.6) * 0.05;
+      rig.headGroup.rotation.y = Math.sin(p * 0.45) * 0.22;
+      rig.headGroup.rotation.x = 0;
+      break;
+    }
+  }
+}
