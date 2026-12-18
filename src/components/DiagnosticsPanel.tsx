@@ -321,6 +321,17 @@ export const DiagnosticsPanel: React.FC<Props> = ({
                 {nav.canopySupportIncidents} canopy · {nav.failedHarvestApproaches} harv · {nav.resourceCollisionIncidents} col
               </span>
             </div>
+            <div className="flex justify-between col-span-2">
+              <span className="text-slate-400 font-sans">Max Stuck / Churn / Unreach</span>
+              <span className={nav.maxStuckDurationSec <= 8 ? 'text-emerald-300' : 'text-amber-300'}>
+                {nav.maxStuckDurationSec}s · {nav.goalChurnEvents} churn · {nav.unreachableTargetCount} unreach
+              </span>
+            </div>
+            {nav.lastFailureReason && (
+              <div className="col-span-2 text-[10px] text-slate-400 font-sans truncate" title={nav.lastFailureReason}>
+                Last nav note: {nav.lastFailureReason}
+              </div>
+            )}
           </div>
         </div>
 

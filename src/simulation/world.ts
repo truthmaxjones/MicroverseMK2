@@ -1730,24 +1730,37 @@ export class VoxelWorld {
     };
     this.dynamicObjects.push(obj);
 
-    // Cap active dynamic objects cleanly: prefer evicting oldest unreserved organic litter first
-    if (this.dynamicObjects.length > 160) {
-      let evictIdx = -1;
-      for (let i = 0; i < this.dynamicObjects.length - 1; i++) {
-        const cand = this.dynamicObjects[i];
-        if (
-          !cand.reservedByAgentId &&
-          (cand.materialId === MaterialId.LEAVES || cand.materialId === MaterialId.SEEDS)
-        ) {
-          evictIdx = i;
+    // Conservation-safe cap for active dynamic objects:
+    // First consolidate/merge any two unreserved collectible bundles of identical material
+    // so zero physical resource units are ever silently deleted!
+    while (this.dynamicObjects.length > 160) {
+      let merged = false;
+      for (let i = 0; i < this.dynamicObjects.length - 1 && !merged; i++) {
+        const a = this.dynamicObjects[i];
+        if (a.isFallingBlock || a.reservedByAgentId) continue;
+        for (let j = i + 1; j < this.dynamicObjects.length - 1; j++) {
+          const b = this.dynamicObjects[j];
+          if (b.isFallingBlock || b.reservedByAgentId || b.materialId !== a.materialId) continue;
+          // Prefer merging nearby bundles first; fallback to any matching material
+          a.quantity += b.quantity;
+          a.massKg = Math.max(0.05, computeItemMassKg(a.materialId, a.quantity));
+          a.ageSec = Math.min(a.ageSec, b.ageSec);
+          this.dynamicObjects.splice(j, 1);
+          merged = true;
           break;
         }
       }
-      if (evictIdx === -1) {
-        evictIdx = this.dynamicObjects.findIndex((o) => !o.reservedByAgentId);
+      if (!merged) {
+        // Only if 160+ objects exist with no mergeable identical pairs, trim purely cosmetic leaf litter
+        const leafIdx = this.dynamicObjects.findIndex(
+          (o, idx) => idx < this.dynamicObjects.length - 1 && !o.reservedByAgentId && o.materialId === MaterialId.LEAVES
+        );
+        if (leafIdx !== -1) {
+          this.dynamicObjects.splice(leafIdx, 1);
+        } else {
+          break; // Never silently destroy unique valuable materials
+        }
       }
-      if (evictIdx === -1) evictIdx = 0;
-      this.dynamicObjects.splice(evictIdx, 1);
     }
     return obj;
   }

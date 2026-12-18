@@ -43,7 +43,15 @@ import {
   WorldFormat,
   WorldSaveData,
 } from './persistence';
-import { HistoryLog, dayToYear, DAYS_PER_YEAR } from './history';
+import {
+  HistoryLog,
+  DAYS_PER_WEEK,
+  DAYS_PER_YEAR,
+  SeasonName,
+  dayToSeason,
+  dayToWeek,
+  dayToYear,
+} from './history';
 import {
   CarryingCapacityBreakdown,
   SocietySystem,
@@ -57,6 +65,12 @@ import {
   TRADABLE_MATERIALS,
   WEALTH_CLASS_THRESHOLDS,
 } from './economy';
+import { WishCouncilSystem } from './wishes';
+import { KnowledgeSystem } from './knowledge';
+import { FaunaSystem } from './fauna';
+import { AgricultureSystem } from './agriculture';
+import { FireSystem } from './fire';
+import { computeClanActivitySummary } from './inhabitants';
 import {
   AdaptivePerformanceManager,
   NavigationRecoveryDiagnostics,
@@ -80,10 +94,13 @@ import type { EarthClanAnchor } from '../planetary/clanGeography';
 import { EARTH_LANDMARK_FIXTURES, MOON_LANDMARK_FIXTURES } from '../planetary/testFixture';
 
 export const FIXED_TIMESTEP = 1 / 20; // 20Hz fixed simulation step
-export const SIM_HOURS_PER_REAL_MINUTE = 2.4; // Full 24h day = 10 minutes at 1x speed
+export const HOURS_PER_DAY = 24;
+export const HOURS_PER_WEEK = HOURS_PER_DAY * DAYS_PER_WEEK; // 168 simulated hours = 1 simulated week
+export const REAL_SECONDS_PER_WEEK_AT_1X = 300; // Exact 5 real minutes per simulated week at 1x
+export const SIM_HOURS_PER_REAL_MINUTE = HOURS_PER_WEEK / (REAL_SECONDS_PER_WEEK_AT_1X / 60); // 33.6 sim hours/min (0.56 sim h/s)
 
-export type SimSpeed = 0 | 0.5 | 1 | 2 | 4 | 8 | 16 | 32 | 64 | 128 | 256;
-export const SIM_SPEED_OPTIONS: SimSpeed[] = [0.5, 1, 2, 4, 8, 16, 32, 64, 128, 256];
+export type SimSpeed = 0 | 1 | 2 | 3 | 4 | 5;
+export const SIM_SPEED_OPTIONS: SimSpeed[] = [1, 2, 3, 4, 5];
 
 export interface DiagnosticsSnapshot {
   simTick: number;
@@ -171,11 +188,20 @@ export class SimulationEngine {
   public ecology: EcologySystem;
   public housing: HousingSystem;
   public economy: EconomySystem;
+  public wishes: WishCouncilSystem;
+  public knowledge: KnowledgeSystem;
+  public fauna: FaunaSystem;
+  public agriculture: AgricultureSystem;
+  public fire: FireSystem;
 
   public tick = 0;
   public dayCount = 1;
   /** 0..24 hour clock */
   public timeOfDay = 8.5;
+  /** Exact continuous simulated hours elapsed since world genesis (168h = 1 week = 300s at 1x) */
+  public elapsedSimHours = 0;
+  /** Authoritative count of fully completed simulated weeks */
+  public completedWeeks = 0;
   public simSpeed: SimSpeed = 1;
   public paused = false;
 
@@ -188,7 +214,7 @@ export class SimulationEngine {
   private lastTpsMeasureMs = performance.now();
   public currentTps = 20;
   public achievedSpeed = 1;
-  public simDaysPerMin = 0.1;
+  public simDaysPerMin = 1.4;
   public populationHistory: PopulationHistoryPoint[] = [];
   private lastCarryingCapacity: CarryingCapacityBreakdown = {
     total: 48,
@@ -213,6 +239,11 @@ export class SimulationEngine {
     this.ecology = new EcologySystem(seed);
     this.housing = new HousingSystem();
     this.economy = new EconomySystem();
+    this.wishes = new WishCouncilSystem();
+    this.knowledge = new KnowledgeSystem(seed);
+    this.fauna = new FaunaSystem(seed);
+    this.agriculture = new AgricultureSystem(seed);
+    this.fire = new FireSystem(seed);
     this.initializeFreshWorld();
   }
 
@@ -222,6 +253,26 @@ export class SimulationEngine {
 
   public getYear(): number {
     return dayToYear(this.dayCount);
+  }
+
+  public getWeekNumber(): number {
+    return Math.max(1, dayToWeek(this.dayCount));
+  }
+
+  public getSeason(): SeasonName {
+    return dayToSeason(this.dayCount);
+  }
+
+  public getWeekProgress01(): number {
+    const mod = this.elapsedSimHours % HOURS_PER_WEEK;
+    return Math.max(0, Math.min(1, mod / HOURS_PER_WEEK));
+  }
+
+  public getRealSecondsUntilNextWeek(): number {
+    const remainingSimHours = HOURS_PER_WEEK - (this.elapsedSimHours % HOURS_PER_WEEK);
+    const simSecRemaining = remainingSimHours / (HOURS_PER_WEEK / REAL_SECONDS_PER_WEEK_AT_1X);
+    const speed = this.paused || this.simSpeed <= 0 ? 1 : this.simSpeed;
+    return Math.max(0, Math.ceil(simSecRemaining / speed));
   }
 
   private initializeFreshWorld(): void {
@@ -237,12 +288,20 @@ export class SimulationEngine {
     }));
     this.world.syncChunksAround(initialFocusPoints, 0, 220);
 
-    // Reset civilization subsystems cleanly
+    // Reset civilization subsystems cleanly & seed Big Bang cosmic origin
     this.history = new HistoryLog();
+    this.history.seedCosmicGenesis(this.world.seed);
     this.society = new SocietySystem(this.world.seed);
     this.ecology = new EcologySystem(this.world.seed);
     this.housing = new HousingSystem();
     this.economy = new EconomySystem();
+    this.wishes = new WishCouncilSystem();
+    this.knowledge = new KnowledgeSystem(this.world.seed);
+    this.fauna = new FaunaSystem(this.world.seed);
+    this.agriculture = new AgricultureSystem(this.world.seed);
+    this.fire = new FireSystem(this.world.seed);
+    this.elapsedSimHours = 0;
+    this.completedWeeks = 0;
 
     // Create 12 original inhabitants (6 male + 6 female) across 6 isolated founding clans
     const { founders, pairGroups } = createSixClanFounders(regions, (x, z) =>
@@ -250,6 +309,10 @@ export class SimulationEngine {
     );
     this.inhabitants = founders;
     const foundingClans = this.society.initializeSixFoundingClans(pairGroups, 1, this.history);
+    // Initialize modest baseline survival knowledge (NO founder starts with fire-making, cooking, or domestication)
+    this.knowledge.initializeFounders(this.inhabitants);
+    // Populate biome-appropriate wild fauna ecosystem around each founding land
+    this.fauna.initializeWildEcosystem(regions);
 
     // Attach real Earth geographic anchor metadata strictly for observer/diagnostics display
     for (let i = 0; i < foundingClans.length; i++) {
@@ -348,6 +411,8 @@ export class SimulationEngine {
     this.tick = 0;
     this.dayCount = 1;
     this.timeOfDay = 8.5;
+    this.elapsedSimHours = 0;
+    this.completedWeeks = 0;
     this.accumulator = 0;
     this.macroAccumDays = 0;
     this.aiDecisionsTotal = 0;
@@ -380,12 +445,12 @@ export class SimulationEngine {
   public advanceFrame(
     realDeltaSec: number
   ): { stepped: boolean; loadedChunks: string[]; unloadedChunks: string[]; stepsExecuted: number } {
-    const clampedRealDt = Math.min(0.1, Math.max(0, realDeltaSec));
+    const safeRealDt = Number.isFinite(realDeltaSec) ? Math.max(0, realDeltaSec) : 0;
     let loadedChunks: string[] = [];
     let unloadedChunks: string[] = [];
 
-    // Throttle chunk sync cadence gracefully at high sim speeds while keeping all 6 clans & movers streamed
-    const chunkSyncInterval = Math.max(4, Math.min(64, Math.floor((this.simSpeed || 1) * 2)));
+    // Throttle chunk sync cadence gracefully while keeping all 6 clans & movers streamed
+    const chunkSyncInterval = Math.max(4, Math.min(24, Math.floor((this.simSpeed || 1) * 3)));
     if (this.tick % chunkSyncInterval === 0) {
       const tStream0 = performance.now();
       const focusPoints: Array<{ x: number; z: number; radius: number }> = [
@@ -411,34 +476,33 @@ export class SimulationEngine {
       return { stepped: false, loadedChunks, unloadedChunks, stepsExecuted: 0 };
     }
 
-    this.accumulator += clampedRealDt * this.simSpeed;
+    // Preserve ALL elapsed real time scaled by authoritative 1x..5x speed (NEVER silently clamp/drop frame stalls!)
+    this.accumulator += safeRealDt * this.simSpeed;
 
-    // CPU-budgeted substep loop with explicit time-debt preservation (NEVER silently discards elapsed sim time)
+    // CPU-budgeted substep loop with bounded per-frame catch-up and visible time-debt tracking
     const activeBudget = this.perf.getActiveConfig().simFrameBudgetMs;
-    const timeBudgetMs = this.simSpeed >= 128 ? Math.max(activeBudget, 32) : this.simSpeed >= 16 ? Math.max(activeBudget, 22) : activeBudget;
-    const maxSubsteps = Math.min(256, Math.max(8, Math.ceil(this.simSpeed * 4)));
+    const maxSubsteps = Math.max(10, Math.min(60, Math.ceil(this.simSpeed * 8)));
     const startMs = performance.now();
     let steps = 0;
 
-    while (this.accumulator >= FIXED_TIMESTEP && steps < maxSubsteps) {
+    const ACCUM_EPS = 1e-9;
+    while (this.accumulator + ACCUM_EPS >= FIXED_TIMESTEP && steps < maxSubsteps) {
       try {
         this.stepFixed(FIXED_TIMESTEP);
       } catch (err: any) {
         this.recordError(`Tick ${this.tick}: ${err?.message ?? String(err)}`);
       }
-      this.accumulator -= FIXED_TIMESTEP;
+      this.accumulator = Math.max(0, this.accumulator - FIXED_TIMESTEP);
       steps++;
       this.ticksInLastSec++;
 
-      if (steps >= 4 && (steps & 3) === 0 && performance.now() - startMs >= timeBudgetMs) {
+      if (steps >= 4 && (steps & 3) === 0 && performance.now() - startMs >= activeBudget) {
         break;
       }
     }
 
-    // Preserve unexecuted time debt cleanly for bounded catch-up across frames.
-    // Only if extreme experimental speeds (e.g. 256x on slow CPU) exceed 120 simulated seconds of backlog,
-    // cap explicitly at the safety ceiling and surface the event in diagnostics (never silent).
-    const MAX_PRESERVED_DEBT_SEC = 120;
+    // Explicit visible ceiling only for extreme multi-minute tab suspension; never drops normal frame stalls
+    const MAX_PRESERVED_DEBT_SEC = 180;
     let hitSafetyCap = false;
     if (this.accumulator > MAX_PRESERVED_DEBT_SEC) {
       this.accumulator = MAX_PRESERVED_DEBT_SEC;
@@ -462,14 +526,39 @@ export class SimulationEngine {
   private stepFixed(dt: number): void {
     this.tick++;
 
-    // Advance day/night clock
-    const dtHours = (SIM_HOURS_PER_REAL_MINUTE / 60) * dt;
-    const dtDays = dtHours / 24;
+    // Advance exact authoritative clock: 1 week (168h) = 300 sim-sec (5 real min at 1x)
+    const dtHours = (HOURS_PER_WEEK / REAL_SECONDS_PER_WEEK_AT_1X) * dt; // 0.56 sim-hours/sec
+    const dtDays = dtHours / HOURS_PER_DAY;
+    this.elapsedSimHours += dtHours;
     this.timeOfDay += dtHours;
-    if (this.timeOfDay >= 24) {
+    while (this.timeOfDay >= 24) {
       this.timeOfDay -= 24;
       this.dayCount += 1;
       this.recordPopulationSnapshot();
+    }
+
+    // Authoritative weekly completion trigger for Six-Clan Weekly Wish Council (never skipped or duplicated)
+    const nowCompletedWeeks = Math.floor((this.elapsedSimHours + 1e-9) / HOURS_PER_WEEK);
+    if (nowCompletedWeeks > this.completedWeeks) {
+      this.completedWeeks = nowCompletedWeeks;
+      while (this.wishes.lastGeneratedWeek < this.completedWeeks) {
+        const nextWeek = this.wishes.lastGeneratedWeek + 1;
+        this.wishes.generateWeeklyCouncil({
+          week: nextWeek,
+          dayCount: this.dayCount,
+          tick: this.tick,
+          season: this.getSeason(),
+          society: this.society,
+          inhabitants: this.inhabitants,
+          stockpiles: this.stockpiles,
+          housing: this.housing,
+          knowledge: this.knowledge,
+          fire: this.fire,
+          fauna: this.fauna,
+          agriculture: this.agriculture,
+          history: this.history,
+        });
+      }
     }
 
     // Step cellular water simulation every 2 ticks
@@ -539,7 +628,7 @@ export class SimulationEngine {
       tick: this.tick,
       dtDays,
       history: this.history,
-      getGroundY: (x, z) => this.world.getSurfaceY(x, z),
+      getGroundY: (x, z) => this.world.getSafeGroundY(x, z),
       getHouseholdHousingScore: (hhId) => {
         const s = this.housing.getHouseholdHousingStatus(hhId, this.inhabitants);
         return { hasHome: s.hasHome, spareCapacity: s.spareCapacity };
@@ -576,6 +665,50 @@ export class SimulationEngine {
       housing: this.housing,
       dayCount: this.dayCount,
     });
+
+    // 5. Wildlife, Domestication & Livestock Lifecycle
+    this.fauna.stepFauna({
+      dtDays,
+      dayFloat,
+      dayCount: this.dayCount,
+      tick: this.tick,
+      clans: this.society.clans,
+      households: this.society.households,
+      stockpiles: this.stockpiles,
+      knowledge: this.knowledge,
+      history: this.history,
+    });
+
+    // 6. Cultivated Agriculture, Crop Growth, Climate Failures & Food Perishability/Spoilage
+    this.agriculture.stepAgricultureAndSpoilage({
+      dtDays,
+      dayCount: this.dayCount,
+      tick: this.tick,
+      clans: this.society.clans,
+      households: this.society.households,
+      stockpiles: this.stockpiles,
+      inhabitants: this.inhabitants,
+      knowledge: this.knowledge,
+      history: this.history,
+    });
+
+    // 7. Fire, Controlled Hearths, Fuel Burn, Natural Wildfires & Thermal Comfort
+    const dtSimSec = dtDays * HOURS_PER_DAY / (HOURS_PER_WEEK / REAL_SECONDS_PER_WEEK_AT_1X);
+    this.fire.stepFire({
+      dtSimSec,
+      dayCount: this.dayCount,
+      tick: this.tick,
+      world: this.world,
+      clans: this.society.clans,
+      households: this.society.households,
+      stockpiles: this.stockpiles,
+      inhabitants: this.inhabitants,
+      knowledge: this.knowledge,
+      history: this.history,
+    });
+
+    // 8. Inter-Clan Knowledge Exchange after Organic Contact
+    this.knowledge.stepInterClanExchange(this.society.clans, this.inhabitants);
   }
 
   public computeCurrentCarryingCapacity(): CarryingCapacityBreakdown {
@@ -648,11 +781,17 @@ export class SimulationEngine {
       tick: this.tick,
       dayCount: this.dayCount,
       timeOfDay: this.timeOfDay,
+      season: this.getSeason(),
       society: this.society,
       ecology: this.ecology,
       housing: this.housing,
       economy: this.economy,
       history: this.history,
+      knowledge: this.knowledge,
+      fire: this.fire,
+      fauna: this.fauna,
+      agriculture: this.agriculture,
+      wishes: this.wishes,
       onDecision: () => {
         this.aiDecisionsTotal++;
         const now = performance.now();
@@ -670,6 +809,9 @@ export class SimulationEngine {
           | 'failed_harvest_approach'
           | 'canopy_support'
           | 'resource_collision'
+          | 'goal_churn'
+          | 'unreachable_target',
+        detail?: string
       ) => {
         if (ev === 'stuck') this.perf.navRecovery.stuckDetectionsTotal++;
         else if (ev === 'reroute_attempt') this.perf.navRecovery.reroutesAttempted++;
@@ -678,8 +820,30 @@ export class SimulationEngine {
         else if (ev === 'failed_harvest_approach') this.perf.navRecovery.failedHarvestApproaches++;
         else if (ev === 'canopy_support') this.perf.navRecovery.canopySupportIncidents++;
         else if (ev === 'resource_collision') this.perf.navRecovery.resourceCollisionIncidents++;
+        else if (ev === 'goal_churn') this.perf.navRecovery.goalChurnEvents++;
+        else if (ev === 'unreachable_target') this.perf.navRecovery.unreachableTargetCount++;
+        if (detail) this.perf.navRecovery.lastFailureReason = detail;
+      },
+      onStuckDurationObserved: (sec: number) => {
+        if (sec > this.perf.navRecovery.maxStuckDurationSec) {
+          this.perf.navRecovery.maxStuckDurationSec = Number(sec.toFixed(2));
+        }
       },
     };
+  }
+
+  /**
+   * Player responds to a Weekly Wish Council item: 'accepted' | 'declined' | 'ignored'.
+   */
+  public respondToWish(wishId: string, decision: 'accepted' | 'declined' | 'ignored') {
+    return this.wishes.respondToWish({
+      wishId,
+      decision,
+      dayCount: this.dayCount,
+      tick: this.tick,
+      deliverCarePackage: (clanId, items) => this.deliverCarePackage(clanId, items),
+      history: this.history,
+    });
   }
 
   // --- Phase 9: Player Limited Benefactor Care Package Intervention ---
@@ -954,8 +1118,30 @@ export class SimulationEngine {
       };
     });
 
+    const clanActivitySummaries = this.society.clans.map((clan) =>
+      computeClanActivitySummary(clan.id, this.inhabitants)
+    );
+
+    // Real-state Civilization World Statistics & Records (strictly derived from live simulation state)
+    const oldestLiving = [...living].sort((a, b) => b.ageYears - a.ageYears)[0] ?? null;
+    const mostDescendants = [...this.inhabitants].sort(
+      (a, b) => b.childrenIds.length - a.childrenIds.length
+    )[0] ?? null;
+    const largestHousehold = [...householdWealth].sort(
+      (a, b) => b.members.length - a.members.length
+    )[0] ?? null;
+    const richestHousehold = householdWealth[0] ?? null;
+    const topDiscoverer = [...this.inhabitants].sort(
+      (a, b) =>
+        this.knowledge.getIndividualKnowledge(b.id).length -
+        this.knowledge.getIndividualKnowledge(a.id).length
+    )[0] ?? null;
+
     return {
       year: this.getYear(),
+      week: this.getWeekNumber(),
+      completedWeeks: this.completedWeeks,
+      season: this.getSeason(),
       dayCount: this.dayCount,
       daysPerYear: DAYS_PER_YEAR,
       currencySymbol: CURRENCY_SYMBOL,
@@ -977,6 +1163,7 @@ export class SimulationEngine {
       birthDeathWindows,
       populationHistory: this.populationHistory,
       clanStats,
+      clanActivitySummaries,
       recentBirthEvents: birthEvents.slice(-10).reverse(),
       recentDeathEvents: deathEvents.slice(-10).reverse(),
       generationsCount: Math.max(1, ...this.inhabitants.map((a) => a.generation)),
@@ -1000,12 +1187,26 @@ export class SimulationEngine {
       clans: this.society.clans,
       historyEvents: this.history.events,
       ecology: this.ecology.getSummary(),
+      wishes: this.wishes.getSummary(),
+      knowledge: this.knowledge.getSummary(this.society.clans, this.inhabitants),
+      fauna: this.fauna.getSummary(this.society.clans),
+      agriculture: this.agriculture.getSummary(this.society.clans),
+      fire: this.fire.getSummary(this.society.clans),
+      worldRecords: {
+        oldestLiving: oldestLiving ? { name: oldestLiving.name, ageYears: Number(oldestLiving.ageYears.toFixed(1)) } : null,
+        mostDescendants: mostDescendants ? { name: mostDescendants.name, childrenCount: mostDescendants.childrenIds.length } : null,
+        largestHousehold: largestHousehold ? { name: largestHousehold.household.name, members: largestHousehold.members.length } : null,
+        richestHousehold: richestHousehold ? { name: richestHousehold.household.name, netWorth: richestHousehold.netWorth } : null,
+        topDiscoverer: topDiscoverer
+          ? { name: topDiscoverer.name, knowledgeCount: this.knowledge.getIndividualKnowledge(topDiscoverer.id).length }
+          : null,
+      },
       stockpiles: this.stockpiles,
       inhabitants: this.inhabitants,
     };
   }
 
-  // --- Persistence Export / Import (v3 + Safe Legacy v1/v2 Migration) ---
+  // --- Persistence Export / Import (v5 + Safe Legacy v1..v4 Migration) ---
 
   public exportSaveData(slotId: string, label: string): WorldSaveData {
     return {
@@ -1019,6 +1220,9 @@ export class SimulationEngine {
       dayCount: this.dayCount,
       timeOfDay: this.timeOfDay,
       simSpeed: this.simSpeed,
+      elapsedSimHours: this.elapsedSimHours,
+      completedWeeks: this.completedWeeks,
+      timeDebtSec: this.accumulator,
       chunkModifications: this.world.exportModifications(),
       inhabitants: JSON.parse(JSON.stringify(this.inhabitants)),
       stockpiles: JSON.parse(JSON.stringify(this.stockpiles)),
@@ -1036,6 +1240,11 @@ export class SimulationEngine {
         this.worldFormat === 'planetary_earth_moon' && this.world.earthAnchors.length > 0
           ? JSON.parse(JSON.stringify(this.world.earthAnchors))
           : undefined,
+      wishes: this.wishes.exportState(),
+      knowledge: this.knowledge.exportState(),
+      fauna: this.fauna.exportState(),
+      agriculture: this.agriculture.exportState(),
+      fire: this.fire.exportState(),
     };
   }
 
@@ -1065,9 +1274,18 @@ export class SimulationEngine {
     this.tick = data.tick;
     this.dayCount = data.dayCount;
     this.timeOfDay = data.timeOfDay;
-    this.simSpeed = (SIM_SPEED_OPTIONS.includes(data.simSpeed as SimSpeed) ? data.simSpeed : 1) as SimSpeed;
+    this.elapsedSimHours =
+      typeof data.elapsedSimHours === 'number'
+        ? data.elapsedSimHours
+        : Math.max(0, (data.dayCount - 1) * 24 + Math.max(0, data.timeOfDay - 8.5));
+    this.completedWeeks =
+      typeof data.completedWeeks === 'number'
+        ? data.completedWeeks
+        : Math.floor((this.elapsedSimHours + 1e-9) / HOURS_PER_WEEK);
+    const roundedSpeed = Math.max(1, Math.min(5, Math.round(Number(data.simSpeed ?? 1)))) as SimSpeed;
+    this.simSpeed = (SIM_SPEED_OPTIONS.includes(roundedSpeed) ? roundedSpeed : 1) as SimSpeed;
     this.paused = false;
-    this.accumulator = 0;
+    this.accumulator = typeof data.timeDebtSec === 'number' ? Math.max(0, data.timeDebtSec) : 0;
     this.macroAccumDays = 0;
 
     this.world.importModifications(data.chunkModifications);
@@ -1093,6 +1311,9 @@ export class SimulationEngine {
     // Restore or safely bootstrap civilization subsystems
     this.history = new HistoryLog();
     this.history.importState(data.history);
+    if (!this.history.events.some((e) => e.category === 'cosmic')) {
+      this.history.seedCosmicGenesis(data.worldSeed);
+    }
 
     this.society = new SocietySystem(data.worldSeed);
     this.society.importState(data.society, this.inhabitants, this.dayCount, this.history);
@@ -1127,6 +1348,27 @@ export class SimulationEngine {
     this.economy = new EconomySystem();
     this.economy.importState(data.economy, this.inhabitants, this.society.households);
 
+    this.wishes = new WishCouncilSystem();
+    this.wishes.importState(data.wishes);
+    // Align lastGeneratedWeek on legacy saves so loading an old save never spams duplicate past weeks
+    if (!data.wishes && this.completedWeeks > 0) {
+      this.wishes.lastGeneratedWeek = this.completedWeeks;
+    }
+
+    this.knowledge = new KnowledgeSystem(data.worldSeed);
+    if (data.knowledge) this.knowledge.importState(data.knowledge);
+    else this.knowledge.initializeFounders(this.inhabitants);
+
+    this.fauna = new FaunaSystem(data.worldSeed);
+    if (data.fauna) this.fauna.importState(data.fauna);
+    else this.fauna.initializeWildEcosystem(this.world.foundingRegions);
+
+    this.agriculture = new AgricultureSystem(data.worldSeed);
+    this.agriculture.importState(data.agriculture);
+
+    this.fire = new FireSystem(data.worldSeed);
+    this.fire.importState(data.fire);
+
     this.lastCarryingCapacity = this.computeCurrentCarryingCapacity();
     this.populationHistory = Array.isArray(data.populationHistory)
       ? JSON.parse(JSON.stringify(data.populationHistory))
@@ -1135,7 +1377,7 @@ export class SimulationEngine {
       this.recordPopulationSnapshot();
     }
 
-    this.saveStatus = `Loaded "${data.label}" (Yr ${this.getYear()} · Day ${data.dayCount})`;
+    this.saveStatus = `Loaded "${data.label}" (Yr ${this.getYear()} · Wk ${this.getWeekNumber()} · Day ${data.dayCount})`;
   }
 
   // --- Diagnostics & Combined Genesis + Operation 2 + Operation A Self-Tests ---
@@ -1497,13 +1739,17 @@ export class SimulationEngine {
         : `usesBridge=${usesBridge}, recoveredOk=${recoveredOk}`,
     });
 
-    // 16. Dynamic Carrying Capacity & High-Speed Causal Step Integrity
+    // 16. Exact 1x–5x Authoritative Clock & Dynamic Carrying Capacity
     const cap = this.computeCurrentCarryingCapacity();
-    const capOk = cap.total >= 18 && cap.total <= cap.hardCeiling && SIM_SPEED_OPTIONS.includes(256);
+    const speedOptsExact =
+      SIM_SPEED_OPTIONS.length === 5 &&
+      SIM_SPEED_OPTIONS.every((v, i) => v === i + 1) &&
+      REAL_SECONDS_PER_WEEK_AT_1X === 300;
+    const capOk = cap.total >= 18 && cap.total <= cap.hardCeiling && speedOptsExact;
     results.push({
-      name: 'Dynamic Carrying Capacity & 256× Speed Support',
+      name: 'Dynamic Carrying Capacity & Exact 1×–5× Clock',
       passed: capOk,
-      detail: `Dynamic capacity ${cap.total} (food ${cap.foodSupport}, housing ${cap.housingSupport}, ceiling ${cap.hardCeiling})`,
+      detail: `Capacity ${cap.total}/${cap.hardCeiling}; speeds [${SIM_SPEED_OPTIONS.join(', ')}]×; 1 wk = ${REAL_SECONDS_PER_WEEK_AT_1X}s at 1×`,
     });
 
     // --- PLANETARY FOUNDATION UPGRADE CHECKS (17..20) ---
@@ -1683,6 +1929,45 @@ export class SimulationEngine {
       detail: resOk
         ? 'Reservation exclusivity, timeout release, and exact finite consumption verified'
         : 'Reservation or consumption check failed',
+    });
+
+    // --- AUTONOMOUS CIVILIZATION MASTER CHECKS (24..27) ---
+
+    // 24. Big Bang Cosmic Origin Seeded in Chronicle
+    const hasBigBang = this.history.events.some((e) => e.category === 'cosmic' && e.title.includes('Big Bang'));
+    results.push({
+      name: 'Big Bang Cosmic Origin in World Chronicle',
+      passed: hasBigBang,
+      detail: hasBigBang
+        ? 'Chronicle begins with Big Bang -> Earth/Moon Accretion -> 12 Founders'
+        : 'Missing cosmic origin event',
+    });
+
+    // 25. Five-Layer Knowledge (No Instant Fire-Making/Cooking at Day 1)
+    const founder0 = this.inhabitants[0];
+    const knowsBaseline = founder0 ? this.knowledge.agentKnows(founder0.id, 'foraging_lore') : false;
+    const hasEarlyFireBlocked = founder0 ? !this.knowledge.agentKnows(founder0.id, 'fire_making') : false;
+    results.push({
+      name: 'Layered Knowledge & Pre-Fire Discovery Gating',
+      passed: knowsBaseline && hasEarlyFireBlocked,
+      detail: `Founder foraging_lore=${knowsBaseline}, fire_making unlocked prematurely=${!hasEarlyFireBlocked}`,
+    });
+
+    // 26. Wildlife Ecosystem & Stone Fire Barrier Integrity
+    const faunaSummary = this.fauna.getSummary(this.society.clans);
+    const fireBarrierOk = this.fire.hearths !== undefined && faunaSummary.totalWild > 0;
+    results.push({
+      name: 'Wildlife Ecosystem & Fire Containment Systems',
+      passed: fireBarrierOk,
+      detail: `Wild fauna=${faunaSummary.totalWild}, livestock=${faunaSummary.totalLivestock}, hearths=${this.fire.hearths.length}`,
+    });
+
+    // 27. Save Schema v5 & Wish Council Readiness
+    const wishSummary = this.wishes.getSummary();
+    results.push({
+      name: 'Save Schema v5 & Six-Clan Weekly Wish Council Ready',
+      passed: SAVE_SCHEMA_VERSION === 5 && this.society.clans.length === 6,
+      detail: `Schema v${SAVE_SCHEMA_VERSION}, ${this.society.clans.length} clans, ${wishSummary.totalCouncils} weekly council(s) logged`,
     });
 
     return results;

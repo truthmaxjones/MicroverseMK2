@@ -22,11 +22,13 @@ import {
   Pause,
   Play,
   Save,
+  ScrollText,
   X,
 } from 'lucide-react';
 import {
   SimulationEngine,
   SimSpeed,
+  SIM_SPEED_OPTIONS,
   DiagnosticsSnapshot,
   CarePackageResult,
   formatTimeOfDay,
@@ -65,6 +67,7 @@ import { LaunchDisplayOverlay, PortraitLockOverlay } from './components/LaunchDi
 import { MobileTouchControls } from './components/MobileTouchControls';
 import { StrategicOverviewOverlay } from './components/StrategicOverviewOverlay';
 import { ViewpointsPopover } from './components/ViewpointsPopover';
+import { WishCouncilModal } from './components/WishCouncilModal';
 import {
   enterFullscreenLandscape,
   exitAppFullscreen,
@@ -142,6 +145,7 @@ export default function App() {
   const [showTerritories, setShowTerritories] = useState(true);
   const [atlasOpen, setAtlasOpen] = useState(false);
   const [atlasTab, setAtlasTab] = useState<AtlasTab>('population');
+  const [wishCouncilOpen, setWishCouncilOpen] = useState(false);
   const [dockCollapsed, setDockCollapsed] = useState(false);
 
   // Main menu & saves
@@ -248,8 +252,15 @@ export default function App() {
               (ev) =>
                 ev.category === 'birth' ||
                 ev.category === 'death' ||
+                ev.category === 'wish' ||
                 ev.title.includes('First Contact') ||
-                (ev.landmark && (ev.category === 'clan' || ev.category === 'discovery' || ev.category === 'economy'))
+                (ev.landmark &&
+                  (ev.category === 'clan' ||
+                    ev.category === 'discovery' ||
+                    ev.category === 'economy' ||
+                    ev.category === 'fire' ||
+                    ev.category === 'fauna' ||
+                    ev.category === 'agriculture'))
             );
             if (noteworthy.length > 0) {
               const latest = noteworthy.slice(-2).map((ev) => ({
@@ -345,6 +356,8 @@ export default function App() {
           sceneRef.current.setFreeFlyLookActive(false);
         } else if (showViewpoints) {
           setShowViewpoints(false);
+        } else if (wishCouncilOpen) {
+          setWishCouncilOpen(false);
         } else if (atlasOpen) {
           setAtlasOpen(false);
         } else if (menuOpen) {
@@ -374,6 +387,7 @@ export default function App() {
     cameraMode,
     freeFlyLookActive,
     showViewpoints,
+    wishCouncilOpen,
     atlasOpen,
     menuOpen,
     selectedInhabitantId,
@@ -483,6 +497,16 @@ export default function App() {
       showToast(`Care package (${res.totalItemsAdded} items) delivered to ${res.recipientLabel}`);
     }
     return res;
+  };
+
+  const handleRespondToWish = (wishId: string, decision: 'accepted' | 'declined' | 'ignored') => {
+    const eng = engineRef.current;
+    if (!eng) return;
+    const res = eng.respondToWish(wishId, decision);
+    if (res.ok) {
+      setHudTick((n) => n + 1);
+      showToast(res.message);
+    }
   };
 
   const handleQuickSave = async () => {
@@ -681,11 +705,15 @@ export default function App() {
             <div className="flex items-center gap-2 text-slate-300 font-mono-num whitespace-nowrap">
               <span>Yr {eng.getYear()}</span>
               <span aria-hidden="true" className="text-slate-500">·</span>
+              <span>Wk {eng.getWeekNumber()}</span>
+              <span aria-hidden="true" className="hidden sm:inline text-slate-500">·</span>
+              <span className="hidden sm:inline font-sans text-emerald-300/90">{eng.getSeason()}</span>
+              <span aria-hidden="true" className="text-slate-500">·</span>
               <span>Day {eng.dayCount}</span>
               <span aria-hidden="true" className="text-slate-500">·</span>
               <span>{formatTimeOfDay(eng.timeOfDay)}</span>
-              <span aria-hidden="true" className="hidden sm:inline text-slate-500">·</span>
-              <span className="hidden sm:inline font-sans text-slate-300">
+              <span aria-hidden="true" className="hidden xl:inline text-slate-500">·</span>
+              <span className="hidden xl:inline font-sans text-slate-300">
                 {getDayPhaseLabel(eng.timeOfDay)}
               </span>
             </div>
@@ -715,7 +743,7 @@ export default function App() {
             </div>
           </div>
 
-          {/* Right Controls: Simulation Speed + Atlas + Diagnostics + Menu */}
+          {/* Right Controls: Authoritative Pause + 1x..5x Speed + Wishes + Atlas + Diagnostics + Menu */}
           <div className="pointer-events-auto flex items-center gap-1.5 px-2 py-1.5 rounded-lg bg-[#11161be6] border border-white/12">
             <div className="flex items-center gap-0.5 pr-1.5 border-r border-white/10">
               <button
@@ -724,6 +752,7 @@ export default function App() {
                   setPaused(eng.paused);
                 }}
                 aria-label={paused ? 'Play simulation' : 'Pause simulation'}
+                title={paused ? 'Resume simulation (Space)' : 'Pause simulation (Space)'}
                 className={`p-1.5 rounded transition-colors ${
                   paused
                     ? 'bg-amber-500/25 text-amber-300'
@@ -732,10 +761,11 @@ export default function App() {
               >
                 {paused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
               </button>
-              {([0.5, 1, 2, 4, 8] as SimSpeed[]).map((spd) => (
+              {SIM_SPEED_OPTIONS.map((spd) => (
                 <button
                   key={spd}
                   onClick={() => handleSpeedChange(spd)}
+                  title={`${spd}× speed (${Math.round(300 / spd)}s per simulated week)`}
                   className={`px-1.5 sm:px-2 py-1 rounded text-xs font-mono-num transition-colors whitespace-nowrap ${
                     !paused && simSpeed === spd
                       ? 'bg-emerald-600 text-white font-medium'
@@ -745,26 +775,6 @@ export default function App() {
                   {spd}×
                 </button>
               ))}
-              <select
-                aria-label="Fast-forward simulation speed"
-                value={simSpeed >= 16 ? simSpeed : ''}
-                onChange={(e) => {
-                  const v = Number(e.target.value) as SimSpeed;
-                  if (v > 0) handleSpeedChange(v);
-                }}
-                className={`ml-0.5 px-1.5 py-1 rounded text-xs font-mono-num border transition-colors focus:outline-none ${
-                  !paused && simSpeed >= 16
-                    ? 'bg-amber-600/30 border-amber-400/50 text-amber-200 font-medium'
-                    : 'bg-white/6 border-white/10 text-slate-300 hover:bg-white/12'
-                }`}
-              >
-                <option value="" className="bg-[#11161b] text-slate-300">Fast…</option>
-                <option value={16} className="bg-[#11161b] text-slate-100">16×</option>
-                <option value={32} className="bg-[#11161b] text-slate-100">32×</option>
-                <option value={64} className="bg-[#11161b] text-slate-100">64×</option>
-                <option value={128} className="bg-[#11161b] text-slate-100">128×</option>
-                <option value={256} className="bg-[#11161b] text-amber-200">256× (exp)</option>
-              </select>
               {!paused && diag.achievedSpeed < simSpeed * 0.85 && (
                 <span
                   title={`Requested ${simSpeed}×, hardware currently achieving ${diag.achievedSpeed}× (${diag.simTps} TPS)`}
@@ -774,6 +784,29 @@ export default function App() {
                 </span>
               )}
             </div>
+
+            {(() => {
+              const pendingWishes = eng.wishes.getPendingCount();
+              return (
+                <button
+                  onClick={() => setWishCouncilOpen(true)}
+                  title={`Six-Clan Weekly Wish Council (${pendingWishes} pending)`}
+                  className={`px-2.5 py-1.5 rounded text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap border ${
+                    pendingWishes > 0
+                      ? 'bg-amber-500/22 hover:bg-amber-500/32 text-amber-200 border-amber-400/45'
+                      : 'bg-white/6 hover:bg-white/12 text-slate-200 border-white/10'
+                  }`}
+                >
+                  <ScrollText className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Wishes</span>
+                  {pendingWishes > 0 && (
+                    <span className="px-1.5 py-0.5 rounded bg-amber-400 text-[#10151b] font-mono-num text-[10px] font-bold leading-none">
+                      {pendingWishes}
+                    </span>
+                  )}
+                </button>
+              );
+            })()}
 
             <button
               onClick={() => openAtlas('population')}
@@ -839,6 +872,7 @@ export default function App() {
               allInhabitants={inhabitants}
               household={selectedHousehold}
               clan={selectedClan}
+              knowledgeIds={eng.knowledge.getIndividualKnowledge(selectedInhabitant.id)}
               isFollowing={isFollowing}
               onToggleFollow={() => {
                 const next = !isFollowing;
@@ -1276,6 +1310,22 @@ export default function App() {
           onFocusClan={handleFocusClan}
           onFocusPoint={handleFocusPoint}
           onDeliverCarePackage={handleDeliverCarePackage}
+        />
+      )}
+
+      {/* Six-Clan Weekly Wish Council Modal (non-blocking — world continues unless paused) */}
+      {eng && (
+        <WishCouncilModal
+          isOpen={wishCouncilOpen}
+          councils={eng.wishes.councils}
+          clans={eng.society.clans}
+          currentWeek={eng.getWeekNumber()}
+          nextCouncilCountdownSec={eng.getRealSecondsUntilNextWeek()}
+          paused={paused}
+          simSpeed={simSpeed}
+          onRespond={handleRespondToWish}
+          onFocusPoint={handleFocusPoint}
+          onClose={() => setWishCouncilOpen(false)}
         />
       )}
 

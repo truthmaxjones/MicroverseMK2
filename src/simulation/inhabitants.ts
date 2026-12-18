@@ -73,6 +73,12 @@ export type AgentGoalType =
   | 'TRADE_GOODS'
   | 'BUILD_MARKET'
   | 'SHARE_KNOWLEDGE'
+  | 'TEND_HEARTH'
+  | 'COOK_FOOD'
+  | 'TEND_FARM'
+  | 'TEND_ANIMALS'
+  | 'EXPERIMENT'
+  | 'TEACH'
   | 'EXPLORE_TERRAIN'
   | 'ESCAPE_DANGER';
 
@@ -94,7 +100,54 @@ export type AgentActionType =
   | 'PLANT'
   | 'TRADE'
   | 'SOCIALIZE'
+  | 'COOK'
+  | 'TEND_HEARTH_ACTION'
+  | 'FARM_WORK'
+  | 'ANIMAL_CARE'
+  | 'STUDY_EXPERIMENT'
+  | 'TEACH_PEER'
   | 'PICKUP';
+
+export type ActivityStatusCategory =
+  | 'working'
+  | 'traveling'
+  | 'resting'
+  | 'caring'
+  | 'learning'
+  | 'socializing'
+  | 'blocked'
+  | 'idle';
+
+export interface ReadableActivityProfile {
+  status: ActivityStatusCategory;
+  statusLabel: string;
+  goalLabel: string;
+  actionLabel: string;
+  plainReason: string;
+  destinationText: string;
+  nextActionLabel: string;
+  requiredResourcesText: string;
+  blockerReason: string | null;
+  stuckDurationSec: number;
+  recentHistory: DecisionRecord[];
+}
+
+export interface ClanActivitySummary {
+  clanId: string;
+  livingTotal: number;
+  gathering: number;
+  hauling: number;
+  constructing: number;
+  farming: number;
+  tendingAnimals: number;
+  cookingAndFire: number;
+  caring: number;
+  exploring: number;
+  learningAndTeaching: number;
+  trading: number;
+  resting: number;
+  blockedOrIdle: number;
+}
 
 export interface KnownLocation {
   x: number;
@@ -262,6 +315,17 @@ export interface Inhabitant {
   nextDecisionTick: number;
   animPhase: number;
   heldMaterialId: MaterialId | null;
+
+  /** Thermal comfort 0..100 (warmth from hearths, enclosed homes, clothing) */
+  warmth?: number;
+  /** Live human-readable activity status & blocker transparency */
+  activityStatus?: ActivityStatusCategory;
+  blockerReason?: string | null;
+  /** Hysteresis lock tick to prevent rapid goal thrashing */
+  goalLockedUntilTick?: number;
+  /** Stuck-founder diagnostic counters */
+  goalChurnCount?: number;
+  maxStuckDurationSec?: number;
 
   memory: AgentMemory;
   relationships: Record<string, { affinity: number; sharedDiscoveries: number }>;
@@ -1109,6 +1173,12 @@ export function hydrateInhabitantOp2(raw: any, currentDay = 1): Inhabitant {
       forestry: raw.skills?.forestry ?? 1.0,
       trading: raw.skills?.trading ?? 1.0,
     },
+    warmth: typeof raw.warmth === 'number' ? raw.warmth : 78,
+    activityStatus: raw.activityStatus ?? 'idle',
+    blockerReason: raw.blockerReason ?? null,
+    goalLockedUntilTick: Number(raw.goalLockedUntilTick ?? 0),
+    goalChurnCount: Number(raw.goalChurnCount ?? 0),
+    maxStuckDurationSec: Number(raw.maxStuckDurationSec ?? 0),
   };
 }
 
@@ -1289,4 +1359,198 @@ export function markLastDecisionOutcome(
   if (outcome === 'success') stat.success += 1;
   else stat.fail += 1;
   agent.memory.actionSuccessCounts[key] = stat;
+}
+
+const GOAL_LABELS: Record<AgentGoalType, string> = {
+  SATISFY_HUNGER: 'Eating & Finding Food',
+  SATISFY_THIRST: 'Drinking Fresh Water',
+  REST_RECOVER: 'Resting & Recovering',
+  GATHER_FOOD: 'Foraging Wild Food',
+  GATHER_WOOD: 'Felling Mature Timber',
+  COLLECT_TIMBER: 'Hauling Fallen Timber',
+  PROCESS_FUEL: 'Splitting Seasoned Firewood',
+  GATHER_STONE: 'Quarrying Stone',
+  DEPOSIT_RESOURCES: 'Storing Supplies',
+  BUILD_SHELTER: 'Building Communal Shelter',
+  BUILD_HOME: 'Constructing Family Home',
+  CARE_FOR_CHILD: 'Caring for Dependent Child',
+  PLANT_SEED: 'Planting Seeds & Saplings',
+  TRADE_GOODS: 'Trading Goods',
+  BUILD_MARKET: 'Building Trading Stall',
+  SHARE_KNOWLEDGE: 'Sharing Local Observations',
+  TEND_HEARTH: 'Tending & Fueling Hearth',
+  COOK_FOOD: 'Cooking Over Hearth',
+  TEND_FARM: 'Tending Crop Plots',
+  TEND_ANIMALS: 'Tending & Taming Animals',
+  EXPERIMENT: 'Conducting Practical Experiment',
+  TEACH: 'Teaching Clan Member',
+  EXPLORE_TERRAIN: 'Exploring Surroundings',
+  ESCAPE_DANGER: 'Moving to Safety',
+};
+
+const ACTION_LABELS: Record<AgentActionType, string> = {
+  IDLE: 'Paused / Deciding Next Task',
+  MOVE: 'Walking to Destination',
+  HARVEST: 'Harvesting Resource',
+  FELL_TREE: 'Felling Mature Tree',
+  COLLECT_BUNDLE: 'Collecting Dropped Bundle',
+  SPLIT_FIREWOOD: 'Splitting Firewood',
+  EAT: 'Eating Meal',
+  DRINK: 'Drinking Water',
+  REST: 'Resting',
+  DEPOSIT: 'Depositing Supplies',
+  WITHDRAW: 'Retrieving Supplies',
+  BUILD: 'Placing Shelter Block',
+  BUILD_PROPERTY: 'Constructing Home Block',
+  CARE: 'Feeding & Caring for Child',
+  PLANT: 'Planting Seed',
+  TRADE: 'Exchanging Goods',
+  SOCIALIZE: 'Conversing & Sharing Lore',
+  COOK: 'Cooking Meal at Hearth',
+  TEND_HEARTH_ACTION: 'Building / Fueling Hearth',
+  FARM_WORK: 'Working Cultivated Plot',
+  ANIMAL_CARE: 'Feeding / Taming Animal',
+  STUDY_EXPERIMENT: 'Testing Hypothesis',
+  TEACH_PEER: 'Teaching Technique',
+  PICKUP: 'Picking Up Item',
+};
+
+export function deriveActivityStatus(agent: Inhabitant): ActivityStatusCategory {
+  if (!agent.alive) return 'idle';
+  if (agent.blockerReason || agent.stuckTimerSec >= 1.5) return 'blocked';
+  if (agent.currentAction === 'REST') return 'resting';
+  if (agent.currentGoal === 'CARE_FOR_CHILD' || agent.currentAction === 'CARE') return 'caring';
+  if (
+    agent.currentGoal === 'EXPERIMENT' ||
+    agent.currentGoal === 'TEACH' ||
+    agent.currentAction === 'STUDY_EXPERIMENT' ||
+    agent.currentAction === 'TEACH_PEER'
+  ) {
+    return 'learning';
+  }
+  if (agent.currentGoal === 'SHARE_KNOWLEDGE' || agent.currentAction === 'SOCIALIZE') {
+    return 'socializing';
+  }
+  if (agent.currentAction === 'MOVE') return 'traveling';
+  if (agent.currentAction === 'IDLE') return 'idle';
+  return 'working';
+}
+
+export function buildReadableActivityProfile(agent: Inhabitant): ReadableActivityProfile {
+  const status = deriveActivityStatus(agent);
+  const statusLabels: Record<ActivityStatusCategory, string> = {
+    working: 'Working',
+    traveling: 'Traveling',
+    resting: 'Resting',
+    caring: 'Caring',
+    learning: 'Learning / Studying',
+    socializing: 'Socializing',
+    blocked: 'Blocked / Rerouting',
+    idle: 'Idle / Evaluating',
+  };
+  const nextStep = agent.plan[1];
+  const currentStep = agent.plan[0];
+  const dest = agent.targetPos ?? currentStep?.targetPos ?? null;
+  const reqMatId = currentStep?.targetMaterialId ?? nextStep?.targetMaterialId;
+  const reqMatText =
+    reqMatId !== undefined ? getMaterial(reqMatId).name : 'Local tools & energy';
+
+  return {
+    status,
+    statusLabel: statusLabels[status],
+    goalLabel: GOAL_LABELS[agent.currentGoal] ?? agent.currentGoal,
+    actionLabel: ACTION_LABELS[agent.currentAction] ?? agent.currentAction,
+    plainReason: agent.goalReason || 'Evaluating local survival and household needs.',
+    destinationText: dest ? `(${dest.x}, ${dest.y}, ${dest.z})` : 'Current position',
+    nextActionLabel: nextStep
+      ? ACTION_LABELS[nextStep.type] ?? nextStep.type
+      : 'Re-evaluate clan & family priorities',
+    requiredResourcesText: reqMatText,
+    blockerReason:
+      agent.blockerReason ??
+      (agent.stuckTimerSec >= 1.5
+        ? `Path obstructed (${agent.stuckTimerSec.toFixed(1)}s) — rerouting`
+        : null),
+    stuckDurationSec: Number(agent.stuckTimerSec.toFixed(1)),
+    recentHistory: agent.decisions.slice(0, 8),
+  };
+}
+
+export function computeClanActivitySummary(
+  clanId: string,
+  inhabitants: Inhabitant[]
+): ClanActivitySummary {
+  const members = inhabitants.filter((a) => a.alive && a.clanId === clanId);
+  const summary: ClanActivitySummary = {
+    clanId,
+    livingTotal: members.length,
+    gathering: 0,
+    hauling: 0,
+    constructing: 0,
+    farming: 0,
+    tendingAnimals: 0,
+    cookingAndFire: 0,
+    caring: 0,
+    exploring: 0,
+    learningAndTeaching: 0,
+    trading: 0,
+    resting: 0,
+    blockedOrIdle: 0,
+  };
+
+  for (const a of members) {
+    const status = deriveActivityStatus(a);
+    if (status === 'blocked' || (a.currentAction === 'IDLE' && a.plan.length === 0)) {
+      summary.blockedOrIdle++;
+      continue;
+    }
+    switch (a.currentGoal) {
+      case 'GATHER_FOOD':
+      case 'GATHER_WOOD':
+      case 'GATHER_STONE':
+      case 'SATISFY_HUNGER':
+      case 'SATISFY_THIRST':
+        summary.gathering++;
+        break;
+      case 'COLLECT_TIMBER':
+      case 'DEPOSIT_RESOURCES':
+        summary.hauling++;
+        break;
+      case 'BUILD_SHELTER':
+      case 'BUILD_HOME':
+      case 'BUILD_MARKET':
+        summary.constructing++;
+        break;
+      case 'PLANT_SEED':
+      case 'TEND_FARM':
+        summary.farming++;
+        break;
+      case 'TEND_ANIMALS':
+        summary.tendingAnimals++;
+        break;
+      case 'TEND_HEARTH':
+      case 'COOK_FOOD':
+      case 'PROCESS_FUEL':
+        summary.cookingAndFire++;
+        break;
+      case 'CARE_FOR_CHILD':
+        summary.caring++;
+        break;
+      case 'EXPERIMENT':
+      case 'TEACH':
+      case 'SHARE_KNOWLEDGE':
+        summary.learningAndTeaching++;
+        break;
+      case 'TRADE_GOODS':
+        summary.trading++;
+        break;
+      case 'REST_RECOVER':
+        summary.resting++;
+        break;
+      default:
+        summary.exploring++;
+        break;
+    }
+  }
+  return summary;
 }

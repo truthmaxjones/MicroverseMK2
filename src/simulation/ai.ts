@@ -42,7 +42,13 @@ import type { SocietySystem } from './society';
 import type { EcologySystem } from './ecology';
 import type { HousingSystem, Property } from './housing';
 import type { EconomySystem } from './economy';
-import type { HistoryLog } from './history';
+import type { HistoryLog, SeasonName } from './history';
+import type { KnowledgeSystem } from './knowledge';
+import type { FireSystem } from './fire';
+import type { FaunaSystem } from './fauna';
+import type { AgricultureSystem } from './agriculture';
+import type { WishCouncilSystem } from './wishes';
+import { deriveActivityStatus } from './inhabitants';
 
 /**
  * Clean extension point for future advanced reasoning systems (e.g. strategic/cultural planning)
@@ -60,11 +66,17 @@ export interface AIContext {
   tick: number;
   dayCount?: number;
   timeOfDay: number; // 0..24
+  season?: SeasonName;
   society?: SocietySystem;
   ecology?: EcologySystem;
   housing?: HousingSystem;
   economy?: EconomySystem;
   history?: HistoryLog;
+  knowledge?: KnowledgeSystem;
+  fire?: FireSystem;
+  fauna?: FaunaSystem;
+  agriculture?: AgricultureSystem;
+  wishes?: WishCouncilSystem;
   advisor?: ReasoningAdvisor;
   onDecision?: () => void;
   onNavRecoveryEvent?: (
@@ -76,7 +88,11 @@ export interface AIContext {
       | 'failed_harvest_approach'
       | 'canopy_support'
       | 'resource_collision'
+      | 'goal_churn'
+      | 'unreachable_target',
+    detail?: string
   ) => void;
+  onStuckDurationObserved?: (sec: number) => void;
 }
 
 function posKey(x: number, y: number, z: number): string {
@@ -731,8 +747,104 @@ export function selectGoalAndPlan(agent: Inhabitant, ctx: AIContext): void {
       if (!peer || agent.memory.foodSites.length + agent.memory.waterSites.length === 0) return 0;
       return 16 + agent.personality.sociability * 18;
     })(),
+    TEND_HEARTH: (() => {
+      if (isChild || !ctx.fire || !stockpile) return 0;
+      const clanId = agent.clanId ?? 'clan_1';
+      const knowsFire = ctx.knowledge ? ctx.knowledge.clanKnows(clanId, 'fire_making') : false;
+      const clanHearth = ctx.fire.hearths.find((h) => h.clanId === clanId);
+      const hasFuel =
+        getItemCount(stockpile.inventory, MaterialId.FIREWOOD) +
+          getItemCount(stockpile.inventory, MaterialId.BRANCHES) +
+          getItemCount(stockpile.inventory, MaterialId.WOOD) >
+        0;
+      if (!clanHearth && knowsFire && stockStone >= 2 && hasFuel) {
+        return 46 + (ctx.season === 'Winter' || ctx.season === 'Autumn' ? 14 : 0);
+      }
+      if (clanHearth && clanHearth.fuelBurnSecRemaining < 90 && hasFuel) {
+        return 40 + (isNight || ctx.season === 'Winter' ? 18 : 0);
+      }
+      return 0;
+    })(),
+    COOK_FOOD: (() => {
+      if (isChild || !ctx.fire || !stockpile) return 0;
+      const clanId = agent.clanId ?? 'clan_1';
+      const knowsCooking = ctx.knowledge ? ctx.knowledge.clanKnows(clanId, 'hearth_cooking') : false;
+      if (!knowsCooking) return 0;
+      const litHearth = ctx.fire.hearths.find((h) => h.clanId === clanId && h.fuelBurnSecRemaining > 10);
+      if (!litHearth) return 0;
+      const hasRaw =
+        getItemCount(stockpile.inventory, MaterialId.RAW_MEAT) > 0 ||
+        getItemCount(stockpile.inventory, MaterialId.VEGETABLES) > 0 ||
+        getItemCount(stockpile.inventory, MaterialId.GRAIN) > 0 ||
+        getItemCount(agent.inventory, MaterialId.RAW_MEAT) > 0;
+      return hasRaw ? 44 + agent.personality.diligence * 12 : 0;
+    })(),
+    TEND_FARM: (() => {
+      if (isChild || !ctx.agriculture || !stockpile) return 0;
+      const clanId = agent.clanId ?? 'clan_1';
+      const knowsFarm = ctx.knowledge ? ctx.knowledge.clanKnows(clanId, 'seed_cultivation') : false;
+      if (!knowsFarm) return 0;
+      const readyPlot = ctx.agriculture.plots.find(
+        (p) => p.clanId === clanId && (p.stage === 'mature' || p.moisture < 0.45)
+      );
+      if (readyPlot) return 46 + agent.personality.diligence * 10;
+      if (stockSeeds >= 2 && ctx.season !== 'Winter' && ctx.agriculture.plots.filter((p) => p.clanId === clanId).length < 4) {
+        return 36 + (ctx.season === 'Spring' ? 14 : 0);
+      }
+      return 0;
+    })(),
+    TEND_ANIMALS: (() => {
+      if (isChild || !ctx.fauna || !stockpile) return 0;
+      const clanId = agent.clanId ?? 'clan_1';
+      const knowsDom = ctx.knowledge ? ctx.knowledge.clanKnows(clanId, 'animal_domestication') : false;
+      if (!knowsDom) return 0;
+      const clanLivestock = ctx.fauna.animals.filter((a) => a.alive && a.domesticated && a.clanId === clanId);
+      const needyLivestock = clanLivestock.find((a) => a.hunger > 45 || a.thirst > 45);
+      if (needyLivestock) return 44 + agent.personality.diligence * 10;
+      if (clanLivestock.length < 4) {
+        const nearbyWild = ctx.fauna.animals.find(
+          (a) =>
+            a.alive &&
+            !a.domesticated &&
+            (a.species === 'wild_fowl' || a.species === 'deer' || a.species === 'boar' || a.species === 'rabbit') &&
+            Math.hypot(a.x - agent.x, a.z - agent.z) < 28
+        );
+        if (nearbyWild) return 34 + agent.personality.curiosity * 10;
+      }
+      return 0;
+    })(),
+    EXPERIMENT: (() => {
+      if (isChild || !ctx.knowledge || !stockpile) return 0;
+      if (agent.hunger > 55 || agent.hydration < 45 || agent.energy < 40) return 0;
+      const lastExp = agent.decisions.find((d) => d.goal === 'EXPERIMENT');
+      if (lastExp && tick - lastExp.tick < 620) return 0;
+      const topic = ctx.knowledge.pickExperimentTopic(agent.id, agent.clanId);
+      if (!topic) return 0;
+      return 18 + agent.personality.curiosity * 18 + (stockFood >= 6 && stockWood >= 12 ? 8 : 0);
+    })(),
+    TEACH: (() => {
+      if (isChild || !ctx.knowledge) return 0;
+      const lastTeach = agent.decisions.find((d) => d.goal === 'TEACH');
+      if (lastTeach && tick - lastTeach.tick < 540) return 0;
+      const peer = findNearbyPeer(agent, ctx.inhabitants, 8.5);
+      if (!peer || peer.clanId !== agent.clanId) return 0;
+      const myKnown = ctx.knowledge.getIndividualKnowledge(agent.id);
+      const teachable = myKnown.find((k) => !ctx.knowledge!.agentKnows(peer.id, k));
+      if (!teachable) return 0;
+      return 28 + agent.personality.sociability * 18;
+    })(),
     EXPLORE_TERRAIN: (isChild ? 10 : 16) + agent.personality.curiosity * 18 + agent.personality.boldness * 10,
   };
+
+  // Apply Weekly Wish Council clan focus biases (grounded gentle prioritization)
+  if (ctx.wishes && agent.clanId) {
+    const wishBias = ctx.wishes.getGoalBiasForClan(agent.clanId, ctx.dayCount ?? 1);
+    for (const [g, val] of Object.entries(wishBias)) {
+      if (val !== undefined && scores[g as AgentGoalType] > 0) {
+        scores[g as AgentGoalType] += val;
+      }
+    }
+  }
 
   // Optional future reasoning advisor bias
   if (ctx.advisor?.suggestGoalBias) {
@@ -742,22 +854,35 @@ export function selectGoalAndPlan(agent: Inhabitant, ctx: AIContext): void {
     }
   }
 
+  // Goal stickiness hysteresis: mildly favor continuing current non-idle goal to reduce thrashing
+  if (agent.goalLockedUntilTick && tick < agent.goalLockedUntilTick && scores[agent.currentGoal] > 0) {
+    scores[agent.currentGoal] += 10;
+  }
+
   // Sort candidate goals by highest utility
   const ranked = (Object.keys(scores) as AgentGoalType[])
     .filter((g) => scores[g] > 0)
     .sort((a, b) => scores[b] - scores[a]);
 
+  const prevGoal = agent.currentGoal;
   for (const goal of ranked) {
     const built = buildPlanForGoal(agent, goal, ctx);
     if (built) {
+      if (prevGoal !== goal && agent.decisions.length > 0 && agent.decisions[0].outcome === 'pending') {
+        agent.goalChurnCount = (agent.goalChurnCount ?? 0) + 1;
+        ctx.onNavRecoveryEvent?.('goal_churn', `${prevGoal} -> ${goal}`);
+      }
       agent.currentGoal = goal;
       agent.goalReason = built.reason;
       agent.plan = built.steps;
       agent.path = built.initialPath ?? [];
       agent.pathTerrainRevision = world.terrainEditRevision;
       agent.stuckTimerSec = 0;
+      agent.blockerReason = null;
+      agent.goalLockedUntilTick = tick + 60;
       const firstAction = built.steps[0]?.type ?? 'IDLE';
       agent.currentAction = firstAction;
+      agent.activityStatus = deriveActivityStatus(agent);
       logAgentDecision(agent, tick, goal, firstAction, built.reason);
       return;
     }
@@ -769,7 +894,9 @@ export function selectGoalAndPlan(agent: Inhabitant, ctx: AIContext): void {
   agent.goalReason = 'Exploring nearby terrain for new resources';
   agent.plan = [{ type: 'MOVE', targetPos: exploreDest }];
   agent.path = [];
+  agent.blockerReason = null;
   agent.currentAction = 'MOVE';
+  agent.activityStatus = deriveActivityStatus(agent);
   logAgentDecision(agent, tick, 'EXPLORE_TERRAIN', 'MOVE', agent.goalReason);
 }
 
@@ -1330,6 +1457,114 @@ function buildPlanForGoal(
     return null;
   }
 
+  if (goal === 'TEND_HEARTH' && stockpile && ctx.fire) {
+    const clanHearth = ctx.fire.hearths.find((h) => h.clanId === (agent.clanId ?? 'clan_1'));
+    const target = clanHearth
+      ? { x: clanHearth.x, y: clanHearth.y, z: clanHearth.z }
+      : {
+          x: stockpile.position.x + 2,
+          y: world.getSurfaceY(stockpile.position.x + 2, stockpile.position.z),
+          z: stockpile.position.z,
+        };
+    return {
+      reason: clanHearth
+        ? `Refueling stone-ringed hearth at (${target.x}, ${target.z})`
+        : `Building controlled stone hearth near camp (${target.x}, ${target.z})`,
+      steps: [
+        { type: 'MOVE', targetPos: target },
+        { type: 'TEND_HEARTH_ACTION', targetPos: target, targetMaterialId: MaterialId.FIREWOOD, durationSec: 1.8 },
+      ],
+    };
+  }
+
+  if (goal === 'COOK_FOOD' && ctx.fire) {
+    const litHearth = ctx.fire.hearths.find((h) => h.clanId === (agent.clanId ?? 'clan_1') && h.fuelBurnSecRemaining > 10);
+    if (!litHearth) return null;
+    const hPos = { x: litHearth.x, y: litHearth.y, z: litHearth.z };
+    return {
+      reason: `Cooking warm meal over lit hearth at (${hPos.x}, ${hPos.z})`,
+      steps: [
+        { type: 'MOVE', targetPos: hPos },
+        { type: 'COOK', targetPos: hPos, targetMaterialId: MaterialId.COOKED_MEAL, durationSec: 2.0 },
+      ],
+    };
+  }
+
+  if (goal === 'TEND_FARM' && stockpile && ctx.agriculture) {
+    const clanId = agent.clanId ?? 'clan_1';
+    const existingPlot = ctx.agriculture.plots.find(
+      (p) => p.clanId === clanId && (p.stage === 'mature' || p.moisture < 0.45)
+    );
+    const target = existingPlot
+      ? { x: existingPlot.x, y: existingPlot.y, z: existingPlot.z }
+      : {
+          x: stockpile.position.x - 3,
+          y: world.getSurfaceY(stockpile.position.x - 3, stockpile.position.z + 2),
+          z: stockpile.position.z + 2,
+        };
+    return {
+      reason: existingPlot
+        ? existingPlot.stage === 'mature'
+          ? `Harvesting ripe ${existingPlot.crop} plot at (${target.x}, ${target.z})`
+          : `Irrigating and tending ${existingPlot.crop} plot at (${target.x}, ${target.z})`
+        : `Sowing cultivated crop plot near camp (${target.x}, ${target.z})`,
+      steps: [
+        { type: 'MOVE', targetPos: target },
+        { type: 'FARM_WORK', targetPos: target, targetMaterialId: MaterialId.SEEDS, durationSec: 1.8 },
+      ],
+    };
+  }
+
+  if (goal === 'TEND_ANIMALS' && stockpile && ctx.fauna) {
+    const clanId = agent.clanId ?? 'clan_1';
+    const targetAnimal =
+      ctx.fauna.animals.find((a) => a.alive && a.domesticated && a.clanId === clanId && (a.hunger > 45 || a.thirst > 45)) ??
+      ctx.fauna.animals.find(
+        (a) =>
+          a.alive &&
+          !a.domesticated &&
+          (a.species === 'wild_fowl' || a.species === 'deer' || a.species === 'boar' || a.species === 'rabbit') &&
+          Math.hypot(a.x - agent.x, a.z - agent.z) < 28
+      );
+    if (!targetAnimal) return null;
+    const ax = Math.round(targetAnimal.x);
+    const az = Math.round(targetAnimal.z);
+    const pos = { x: ax, y: world.getSurfaceY(ax, az), z: az };
+    return {
+      reason: targetAnimal.domesticated
+        ? `Feeding and caring for domesticated ${targetAnimal.species}`
+        : `Offering fodder to tame wild ${targetAnimal.species.replace('_', ' ')}`,
+      steps: [
+        { type: 'MOVE', targetPos: pos },
+        { type: 'ANIMAL_CARE', targetPos: pos, targetAgentId: targetAnimal.id, durationSec: 1.8 },
+      ],
+    };
+  }
+
+  if (goal === 'EXPERIMENT' && stockpile && ctx.knowledge) {
+    const topic = ctx.knowledge.pickExperimentTopic(agent.id, agent.clanId);
+    if (!topic) return null;
+    return {
+      reason: `Experimenting to understand ${topic.name}`,
+      steps: [
+        { type: 'MOVE', targetPos: stockpile.position },
+        { type: 'STUDY_EXPERIMENT', targetPos: stockpile.position, durationSec: 2.2 },
+      ],
+    };
+  }
+
+  if (goal === 'TEACH' && ctx.knowledge) {
+    const peer = findNearbyPeer(agent, ctx.inhabitants, 8.5);
+    if (!peer || peer.clanId !== agent.clanId) return null;
+    return {
+      reason: `Teaching practical clan knowledge to ${peer.name}`,
+      steps: [
+        { type: 'MOVE', targetPos: { x: Math.floor(peer.x), y: Math.round(peer.y), z: Math.floor(peer.z) } },
+        { type: 'TEACH_PEER', targetAgentId: peer.id, durationSec: 1.8 },
+      ],
+    };
+  }
+
   if (goal === 'EXPLORE_TERRAIN') {
     const dest = pickExplorationPoint(agent, world, tick, ctx);
     return {
@@ -1454,12 +1689,31 @@ export function stepInhabitantSimulation(agent: Inhabitant, ctx: AIContext, dt: 
     case 'SOCIALIZE':
       executeSocializeStep(agent, step, ctx, dt);
       break;
+    case 'TEND_HEARTH_ACTION':
+      executeTendHearthStep(agent, step, ctx, dt);
+      break;
+    case 'COOK':
+      executeCookStep(agent, step, ctx, dt);
+      break;
+    case 'FARM_WORK':
+      executeFarmWorkStep(agent, step, ctx, dt);
+      break;
+    case 'ANIMAL_CARE':
+      executeAnimalCareStep(agent, step, ctx, dt);
+      break;
+    case 'STUDY_EXPERIMENT':
+      executeExperimentStep(agent, step, ctx, dt);
+      break;
+    case 'TEACH_PEER':
+      executeTeachStep(agent, step, ctx, dt);
+      break;
     default:
       agent.plan.shift();
       break;
   }
 
   applyCharacterGravityAndCollision(agent, world, dt, ctx.onNavRecoveryEvent);
+  agent.activityStatus = deriveActivityStatus(agent);
   agent.animPhase += dt * (agent.currentAction === 'MOVE' ? 7.5 : 3.2);
 }
 
@@ -1528,6 +1782,8 @@ function executeMoveStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx: AI
     const path = findVoxelPath(world, startCell, target, pathReach);
     if (!path || path.length === 0) {
       blacklistTarget(agent, target.x, target.y, target.z, tick, 'Unreachable by pathfinder');
+      agent.blockerReason = `Destination (${target.x}, ${target.z}) unreachable — picking alternate task`;
+      ctx.onNavRecoveryEvent?.('unreachable_target', agent.blockerReason);
       if (step.targetBundleId) {
         const b = world.getDynamicObjectById(step.targetBundleId);
         if (b) blacklistTarget(agent, Math.floor(b.x), Math.floor(b.y), Math.floor(b.z), tick, 'Bundle unreachable');
@@ -1585,13 +1841,19 @@ function executeMoveStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx: AI
   if (moved > 0.32) {
     agent.lastProgressPos = { x: agent.x, y: agent.y, z: agent.z };
     agent.stuckTimerSec = 0;
+    agent.blockerReason = null;
   } else {
     const prevStuck = agent.stuckTimerSec;
     agent.stuckTimerSec += dt;
+    if (agent.stuckTimerSec > (agent.maxStuckDurationSec ?? 0)) {
+      agent.maxStuckDurationSec = Number(agent.stuckTimerSec.toFixed(2));
+    }
+    ctx.onStuckDurationObserved?.(agent.stuckTimerSec);
 
     // Stage 1 (1.6s stall): invalidate stale route & attempt bounded obstacle-aware A* reroute
     if (prevStuck < 1.6 && agent.stuckTimerSec >= 1.6) {
-      ctx.onNavRecoveryEvent?.('stuck');
+      agent.blockerReason = `Path blocked toward (${target.x}, ${target.z}) — rerouting`;
+      ctx.onNavRecoveryEvent?.('stuck', agent.blockerReason);
       ctx.onNavRecoveryEvent?.('reroute_attempt');
       const startCell: Vec3i = {
         x: Math.floor(agent.x),
@@ -1610,6 +1872,7 @@ function executeMoveStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx: AI
 
     // Stage 2 (3.2s stall): release reservations, blacklist blocked target, clear route, and nudge onto safe local ground if wedged
     if (agent.stuckTimerSec >= 3.2) {
+      agent.blockerReason = `Cleared obstructed route to (${target.x}, ${target.z})`;
       blacklistTarget(agent, target.x, target.y, target.z, tick, 'Movement obstructed / stuck');
       if (step.targetBundleId) {
         const b = world.getDynamicObjectById(step.targetBundleId);
@@ -2348,6 +2611,245 @@ function executeTradeStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx: A
     markLastDecisionOutcome(agent, listing ? 'success' : 'failed');
   }
 
+  agent.plan.shift();
+}
+
+function executeTendHearthStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx: AIContext, dt: number): void {
+  if (!ctx.fire || !ctx.history) {
+    agent.plan.shift();
+    return;
+  }
+  agent.vx = 0;
+  agent.vz = 0;
+  step.progressSec = (step.progressSec ?? 0) + dt;
+  if (step.progressSec < (step.durationSec ?? 1.8)) return;
+
+  const stockpile = getPrimaryStockpile(ctx, agent);
+  const clanId = agent.clanId ?? 'clan_1';
+  const clan = ctx.society?.getClan(clanId);
+  const existingHearth = ctx.fire.hearths.find((h) => h.clanId === clanId);
+  const sourceInv = stockpile ? stockpile.inventory : agent.inventory;
+
+  if (!existingHearth && step.targetPos && clan) {
+    const res = ctx.fire.buildControlledHearth({
+      x: step.targetPos.x,
+      y: step.targetPos.y,
+      z: step.targetPos.z,
+      clan,
+      householdId: agent.householdId,
+      world: ctx.world,
+      sourceInv,
+      day: ctx.dayCount ?? 1,
+      tick: ctx.tick,
+      history: ctx.history,
+    });
+    markLastDecisionOutcome(agent, res ? 'success' : 'failed');
+  } else if (existingHearth) {
+    const ok = ctx.fire.refuelHearth(existingHearth, sourceInv);
+    markLastDecisionOutcome(agent, ok ? 'success' : 'failed');
+  }
+  agent.plan.shift();
+}
+
+function executeCookStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx: AIContext, dt: number): void {
+  if (!ctx.fire) {
+    agent.plan.shift();
+    return;
+  }
+  agent.vx = 0;
+  agent.vz = 0;
+  step.progressSec = (step.progressSec ?? 0) + dt;
+  if (step.progressSec < (step.durationSec ?? 2.0)) return;
+
+  const stockpile = getPrimaryStockpile(ctx, agent);
+  const clanId = agent.clanId ?? 'clan_1';
+  const hearth = ctx.fire.hearths.find((h) => h.clanId === clanId && h.fuelBurnSecRemaining > 10);
+  if (hearth) {
+    const sourceInv = stockpile ? stockpile.inventory : agent.inventory;
+    const cookedMat = ctx.fire.cookAtHearth({
+      hearth,
+      sourceInv,
+      day: ctx.dayCount ?? 1,
+      tick: ctx.tick,
+      history: ctx.history,
+    });
+    markLastDecisionOutcome(agent, cookedMat !== null ? 'success' : 'failed');
+  } else {
+    markLastDecisionOutcome(agent, 'failed');
+  }
+  agent.plan.shift();
+}
+
+function executeFarmWorkStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx: AIContext, dt: number): void {
+  if (!ctx.agriculture || !ctx.history || !step.targetPos) {
+    agent.plan.shift();
+    return;
+  }
+  agent.vx = 0;
+  agent.vz = 0;
+  step.progressSec = (step.progressSec ?? 0) + dt;
+  if (step.progressSec < (step.durationSec ?? 1.8)) return;
+
+  const stockpile = getPrimaryStockpile(ctx, agent);
+  const clanId = agent.clanId ?? 'clan_1';
+  const clan = ctx.society?.getClan(clanId);
+  const existingPlot = ctx.agriculture.plots.find(
+    (p) => p.clanId === clanId && Math.hypot(p.x - step.targetPos!.x, p.z - step.targetPos!.z) <= 2
+  );
+  if (existingPlot) {
+    if (existingPlot.stage === 'mature' && stockpile) {
+      const res = ctx.agriculture.harvestPlot(
+        existingPlot.id,
+        stockpile.inventory,
+        ctx.dayCount ?? 1,
+        ctx.tick,
+        ctx.history
+      );
+      if (res && res.foodAdded > 0) {
+        const outMat = existingPlot.crop === 'grain' ? MaterialId.GRAIN : MaterialId.VEGETABLES;
+        ctx.economy?.recordGathered(outMat, res.foodAdded);
+      }
+      markLastDecisionOutcome(agent, res && res.foodAdded > 0 ? 'success' : 'failed');
+    } else {
+      existingPlot.moisture = Math.min(1, existingPlot.moisture + 0.38);
+      if (stockpile) ctx.agriculture.fertilizePlot(existingPlot.id, stockpile.inventory);
+      markLastDecisionOutcome(agent, 'success');
+    }
+  } else if (stockpile && clan) {
+    const crop = (ctx.tick % 3 === 0 ? 'grain' : 'vegetables') as 'vegetables' | 'grain';
+    const planted = ctx.agriculture.plantPlot({
+      clan,
+      householdId: agent.householdId,
+      crop,
+      x: step.targetPos.x,
+      y: step.targetPos.y,
+      z: step.targetPos.z,
+      seedSource: stockpile.inventory,
+      day: ctx.dayCount ?? 1,
+      tick: ctx.tick,
+      history: ctx.history,
+    });
+    markLastDecisionOutcome(agent, planted ? 'success' : 'failed');
+  }
+  agent.plan.shift();
+}
+
+function executeAnimalCareStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx: AIContext, dt: number): void {
+  if (!ctx.fauna || !ctx.history) {
+    agent.plan.shift();
+    return;
+  }
+  agent.vx = 0;
+  agent.vz = 0;
+  step.progressSec = (step.progressSec ?? 0) + dt;
+  if (step.progressSec < (step.durationSec ?? 1.8)) return;
+
+  const animal = ctx.fauna.animals.find((a) => a.id === step.targetAgentId && a.alive);
+  const stockpile = getPrimaryStockpile(ctx, agent);
+  if (animal) {
+    if (animal.domesticated) {
+      animal.hunger = Math.max(0, animal.hunger - 45);
+      animal.thirst = Math.max(0, animal.thirst - 40);
+      animal.health = Math.min(100, animal.health + 8);
+      markLastDecisionOutcome(agent, 'success');
+    } else if (agent.clanId && ctx.society && ctx.knowledge) {
+      const clan = ctx.society.getClan(agent.clanId);
+      const hh = ctx.society.getHousehold(agent.householdId);
+      const fodderInv = stockpile ? stockpile.inventory : agent.inventory;
+      const hasFodder =
+        removeItemFromInventory(fodderInv, MaterialId.GRAIN, 1) === 1 ||
+        removeItemFromInventory(fodderInv, MaterialId.HARVESTED_CROP, 1) === 1 ||
+        removeItemFromInventory(fodderInv, MaterialId.BERRIES, 1) === 1;
+      if (clan) {
+        const targetSpecies =
+          animal.species === 'wild_fowl'
+            ? 'chicken'
+            : animal.species === 'boar'
+            ? 'pig'
+            : animal.species === 'deer'
+            ? 'sheep'
+            : 'goat';
+        const res = ctx.fauna.advanceDomestication({
+          clan,
+          household: hh ?? null,
+          regionIndex: animal.regionIndex,
+          targetSpecies,
+          delta: hasFodder ? 0.28 : 0.14,
+          day: ctx.dayCount ?? 1,
+          tick: ctx.tick,
+          knowledge: ctx.knowledge,
+          history: ctx.history,
+        });
+        markLastDecisionOutcome(agent, res.progress > 0 ? 'success' : 'failed');
+      } else {
+        markLastDecisionOutcome(agent, 'failed');
+      }
+    }
+  } else {
+    markLastDecisionOutcome(agent, 'failed');
+  }
+  agent.plan.shift();
+}
+
+function executeExperimentStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx: AIContext, dt: number): void {
+  if (!ctx.knowledge || !ctx.history) {
+    agent.plan.shift();
+    return;
+  }
+  agent.vx = 0;
+  agent.vz = 0;
+  step.progressSec = (step.progressSec ?? 0) + dt;
+  if (step.progressSec < (step.durationSec ?? 2.2)) return;
+
+  const topic = ctx.knowledge.pickExperimentTopic(agent.id, agent.clanId);
+  const stockpile = getPrimaryStockpile(ctx, agent);
+  if (topic) {
+    const avail = new Set<MaterialId>();
+    for (const item of agent.inventory.items) if (item.quantity > 0) avail.add(item.materialId);
+    if (stockpile) {
+      for (const item of stockpile.inventory.items) if (item.quantity > 0) avail.add(item.materialId);
+    }
+    const res = ctx.knowledge.runExperiment({
+      agent,
+      targetId: topic.id,
+      availableMaterials: avail,
+      day: ctx.dayCount ?? 1,
+      tick: ctx.tick,
+      history: ctx.history,
+    });
+    markLastDecisionOutcome(agent, res.outcome === 'failed' ? 'failed' : 'success');
+  }
+  agent.plan.shift();
+}
+
+function executeTeachStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx: AIContext, dt: number): void {
+  if (!ctx.knowledge || !ctx.history) {
+    agent.plan.shift();
+    return;
+  }
+  const peer = ctx.inhabitants.find((a) => a.id === step.targetAgentId && a.alive);
+  if (!peer) {
+    agent.plan.shift();
+    return;
+  }
+  agent.vx = 0;
+  agent.vz = 0;
+  agent.yaw = Math.atan2(peer.x - agent.x, peer.z - agent.z);
+  step.progressSec = (step.progressSec ?? 0) + dt;
+  if (step.progressSec < (step.durationSec ?? 1.8)) return;
+
+  const myKnown = ctx.knowledge.getIndividualKnowledge(agent.id);
+  const topicId = myKnown.find((k) => !ctx.knowledge!.agentKnows(peer.id, k));
+  if (topicId) {
+    const res = ctx.knowledge.teachKnowledge({
+      teacher: agent,
+      learner: peer,
+      knowledgeId: topicId,
+      day: ctx.dayCount ?? 1,
+      tick: ctx.tick,
+    });
+    markLastDecisionOutcome(agent, res.taught ? 'success' : 'failed');
+  }
   agent.plan.shift();
 }
 

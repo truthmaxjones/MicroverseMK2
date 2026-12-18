@@ -27,7 +27,12 @@ export type RoomType =
   | 'kitchen_storage'
   | 'general_storage'
   | 'workshop'
-  | 'guest_room';
+  | 'guest_room'
+  | 'study_library'
+  | 'washroom_sanitation'
+  | 'courtyard_garden'
+  | 'barn_enclosure'
+  | 'luxury_pool';
 
 export type PropertyType = 'communal_shelter' | 'cottage' | 'family_home' | 'market_stall';
 
@@ -67,6 +72,8 @@ export interface Property {
   commissionedDay: number;
   completedDay: number | null;
   marketId?: string;
+  /** Physical materials explicitly reserved for active construction / expansion projects */
+  reservedMaterials?: Partial<Record<MaterialId, number>>;
 }
 
 export interface PropertyTransaction {
@@ -567,6 +574,205 @@ export class HousingSystem {
     }
 
     return { placed: true, blockPos: { x: nextBlock.x, y: nextBlock.y, z: nextBlock.z } };
+  }
+
+  /**
+   * Reserves real materials from a source inventory onto a construction project so
+   * another worker/trade cannot unexpectedly consume materials earmarked for an active build.
+   */
+  public reserveMaterialsForProject(
+    prop: Property,
+    sourceInv: Inventory,
+    requests: Array<{ materialId: MaterialId; quantity: number }>
+  ): number {
+    if (!prop.reservedMaterials) prop.reservedMaterials = {};
+    let totalReserved = 0;
+    for (const req of requests) {
+      if (req.quantity <= 0) continue;
+      const taken = removeItemFromInventory(sourceInv, req.materialId, req.quantity);
+      if (taken > 0) {
+        prop.reservedMaterials[req.materialId] = (prop.reservedMaterials[req.materialId] ?? 0) + taken;
+        totalReserved += taken;
+      }
+    }
+    return totalReserved;
+  }
+
+  /**
+   * Releases any unused reserved materials back to a destination inventory cleanly.
+   */
+  public releaseReservedMaterials(prop: Property, targetInv: Inventory): number {
+    if (!prop.reservedMaterials) return 0;
+    let released = 0;
+    for (const [matStr, qty] of Object.entries(prop.reservedMaterials)) {
+      const matId = Number(matStr) as MaterialId;
+      const count = Number(qty ?? 0);
+      if (count <= 0) continue;
+      // Add back via direct inventory helper
+      const before = getItemCount(targetInv, matId);
+      const item = targetInv.items.find((i) => i.materialId === matId);
+      if (item) item.quantity += count;
+      else targetInv.items.push({ materialId: matId, quantity: count, condition: 1.0 });
+      released += getItemCount(targetInv, matId) - before;
+    }
+    prop.reservedMaterials = {};
+    return released;
+  }
+
+  /**
+   * Physically expands a completed home with a functional room (bedroom, workshop, study,
+   * washroom, courtyard garden, barn enclosure, or strictly gated luxury pool).
+   * Consumes real materials and places real voxel blocks — never free cosmetic flags.
+   */
+  public expandPropertyRoom(params: {
+    prop: Property;
+    roomType: RoomType;
+    world: VoxelWorld;
+    sourceInventories: Inventory[];
+    householdNetWorth: number;
+    clanKnows: (knowledgeId: string) => boolean;
+    day: number;
+    tick: number;
+    history: HistoryLog;
+  }): { ok: boolean; reason: string; blocksAdded?: number } {
+    const { prop, roomType, world, sourceInventories, householdNetWorth, clanKnows, day, tick, history } = params;
+    if (!prop.completed || prop.type === 'market_stall') {
+      return { ok: false, reason: 'Home must be completed before adding room expansions.' };
+    }
+    if (prop.rooms.some((r) => r.type === roomType) && roomType !== 'child_bedroom') {
+      return { ok: false, reason: `${prop.name} already has a ${roomType.replace(/_/g, ' ')}.` };
+    }
+
+    // Strict technology & surplus wealth gating for luxury_pool
+    if (roomType === 'luxury_pool') {
+      if (!clanKnows('luxury_architecture') || !clanKnows('masonry_sanitation')) {
+        return {
+          ok: false,
+          reason: 'Luxury pool requires Masonry Sanitation and Luxury Architecture knowledge.',
+        };
+      }
+      if (householdNetWorth < 260) {
+        return {
+          ok: false,
+          reason: `Luxury pool requires surplus household wealth >= 260 ◈ (current: ${householdNetWorth.toFixed(1)} ◈).`,
+        };
+      }
+    }
+    if (roomType === 'washroom_sanitation' && !clanKnows('masonry_sanitation')) {
+      return { ok: false, reason: 'Washroom sanitation requires Masonry Sanitation knowledge.' };
+    }
+    if (roomType === 'study_library' && !clanKnows('record_keeping')) {
+      return { ok: false, reason: 'Study/library requires Record Keeping knowledge.' };
+    }
+
+    const materialCosts: Array<{ materialId: MaterialId; quantity: number }> =
+      roomType === 'luxury_pool'
+        ? [
+            { materialId: MaterialId.RAW_STONE, quantity: 6 },
+            { materialId: MaterialId.CLAY, quantity: 2 },
+          ]
+        : roomType === 'washroom_sanitation'
+        ? [
+            { materialId: MaterialId.RAW_STONE, quantity: 4 },
+            { materialId: MaterialId.WOOD, quantity: 2 },
+          ]
+        : roomType === 'barn_enclosure'
+        ? [{ materialId: MaterialId.WOOD, quantity: 5 }]
+        : [
+            { materialId: MaterialId.WOOD, quantity: 4 },
+            { materialId: MaterialId.RAW_STONE, quantity: 2 },
+          ];
+
+    // Verify full material availability atomically before deducting
+    for (const cost of materialCosts) {
+      const avail = sourceInventories.reduce((s, inv) => s + getItemCount(inv, cost.materialId), 0);
+      if (avail < cost.quantity) {
+        return { ok: false, reason: `Insufficient material (${cost.materialId}) for ${roomType}.` };
+      }
+    }
+
+    // Deduct exact materials
+    for (const cost of materialCosts) {
+      let rem = cost.quantity;
+      for (const inv of sourceInventories) {
+        if (rem <= 0) break;
+        const took = removeItemFromInventory(inv, cost.materialId, rem);
+        rem -= took;
+      }
+    }
+
+    // Place physical voxel extension adjacent to the east side of the property
+    const extX = prop.origin.x + prop.width;
+    const extZ = prop.origin.z;
+    const extY = prop.origin.y;
+    let blocksAdded = 0;
+
+    if (roomType === 'luxury_pool') {
+      // Stone-rimmed 3x3 water basin
+      for (let dz = 0; dz < 3; dz++) {
+        for (let dx = 0; dx < 3; dx++) {
+          const isRim = dx === 0 || dx === 2 || dz === 0 || dz === 2;
+          world.setVoxel(extX + dx, extY, extZ + dz, isRim ? MaterialId.STONE_BRICK : MaterialId.WATER, true, isRim ? 0 : 8);
+          blocksAdded++;
+        }
+      }
+    } else {
+      // 3x3 enclosed timber/stone extension wing
+      for (let dz = 0; dz < 3; dz++) {
+        for (let dx = 0; dx < 3; dx++) {
+          const isWall = dx === 2 || dz === 0 || dz === 2;
+          if (isWall) {
+            world.setVoxel(extX + dx, extY, extZ + dz, MaterialId.STONE_BRICK, true, 0);
+            world.setVoxel(extX + dx, extY + 1, extZ + dz, MaterialId.TIMBER_PLANK, true, 0);
+            blocksAdded += 2;
+          }
+          if (roomType !== 'courtyard_garden' && roomType !== 'barn_enclosure') {
+            world.setVoxel(extX + dx, extY + 2, extZ + dz, MaterialId.TIMBER_PLANK, true, 0);
+            blocksAdded++;
+          }
+        }
+      }
+    }
+
+    prop.width += 3;
+    const roomMeta: Record<RoomType, { label: string; cap: number; valueBonus: number }> = {
+      parent_bedroom: { label: 'Master Bedroom Wing', cap: 2, valueBonus: 18 },
+      child_bedroom: { label: 'Children Bedroom Wing', cap: 3, valueBonus: 20 },
+      living_area: { label: 'Extended Hearth Room', cap: 1, valueBonus: 14 },
+      kitchen_storage: { label: 'Expanded Pantry & Kitchen', cap: 0, valueBonus: 16 },
+      general_storage: { label: 'Storehouse Annex', cap: 0, valueBonus: 12 },
+      workshop: { label: 'Craft Workshop Wing', cap: 0, valueBonus: 22 },
+      guest_room: { label: 'Guest Quarters', cap: 2, valueBonus: 16 },
+      study_library: { label: 'Study & Record Room', cap: 0, valueBonus: 26 },
+      washroom_sanitation: { label: 'Stone Washroom', cap: 0, valueBonus: 24 },
+      courtyard_garden: { label: 'Courtyard Garden', cap: 0, valueBonus: 18 },
+      barn_enclosure: { label: 'Barn & Pen Enclosure', cap: 0, valueBonus: 20 },
+      luxury_pool: { label: 'Masonry Courtyard Pool', cap: 0, valueBonus: 65 },
+    };
+
+    const meta = roomMeta[roomType];
+    prop.rooms.push({
+      id: `r_exp_${prop.rooms.length + 1}`,
+      type: roomType,
+      label: meta.label,
+      capacity: meta.cap,
+      enclosed: roomType !== 'courtyard_garden' && roomType !== 'luxury_pool',
+    });
+    prop.quality = Math.min(100, Number((prop.quality + 4).toFixed(1)));
+    prop.marketValue = Number((prop.marketValue + meta.valueBonus).toFixed(1));
+
+    history.record({
+      tick,
+      day,
+      category: 'housing',
+      title: `Home Expanded: ${prop.name} (+${meta.label})`,
+      description: `${prop.name} gained a physical ${meta.label} (${blocksAdded} blocks placed using real household materials).`,
+      householdId: prop.ownerHouseholdId ?? undefined,
+      location: { x: extX, y: extY, z: extZ },
+      landmark: roomType === 'luxury_pool' || roomType === 'study_library',
+    });
+
+    return { ok: true, reason: `Added ${meta.label}`, blocksAdded };
   }
 
   /**

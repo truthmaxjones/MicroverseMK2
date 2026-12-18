@@ -1,0 +1,506 @@
+MICROVERSE MK2
+FOUNDATION OF AUTONOMOUS CIVILIZATION
+MASTER IMPLEMENTATION PROMPT
+Simulation Control • Founder Intelligence • Homes & Families • Food • Wildlife & Livestock • Fire • Knowledge • Economy
+
+PROJECT
+Repository: truthmaxjones/MicroverseMK2
+Primary branch: main
+Project title: MICROVERSE MK2
+
+ROLE
+Act as the lead simulation architect, gameplay engineer, AI-systems engineer, and QA engineer for MICROVERSE MK2. Work directly in the existing repository. This is an integration and foundation-building operation, not permission to discard the project and start over.
+
+CORE VISION
+MICROVERSE MK2 is a persistent, autonomous civilization simulation. The player is an observer and limited benefactor, not a conventional commander. The world contains exactly 12 original human founders organized into six geographically separated founding clans, each beginning with one male and one female founder. The clans initially do not know that the others exist. Their societies must develop through autonomous survival, relationships, reproduction, learning, experimentation, construction, agriculture, animal husbandry, trade, discovery, and eventual contact.
+
+The player can observe people, households, settlements, clans, the planet, and the Chronicle. The player's primary direct influence is to review clan wishes and accept, decline, or ignore them. Do not add direct terrain editing, manual building, job assignment, inventory editing, or army command.
+
+IMPORTANT WORKING RULES
+1. AUDIT FIRST. Inspect the current main branch, recent commits, existing architecture, UI, simulation clock, AI goals, navigation, construction, ecology, forestry, inventory, stockpiles, fire/fuel code, save/load, and tests before changing anything.
+2. Build on existing systems. Reuse and integrate existing code where sound. Do not duplicate systems or create parallel fake implementations.
+3. Identify root causes before fixing bugs. Reproduce important failures where possible.
+4. Preserve the existing Earth/Moon planetary work, 1:1000 scale, six founding regions, founder identities, genealogy, and save compatibility.
+5. Do not silently replace real simulation with UI-only counters, scripted animations, instant unlocks, or fabricated statistics.
+6. No fabricated test claims. Run the actual available checks and clearly distinguish tests run, tests added but not run, manual checks, and remaining limitations.
+7. Keep performance suitable for mobile Medium settings as well as desktop. Reduce rendering and unnecessary recalculation before sacrificing meaningful simulation behavior.
+8. Use deterministic seeded randomness for reproducible simulation and tests.
+9. Never silently delete resources, drop simulation time, freeze distant populations, or teleport stuck people as a routine substitute for navigation.
+10. Do not commit, push, merge, or change repository permissions. Leave changes in the working branch/workspace and provide a report.
+11. Implement in dependency-aware stages within this operation. Do not attempt an unsafe all-at-once rewrite. If the existing architecture cannot safely support a requested feature in this pass, implement the sound foundation and clearly document the remaining work.
+12. Keep the current project runnable throughout the work. Avoid unrelated redesign.
+
+PART A — CORRECT SIMULATION CLOCK AND SPEED CONTROLS
+
+The agreed gameplay clock is exact:
+- At 1x, one simulated week takes 5 real-world minutes.
+- At 2x, one simulated week takes 2 minutes 30 seconds.
+- At 3x, one simulated week takes 1 minute 40 seconds.
+- At 4x, one simulated week takes 1 minute 15 seconds.
+- At 5x, one simulated week takes 1 real-world minute.
+- Pause stops simulation progression and all simulation-time-based timers.
+
+The UI must expose exactly these speed choices: Pause, 1x, 2x, 3x, 4x, 5x. Remove or hide experimental 0.5x, 8x, 16x, 256x, and other unintended speeds from the player-facing controls.
+
+Implement the clock using a single authoritative simulation-time model. A week must contain the intended number of simulated days/hours; define the conversion explicitly and use it consistently. Do not merely change a displayed label. Changing speed must adjust the rate without skipping events, duplicating ticks, or losing elapsed simulation time. Handle frame stalls with bounded catch-up while preserving and surfacing time debt; never silently discard elapsed simulation time. Save/load must preserve the simulation date, week progress, speed-independent clock state, and pending events. Tests must prove the real-time-to-simulation-time conversion and pause behavior.
+
+PART B — SIX-CLAN WEEKLY WISH COUNCIL
+
+Implement a real, persistent wish system:
+- Exactly six founding clans.
+- Each clan generates exactly three wishes per completed simulated week.
+- Exactly 18 wishes are generated per weekly council cycle.
+- Each wish is grounded in that clan's actual needs, resources, knowledge, goals, current events, and ambitions.
+- Do not generate impossible requests based on technology or knowledge the clan has not discovered.
+- Avoid duplicate, generic, or meaningless wishes.
+- Wishes can concern urgent survival, shelter, household expansion, food, water, livestock, crops, tools, fire, research, exploration, infrastructure, trade, defense, or other contextually valid goals.
+
+For every wish, present:
+- Clan and wish identifier.
+- Plain-language request.
+- Why the clan wants it.
+- Relevant people/households and location.
+- Known resource/material requirements and likely consequences.
+- What accepting actually provides.
+- What declining means.
+- What ignoring means.
+- Current status and later outcome.
+
+Player responses:
+1. ACCEPT: grant the requested intervention/opportunity as described. Acceptance must not guarantee success; the clan still needs appropriate knowledge, labor, materials, and conditions.
+2. DECLINE: explicitly reject the request. The clan continues autonomously and may pursue alternatives.
+3. IGNORE: take no action. Mark it ignored; do not treat it as a decline or acceptance.
+
+Do not automatically decide unanswered wishes. Do not erase a wish when the next week begins. Persist all wishes, decisions, timestamps, and outcomes in the Chronicle/save. Make it possible to review past councils and see consequences. Avoid generating the next council twice after save/load or time catch-up. The world continues operating while the player reviews the council unless a deliberate existing game pause setting is active. Do not let the council UI freeze or corrupt simulation state.
+
+The cadence is tied to the authoritative simulation week, not a separate real-time timer: 1x produces one new weekly council every five real minutes; 5x every one real minute, with intermediate rates as defined in Part A.
+
+PART C — EARLY-CIVILIZATION FOUNDER INTELLIGENCE
+
+Create a dynamic, context-sensitive early-civilization priority model. Do not hardcode a rigid scripted sequence that every clan must follow identically.
+
+Core needs and priorities:
+1. Immediate survival: urgent hunger, thirst, exposure, injury, danger, sleep, and health.
+2. Establish a safe initial shelter and dependable household sleeping space.
+3. Build or improve permanent household homes.
+4. Support healthy relationships, family formation, reproduction, pregnancy, childbirth, and childcare.
+5. Secure reliable food, water, fuel, and essential materials.
+6. Establish farming, animal care, storage, and sustainable resource production.
+7. Expand settlement infrastructure and household comfort.
+8. Explore, experiment, learn, and discover.
+9. Trade, cooperate, and pursue longer-term ambitions when appropriate.
+
+Priorities must be dynamic:
+- Starvation, dehydration, danger, severe exposure, and medical emergencies override discretionary projects.
+- Unsafe or inadequate shelter raises shelter priority.
+- Household growth, pregnancy, children, and changing family needs raise appropriate housing and care priorities.
+- Resource shortages affect project feasibility.
+- Climate, biome, seasons, local ecology, skills, personality, age, health, relationships, and clan knowledge influence decisions.
+- Do not force reproduction or treat births as a target count. Support healthy family formation only where relationships, health, shelter, food, and care conditions make it viable.
+- Children are not instant labor. Respect age-appropriate capabilities and care needs.
+- Avoid every founder selecting the same task or target. Use reservations, role suitability, household context, and coordinated clan planning.
+
+Implement a coherent planning hierarchy where useful: clan needs -> settlement plans -> household plans -> individual goals -> actionable steps. People should maintain persistent goals long enough to make progress, but reconsider them when meaningful events invalidate them. Reduce goal thrashing and endless indecision. Use event-driven reevaluation rather than expensive full replanning every frame.
+
+PART D — HUMAN ACTIVITY TRANSPARENCY AND STUCK-FOUNDER REPAIR
+
+The player must be able to understand what each person is doing without opening technical debug data.
+
+Provide a readable activity profile for each selected human:
+- Current activity/action.
+- Main goal.
+- Plain-language reason for the goal.
+- Destination/target and intended work position.
+- Current status: planning, traveling, working, waiting, resting, eating, sleeping, socializing, caring, blocked, or recovering, as appropriate.
+- Next intended action.
+- Required resources/tools if relevant.
+- Blocker or failure explanation when unable to proceed.
+- Recent decision/activity history.
+
+Provide clan/settlement summaries showing who is gathering, hauling, constructing, farming, caring for children, tending animals, cooking, exploring, resting, or blocked.
+
+Audit and repair founders who become stuck:
+- Reproduce deterministic stuck cases.
+- Inspect pathfinding, target selection, ground detection, collision, slope/terrain, voxel/chunk boundaries, gravity alignment, dynamic objects, work positions, and goal changes.
+- Use reachable ground-level approach positions and valid standable work tiles.
+- Detect lack of progress using meaningful movement/action metrics.
+- Invalidate stale paths after terrain, structure, target, or chunk changes.
+- Retry, replan, choose another task, or report a genuine blocker after bounded attempts.
+- Avoid repeated oscillation, unreachable targets, standing on tree canopies, getting trapped by falling trees/logs, and selecting invalid work positions.
+- Do not routinely teleport or clip people through the world. If an exceptional recovery is necessary, make it safe, rare, logged, and measurable.
+- Add diagnostics for stuck duration, retry count, route failure reason, goal churn, unreachable targets, and recovery result.
+
+PART E — HOUSEHOLDS, HOMES, ROOMS, PROPERTY, AND VISIBLE CONSTRUCTION
+
+Families must gather and stockpile actual resources, plan homes, and visibly construct and expand them.
+
+Expected progression:
+1. Founders gather usable materials and physically carry them to appropriate clan/household stockpiles.
+2. A household identifies the need for a safe first shelter.
+3. People plan a build based on local materials, skills, household needs, climate, and available resources.
+4. Construction consumes real inventory quantities and progresses in visible stages.
+5. As the household grows and becomes wealthier, it can expand or improve the home.
+6. Add rooms, furnishings, comfort, sanitation, storage, and recreational facilities as technology and resources permit.
+
+Household requirements:
+- Each person belongs to an appropriate household/family structure, while allowing the social system to evolve.
+- Homes have owners/occupants, location, condition, construction materials, room layout, capacity, comfort, safety, maintenance needs, and value.
+- Provide age-appropriate sleeping spaces, privacy, and room needs for children as they grow.
+- Pregnancy, newborns, children, household size, climate, health, and family preferences influence home needs.
+- Families may build, expand, repair, improve, buy, sell, rent, inherit, or transfer homes/property when the economy and legal/customary systems support those actions.
+- Property ownership and inheritance must be real persistent simulation data, not just labels.
+- Property rights/customs can emerge culturally and differ between clans.
+- Construction requires actual materials, tools where appropriate, labor, skills, reachable work positions, and time.
+- Reserve required materials for active projects; release reservations if projects are canceled or invalidated.
+- Prevent duplicated consumption, free construction, ghost projects, and resource loss.
+
+Room and facility progression should emerge from needs and available technology. Potential spaces include:
+- Sleeping rooms and children's rooms.
+- Kitchen/cooking area and dining space.
+- Storage rooms.
+- Workshops and craft areas.
+- Study/library/teaching spaces once knowledge preservation technology exists.
+- Wash/bathing and sanitation areas.
+- Living/social spaces.
+- Guest rooms and community spaces.
+- Gardens, courtyards, barns, coops, sheds, and animal enclosures.
+- Luxury features such as pools, landscaped grounds, decorative spaces, and large recreational areas in sufficiently advanced and wealthy societies.
+
+Do not make pools, luxury estates, advanced bathrooms, or sophisticated furnishings available to primitive founders. They must require appropriate technology, materials, labor, water, maintenance, and genuine surplus wealth.
+
+Rooms and furnishings must have meaningful effects when appropriate: sleeping quality, privacy, comfort, hygiene, productivity, social interaction, child development, and household wellbeing. Avoid making every room a mandatory arbitrary checklist.
+
+Construction should be visible in the world: foundations, walls, floors, roofs, doors, rooms, furniture, and extensions appear through actual construction work. No instant prefab house replacement or purely UI-only house levels.
+
+PART F — STOCKPILES, RESOURCE CONSERVATION, FORESTRY, AND MATERIAL FLOWS
+
+Integrate the recently added forestry/felling/resource recovery work with the broader economy and construction systems.
+
+- Workers approach trees from safe reachable ground positions.
+- Tree felling and collapse must not trap workers on canopies or under falling objects.
+- Fallen timber and byproducts remain recoverable.
+- Workers collect, carry, and deposit logs, branches, kindling, leaves/organic matter, seeds where appropriate, and other legitimate outputs.
+- Clan/household stockpiles have capacity, ownership, location, and inventory.
+- Use reservations and atomic deposit/withdrawal to avoid duplicate hauling and resource duplication.
+- Make resources available to valid construction, crafting, fuel, and household projects.
+- Protect saplings and seed sources; support natural regeneration and later planting.
+- Ensure all resources are conserved through harvesting, drops, carrying, storage, project consumption, death, save/load, and dynamic-object limits.
+- Never silently evict or destroy valuable resource bundles when object caps are reached. Use safe consolidation, persistent storage, backpressure, or other conservation-preserving handling.
+- Audit dynamic-object caps, dropped bundle lifecycle, mass/capacity, and save migration.
+- Keep resource processing bounded and event-driven.
+
+PART G — WILDLIFE, LIVESTOCK, DOMESTICATION, AND ANIMAL HUSBANDRY
+
+Build an integrated ecosystem where wild animals and domesticated livestock are distinct but connected.
+
+Wildlife:
+- Biome-appropriate wild species such as deer, rabbits, foxes, wolves, bears, birds, fish, and insects/pollinators where feasible.
+- Natural movement, grazing, foraging, nesting, migration, territory, reproduction, aging, and mortality.
+- Predator/prey relationships and habitat carrying capacity.
+- Population dynamics depend on food, water, habitat, climate, disease, predation, and human activity.
+- Avoid uncontrolled population explosion or sudden arbitrary extinction.
+- Wild animals should not automatically be domesticated or available as livestock.
+
+Livestock candidates should be introduced in ecologically and geographically appropriate ways, including chickens, ducks, geese, cattle, pigs, sheep, and goats. Dogs, cats, horses, and donkeys can be later domestication/technology/cultural developments where appropriate. Do not force every species into every biome.
+
+Animal identity and welfare:
+- Individual identity where needed, species, sex, age, health, hunger, thirst, genetics, reproduction, offspring, ownership/association, and lifecycle.
+- Appropriate gestation, birth, egg laying, hatching, and maturation for each species.
+- Grazing, foraging, flock/herd behavior, social needs, movement, shelter, and predator response.
+- Animals require real food, water, space, and appropriate care.
+- Poor conditions affect health, survival, reproduction, and product yield.
+- Age-appropriate animal welfare and ecological limits.
+- Animal death/harvest must remove the animal and conserve outputs; no duplicated meat, milk, eggs, wool, hides, or other resources.
+
+Domestication:
+- Humans observe and learn about wild species.
+- Domestication emerges through plausible repeated interaction, selective breeding, containment, feeding, protection, and learned knowledge.
+- Require appropriate tools, enclosures, knowledge, time, and viable local species.
+- Knowledge may be personal, household, community, or clan-held.
+- Do not make domestication an instant menu unlock.
+
+Animal products and uses:
+- Eggs, meat, milk, wool, hides/leather, manure, and other biologically appropriate products.
+- Products have quantities, quality/condition, storage needs, spoilage, and actual uses.
+- Breeding stock must be maintained if a household wants a sustainable herd/flock.
+- Animal harvesting is distinct from hunting wild populations and has consequences for future production.
+
+PART H — AGRICULTURE, ORCHARDS, FOOD, AND FOOD SECURITY
+
+Implement autonomous agriculture connected to real local climate, soil, water, seasons, and knowledge.
+
+Crop families may include:
+- Vegetables: potatoes, carrots, onions, cabbage, beans, squash, tomatoes, and other climate-appropriate crops.
+- Grains: wheat, barley, oats, corn, rice only in suitable environments, and other appropriate grains.
+- Fruits and berries: apples, pears, peaches, grapes, berries, and biome-appropriate fruit.
+- Additional regionally appropriate crops as the system expands.
+
+Agricultural behavior:
+- Discover and collect seeds.
+- Select suitable land and prepare soil.
+- Plant, water, weed, protect, fertilize, and harvest.
+- Store and replant seeds.
+- Support crop growth stages, seasonal yields, soil fertility, moisture, sunlight, pests, disease, and pollination where applicable.
+- Orchards require tree growth and seasonal fruiting, not instant crop cycles.
+- Support compost/manure and soil improvement where appropriate.
+- Irrigation and water management require real materials, knowledge, and labor.
+- Crop failures, drought, frost, pests, and poor soil should have understandable consequences.
+- Crop rotation and sustainable practices can emerge through learning.
+
+Food system:
+- Humans and animals consume actual food resources.
+- Food has nutritional value, condition, perishability, and storage needs.
+- Include raw/cooked distinctions when cooking exists.
+- Families with children, pregnant people, and different activity levels have meaningful nutritional needs without excessive simulation complexity.
+- Food can be stored, spoiled, dried, smoked, fermented, traded, or otherwise preserved as technology develops.
+- Ensure food distribution, household access, and stockpile ownership are coherent.
+- Food security and hunger must influence AI priorities and clan wishes.
+
+PART I — FIRE, HEAT, COOKING, AND FIRE SAFETY
+
+Introduce fire as a foundational natural phenomenon and learned technology, integrated with forestry fuel resources.
+
+Natural fire:
+- Lightning or other plausible environmental events may start wildfires when weather/fuel conditions permit.
+- Fire spreads locally based on fuel, moisture, wind, and terrain.
+- Natural fire is dangerous and can also affect ecology.
+- Humans can observe, approach cautiously, avoid, preserve, and learn from natural fire.
+
+Human fire knowledge:
+- Knowledge develops through observation and experimentation.
+- People may learn to preserve embers, transport fire, maintain a hearth, and eventually create fire through learned techniques.
+- Do not grant every founder identical fire-making knowledge at game start.
+- Knowledge can be taught and transmitted.
+
+Controlled fire facilities:
+- Campfires, fire pits, hearths, cooking fires, torches, and later kilns/furnaces as technology permits.
+- Facilities require valid construction materials, placement, fuel, ventilation/clearance, and maintenance.
+- Fire consumes real fuel over time and produces heat/smoke/ash as appropriate.
+- Fuel candidates: kindling, branches, logs/firewood, charcoal, and later region-dependent peat/coal.
+- Fuel has meaningful burn duration and energy/heat values. Avoid arbitrary infinite fuel.
+
+Benefits:
+- Warmth and cold-weather survival.
+- Cooking meat, fish, vegetables, and grains.
+- Boiling water where relevant.
+- Food safety and preservation improvements.
+- Nighttime light and social activity.
+- Protection from some predators, not universal immunity.
+- Later pottery, ceramics, charcoal, kilns, metallurgy, and industrial processes.
+
+Hazards:
+- Burns, smoke exposure, uncontrolled spread, structure damage, forest/grass fires, and loss of resources.
+- Firebreaks, water, safe hearth design, and firefighting behavior can develop with knowledge.
+- Do not run full-planet fire simulation. Use localized, bounded, event-driven propagation with correct persistence.
+- Avoid fire spread through stone/water or other nonflammable materials.
+- Persist active fires and fire damage through save/load.
+
+PART J — LEARNING, EXPERIMENTATION, DISCOVERY, AND KNOWLEDGE TRANSMISSION
+
+Knowledge is a core simulation resource. Build layered knowledge ownership:
+1. Individual: personally learned skills, observations, memories, and discoveries.
+2. Household/family: knowledge shared through teaching and practice.
+3. Community: knowledge spread through cooperation, apprenticeship, and social interaction.
+4. Clan: shared knowledge accumulated through institutions, teaching, and records.
+5. Inter-clan/humanity: knowledge exchanged through contact, migration, trade, and diplomacy.
+
+Learning sources:
+- Observation of nature and other people.
+- Practice and repetition.
+- Trial and error.
+- Controlled experiments.
+- Exploration and discovery.
+- Conversation, demonstration, and teaching.
+- Apprenticeships and mentorship.
+- Reading/research only after writing, records, and educational technologies exist.
+
+Experimentation:
+- Individuals can form questions/hypotheses based on existing knowledge and current needs.
+- Experiments require plausible materials, tools, time, and safe conditions.
+- Outcomes can succeed, fail, or produce partial learning.
+- Failed experiments should teach something without guaranteeing progress.
+- Prevent repetitive pointless experiments and infinite technology loops.
+- New discoveries require prerequisites and must be causally plausible.
+- Skills improve with practice and can decay or become rusty where appropriate.
+- Personality, curiosity, age, health, available time, and social environment influence learning.
+- Children learn through family and community, but remain age-appropriate.
+
+Knowledge transmission:
+- Teaching requires interaction, time, access, and sufficient understanding.
+- Knowledge does not automatically spread to all clan members.
+- Some knowledge may be personal, family-held, specialized, secret, lost, rediscovered, or spread through trade/contact.
+- Oral teaching and demonstration precede advanced written records.
+- Later systems can include symbols, writing, books, libraries, schools, apprenticeships, and research institutions.
+
+Discovery record:
+- Who discovered it.
+- When and where.
+- What problem/question motivated it.
+- Materials/tools/knowledge involved.
+- Experiment process and outcome.
+- Who learned it and how it spread.
+- Practical applications and subsequent inventions.
+Persist meaningful discoveries in the Chronicle and save system.
+
+PART K — FAMILY LIFE, REPRODUCTION, CHILD DEVELOPMENT, AND INHERITANCE
+
+Integrate the existing human lifecycle and genealogy systems with housing, food, knowledge, and property.
+
+- Preserve exactly 12 original founders and six founding couples.
+- Reproduction is biologically plausible and not forced.
+- Support relationships, conception, pregnancy, birth, infancy, childhood, adolescence, adulthood, aging, and death.
+- Parents and communities provide childcare, protection, teaching, and resources.
+- Newborns and children have appropriate needs and are not instant labor.
+- Family size and children's ages influence home layout, room needs, food requirements, and household plans.
+- Family members can teach skills and knowledge to children.
+- Support genealogy, lineage, family trees, household membership, and life histories.
+- Inheritance of property, wealth, possessions, and knowledge customs can develop as society evolves.
+- Preserve historical records for births, deaths, relationships, marriages/partnerships if supported, and major family events.
+- Do not create guaranteed population growth. Resource, health, shelter, relationship, and environmental constraints matter.
+
+PART L — ECONOMY, OWNERSHIP, TRADE, AND HOUSEHOLD INVESTMENT
+
+Build a coherent economic foundation that uses real resources and property.
+
+- Track individual, household, and clan assets where appropriate.
+- Track physical stockpiles separately from abstract currency/wealth.
+- Establish exchange/barter first where appropriate; currency may emerge later through social/economic development.
+- People can earn through work, production, services, trade, and other plausible activity.
+- Households can save, spend, invest, own property, acquire tools/animals, and fund construction.
+- Property value depends on location, size, condition, materials, rooms, utilities/amenities, and local demand.
+- Buying/selling/renting requires counterparties, ownership transfer, agreed price, and payment/resource transfer.
+- Do not allow double-spending, duplicated assets, negative impossible inventories, or free upgrades.
+- Wealth inequality may emerge but must be explainable through actual production, exchange, inheritance, and institutions.
+- Families can invest surplus resources in larger spaces, workshops, gardens, improved furnishings, sanitation, recreational facilities, and eventually luxury features such as pools when technology, wealth, water, materials, and maintenance permit.
+- Trade should reflect transport, distance, risk, knowledge, trust, supply, and demand.
+- Clan and household economies must remain consistent during save/load and long simulation runs.
+
+PART M — CHRONICLE, STATISTICS, AND OBSERVER EXPERIENCE
+
+Create or integrate a persistent World Chronicle for meaningful events:
+- Cosmic chronology begins with the Big Bang (the user's intended “Bing Bang”).
+- Human civilization begins with the arrival of the 12 founders.
+- First shelter, first permanent home, home expansions, births, deaths, discoveries, first controlled fire, first cooked meal, first crop, first domesticated animal, first herd/flock, first harvest, first village, property transfer, inventions, leaders, trade, first contact, conflicts, and major milestones.
+- Events include date, location, people/clans, cause/context, and consequences when available.
+- Avoid logging every trivial action; preserve significant events and searchable history.
+
+Observer tools should allow inspection of:
+- Individual humans and activity.
+- Households, homes, rooms, property, projects, and finances.
+- Clan population, family trees, births/deaths, resources, food security, animals, farms, knowledge, wishes, and economy.
+- Wildlife and ecosystem status.
+- Fire status and hazards.
+- Discoveries, skills, technologies, and knowledge spread.
+- World map and planetary view.
+
+Statistics must be calculated from real state, not fabricated:
+- Population and demographics.
+- Largest family/household.
+- Oldest living person.
+- Most descendants.
+- Richest household/clan and wealth per person.
+- Food security and stockpile levels.
+- Largest/most comfortable homes.
+- Animal populations and herd health.
+- Crop yields and food production.
+- Most inventions/discoveries.
+- Most influential teacher/discoverer/leader where influence is measurable.
+- Exploration and settlement milestones.
+- Major historical turning points.
+
+PART N — PERFORMANCE, SIMULATION TIERS, AND UNIVERSAL DEVICE SUPPORT
+
+Preserve the adaptive performance architecture and mobile Medium baseline.
+
+- Near field: detailed AI, movement, collision, construction, animal behavior, and presentation.
+- Regional: simplified but meaningful needs, work, relationships, travel, construction, crops, animals, and fire.
+- Distant: causally consistent event/statistical simulation. Distant humans, families, animals, farms, and settlements continue aging, eating, reproducing, producing, learning, trading, and experiencing events. Do not freeze or erase them.
+- Rendering LOD, instancing, frustum/horizon culling, dynamic resolution, bounded shadows, mesh caching, streamed terrain/chunks, and async work.
+- Event-driven updates for stable objects and unchanged systems.
+- Bounded queues/caches and cancellation of stale jobs.
+- Localized ecology, fire, crop, animal, and structural simulation. Avoid full-planet per-frame scans.
+- Performance Director measures frame time, CPU subsystem cost, AI, pathfinding, chunk generation, physics, memory, queue sizes, active tiles/chunks, and simulation backlog.
+- Reduce rendering cost first when performance drops; preserve essential births/deaths, hunger, fire hazards, resource conservation, and other critical events.
+- Do not silently discard simulation elapsed time. Any safety cap/backlog must be visible, logged, and handled without silent loss.
+- Ensure performance does not depend on how many UI panels are open.
+- Profile with realistic population and ecology, not empty-world benchmarks.
+
+PART O — SAVE MIGRATION, DETERMINISM, TESTING, AND ACCEPTANCE
+
+Preserve existing saves and add explicit schema migrations. Never assume a new feature can be safely added without migration.
+
+Test requirements:
+1. Clock: exact 1x–5x week timing, pause, speed changes, frame stalls, no duplicated/missed weeks.
+2. Council: exactly 18 wishes per week, three per clan, unique stable IDs, all three response states, persistence, no duplicate councils after reload.
+3. Founder AI: survival overrides discretionary tasks; shelter and household plans emerge; dynamic priorities respond to changing conditions.
+4. Navigation: reproduce and fix stuck founders, canopy standing, blocked work targets, repeated goal churn, and safe recovery.
+5. Resource conservation: tree felling, bundles, carrying, stockpiles, construction consumption, dynamic-object limits, save/load; no duplication or silent loss.
+6. Housing: construction consumes actual materials, rooms and expansions are physical, household capacity and child needs are coherent, property transfers are atomic.
+7. Animals: lifecycle, reproduction, needs, products, harvest, population balance, ownership, save/load, no duplicated outputs.
+8. Agriculture: planting/growth/harvest/seed preservation, seasonal conditions, soil/water, crop failure, food storage/spoilage.
+9. Fire: fuel consumption, ignition, spread, extinguishing, heat, smoke, cooking, damage, nonflammable barriers, save/load.
+10. Knowledge: practice, experiments, success/failure, teaching, family/community/clan spread, Chronicle persistence.
+11. Economy: ownership, trade, payment, inventory conservation, property transactions, inheritance, save/load.
+12. Long-duration soak: multiple seeds, all six clans, population growth, multiple simulated years, births/deaths, homes, farms, livestock, fires, resource flows, performance, and memory stability.
+13. Mobile Medium and desktop performance, camera/observer UI, save/load, and responsive controls.
+
+Add automated tests for deterministic and critical mechanics. Provide reproducible test commands. Run TypeScript, production build, unit/integration tests, and any existing project-specific verification scripts. If a test script is not wired into package scripts, either wire it safely or document exactly how to run it. Do not claim a test passed unless it actually ran and passed.
+
+ACCEPTANCE CRITERIA
+The implementation is not complete merely because data structures or UI panels exist. Demonstrate actual causal gameplay:
+- The six clans and 12 founders remain intact.
+- Founders can gather, carry, and stockpile real materials.
+- Clans establish shelters and households build/expand homes using actual resources.
+- Homes respond to family growth and can eventually include meaningful rooms and comforts.
+- Humans visibly pursue goals and explain their intentions/blockers.
+- Stuck founders can recover without routine teleportation.
+- The clock and weekly wish cycle match the exact agreed cadence.
+- Each week produces three grounded wishes per clan, and accept/decline/ignore behave distinctly.
+- Wildlife, livestock, and crops have real needs, reproduction/growth, lifecycle, and resource consequences.
+- Fire is discovered/learned, maintained with real fuel, useful, and dangerous.
+- Knowledge is learned, taught, transmitted, and recorded.
+- Wealth, property, stockpiles, and construction transactions conserve resources.
+- World history and statistics derive from actual events and state.
+- All systems persist correctly through save/load and continue working over long simulations.
+- Performance remains acceptable on mobile Medium settings without freezing distant life or silently losing time/resources.
+
+IMPLEMENTATION ORDER
+Work in dependency-aware increments:
+1. Audit current code and report architecture, existing features, gaps, root causes, and risk areas.
+2. Repair and test clock/speed controls and weekly council foundations.
+3. Improve founder planning, activity transparency, and navigation recovery.
+4. Integrate household construction, room needs, property, and family growth.
+5. Integrate livestock/wildlife and agriculture/food systems with stockpiles.
+6. Integrate natural/controlled fire, fuel, cooking, warmth, and safety.
+7. Integrate knowledge, experimentation, teaching, and discovery.
+8. Integrate household economy, property transactions, inheritance, and Chronicle/observer views.
+9. Run full integration, migration, determinism, soak, and performance tests.
+
+Do not leave disconnected placeholder modules. If the scope cannot be safely completed in one implementation pass, complete the highest-priority foundational stages, preserve a runnable build, and provide an exact remaining-work breakdown. Do not pretend all phases are finished.
+
+FINAL REPORT REQUIRED
+At completion, provide:
+1. Executive summary of what actually changed.
+2. Initial audit findings and root causes.
+3. Files/modules changed and why.
+4. Clock math and verified 1x–5x timing.
+5. Wish-cycle behavior and tested response states.
+6. Founder priority model and activity UI changes.
+7. Navigation bugs reproduced and fixes verified.
+8. Household/home/property/room functionality implemented.
+9. Forestry/resource conservation changes.
+10. Wildlife/livestock/agriculture/food systems implemented.
+11. Fire/fuel/cooking/safety systems implemented.
+12. Learning/experimentation/knowledge transmission implemented.
+13. Economy/Chronicle/observer features implemented.
+14. Save schema changes and migration results.
+15. Exact test commands, results, seeds, populations, simulated duration, and performance measurements.
+16. Known limitations, incomplete items, and next recommended operation.
+17. Explicitly identify any features that are foundations only rather than complete gameplay.
+
+FINAL REMINDER
+Build a living world, not a collection of disconnected feature checkboxes. Every system must interact through real simulation state: homes consume resources; families create housing needs; animals consume food and produce real outputs; farms depend on soil, water, seasons, and labor; fire consumes fuel and creates heat and hazards; knowledge affects what people can do; wealth comes from actual production and exchange; and clan wishes arise from genuine circumstances.
+
+The player should be able to start a new world, observe six different societies, and watch families gather resources, stockpile them, build homes, expand rooms for children, raise livestock, cultivate crops, discover fire, learn skills, experiment, teach the next generation, accumulate wealth, and develop unique histories without the player directly commanding them.
+
+Preserve the project's existing strengths, verify every claim, and never sacrifice simulation integrity for a quick visual demonstration.

@@ -29,9 +29,20 @@ export const CURRENCY_SYMBOL = '◈';
 export const TRADABLE_MATERIALS: MaterialId[] = [
   MaterialId.BERRIES,
   MaterialId.HARVESTED_CROP,
+  MaterialId.VEGETABLES,
+  MaterialId.GRAIN,
+  MaterialId.FRUIT,
+  MaterialId.RAW_MEAT,
+  MaterialId.COOKED_MEAT,
+  MaterialId.COOKED_MEAL,
+  MaterialId.EGGS,
+  MaterialId.MILK,
+  MaterialId.WOOL,
+  MaterialId.HIDE,
   MaterialId.WOOD,
   MaterialId.BRANCHES,
   MaterialId.FIREWOOD,
+  MaterialId.CHARCOAL,
   MaterialId.RAW_STONE,
   MaterialId.SEEDS,
   MaterialId.CLAY,
@@ -713,13 +724,23 @@ export class EconomySystem {
 
       // Grounded demand calculation
       let demand = 0;
-      if (matId === MaterialId.BERRIES || matId === MaterialId.HARVESTED_CROP) {
+      if (
+        matId === MaterialId.BERRIES ||
+        matId === MaterialId.HARVESTED_CROP ||
+        matId === MaterialId.VEGETABLES ||
+        matId === MaterialId.GRAIN ||
+        matId === MaterialId.FRUIT ||
+        matId === MaterialId.COOKED_MEAT ||
+        matId === MaterialId.COOKED_MEAL ||
+        matId === MaterialId.EGGS ||
+        matId === MaterialId.MILK
+      ) {
         const hungryBonus = living.filter((a) => a.hunger > 45).length * 1.6;
-        demand = livingCount * 2.2 + hungryBonus;
+        demand = livingCount * 1.8 + hungryBonus;
       } else if (matId === MaterialId.WOOD) {
         demand = Math.max(6, incompleteBlocksWood * 0.45 + households.length * 2.5);
-      } else if (matId === MaterialId.FIREWOOD || matId === MaterialId.BRANCHES) {
-        demand = Math.max(4, households.length * 2.0);
+      } else if (matId === MaterialId.FIREWOOD || matId === MaterialId.BRANCHES || matId === MaterialId.CHARCOAL) {
+        demand = Math.max(4, households.length * 2.2);
       } else if (matId === MaterialId.RAW_STONE) {
         demand = Math.max(5, incompleteBlocksStone * 0.45 + households.length * 1.8);
       } else if (matId === MaterialId.SEEDS) {

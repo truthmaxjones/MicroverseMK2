@@ -126,6 +126,14 @@ export interface NavigationRecoveryDiagnostics {
   canopySupportIncidents: number;
   /** Resource collision / wedged bundle approach incidents */
   resourceCollisionIncidents: number;
+  /** Longest continuous stuck timer observed across any inhabitant (seconds) */
+  maxStuckDurationSec: number;
+  /** Number of rapid goal switches before completing a plan */
+  goalChurnEvents: number;
+  /** Number of unreachable path targets detected */
+  unreachableTargetCount: number;
+  /** Most recent navigation/task failure reason */
+  lastFailureReason: string | null;
   /** Always 0: no routine teleportation masking path failures */
   teleportsUsed: number;
 }
@@ -166,6 +174,10 @@ export class AdaptivePerformanceManager {
     failedHarvestApproaches: 0,
     canopySupportIncidents: 0,
     resourceCollisionIncidents: 0,
+    maxStuckDurationSec: 0,
+    goalChurnEvents: 0,
+    unreachableTargetCount: 0,
+    lastFailureReason: null,
     teleportsUsed: 0,
   };
 

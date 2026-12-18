@@ -23,6 +23,7 @@ import { dayToYear, HistoryCategory } from '../simulation/history';
 import { getItemCount } from '../simulation/inventory';
 import type { ClanEmblemId } from '../simulation/society';
 import type { PopulationHistoryPoint } from '../simulation/persistence';
+import { KNOWLEDGE_CATALOG } from '../simulation/knowledge';
 
 export type AtlasTab =
   | 'population'
@@ -268,7 +269,7 @@ export const CivilizationAtlas: React.FC<Props> = ({
               Civilization Atlas
             </h2>
             <span className="text-xs text-slate-400 font-mono-num whitespace-nowrap">
-              Year {data.year} · Day {data.dayCount} · {data.livingCount} living · {data.clans.length} clans · Supply {data.moneyAudit.actual.toFixed(0)}{sym}
+              Year {data.year} · Wk {data.week} ({data.season}) · Day {data.dayCount} · {data.livingCount} living · {data.clans.length} clans · Supply {data.moneyAudit.actual.toFixed(0)}{sym}
             </span>
           </div>
           <button
@@ -366,6 +367,53 @@ export const CivilizationAtlas: React.FC<Props> = ({
                   </div>
                   <div className="text-[11px] text-slate-400 font-mono-num">
                     Total {data.totalNetWorth.toFixed(1)}{sym}
+                  </div>
+                </div>
+              </div>
+
+              {/* Real-State Civilization World Records */}
+              <div className="p-3.5 rounded bg-white/[0.025] border border-white/8 space-y-2">
+                <h3 className="font-semibold text-white">World Records & Live Benchmarks</h3>
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-[11px]">
+                  <div className="p-2 rounded bg-white/[0.03]">
+                    <div className="text-slate-400">Oldest Living</div>
+                    <div className="text-white font-medium truncate">
+                      {data.worldRecords.oldestLiving
+                        ? `${data.worldRecords.oldestLiving.name} (${data.worldRecords.oldestLiving.ageYears}y)`
+                        : '—'}
+                    </div>
+                  </div>
+                  <div className="p-2 rounded bg-white/[0.03]">
+                    <div className="text-slate-400">Most Children</div>
+                    <div className="text-white font-medium truncate">
+                      {data.worldRecords.mostDescendants && data.worldRecords.mostDescendants.childrenCount > 0
+                        ? `${data.worldRecords.mostDescendants.name} (${data.worldRecords.mostDescendants.childrenCount})`
+                        : 'None yet'}
+                    </div>
+                  </div>
+                  <div className="p-2 rounded bg-white/[0.03]">
+                    <div className="text-slate-400">Largest Household</div>
+                    <div className="text-white font-medium truncate">
+                      {data.worldRecords.largestHousehold
+                        ? `${data.worldRecords.largestHousehold.name} (${data.worldRecords.largestHousehold.members})`
+                        : '—'}
+                    </div>
+                  </div>
+                  <div className="p-2 rounded bg-white/[0.03]">
+                    <div className="text-slate-400">Richest Household</div>
+                    <div className="text-emerald-300 font-medium truncate">
+                      {data.worldRecords.richestHousehold
+                        ? `${data.worldRecords.richestHousehold.name} (${data.worldRecords.richestHousehold.netWorth.toFixed(0)}${sym})`
+                        : '—'}
+                    </div>
+                  </div>
+                  <div className="p-2 rounded bg-white/[0.03]">
+                    <div className="text-slate-400">Top Discoverer</div>
+                    <div className="text-amber-200 font-medium truncate">
+                      {data.worldRecords.topDiscoverer
+                        ? `${data.worldRecords.topDiscoverer.name} (${data.worldRecords.topDiscoverer.knowledgeCount})`
+                        : '—'}
+                    </div>
                   </div>
                 </div>
               </div>
@@ -1083,15 +1131,69 @@ export const CivilizationAtlas: React.FC<Props> = ({
             </>
           )}
 
-          {/* 5. INVENTIONS & DISCOVERIES */}
+          {/* 5. INVENTIONS, KNOWLEDGE & DISCOVERIES */}
           {tab === 'inventions' && (
-            <div className="space-y-3">
+            <div className="space-y-4">
+              {/* 5-Layer Knowledge & Experimentation Overview */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="p-3 rounded bg-white/[0.03] border border-white/8">
+                  <div className="text-slate-400">Discovery Dossiers</div>
+                  <div className="text-xl font-semibold font-mono-num text-white mt-0.5">
+                    {data.knowledge.totalDossiers}
+                  </div>
+                </div>
+                <div className="p-3 rounded bg-white/[0.03] border border-white/8">
+                  <div className="text-slate-400">Experiments Run</div>
+                  <div className="text-xl font-semibold font-mono-num text-emerald-300 mt-0.5">
+                    {data.knowledge.totalExperiments}
+                  </div>
+                </div>
+                <div className="p-3 rounded bg-white/[0.03] border border-white/8">
+                  <div className="text-slate-400">Inter-Clan Shared</div>
+                  <div className="text-xl font-semibold font-mono-num text-sky-300 mt-0.5">
+                    {data.knowledge.interClanSharedCount}
+                  </div>
+                </div>
+                <div className="p-3 rounded bg-white/[0.03] border border-white/8">
+                  <div className="text-slate-400">Top Teacher</div>
+                  <div className="text-sm font-semibold text-amber-200 mt-1 truncate">
+                    {data.knowledge.topTeacher
+                      ? `${data.knowledge.topTeacher.name} (${data.knowledge.topTeacher.count})`
+                      : 'None yet'}
+                  </div>
+                </div>
+              </div>
+
+              <div className="p-3.5 rounded bg-white/[0.025] border border-white/8 space-y-2">
+                <h3 className="font-semibold text-white">Clan Knowledge Layers (Organic Progression)</h3>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                  {data.knowledge.clanKnowledgeCounts.map((ck) => (
+                    <div key={ck.clanId} className="p-2.5 rounded bg-white/[0.03] border border-white/8 space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <span className="font-medium text-white">{ck.clanName}</span>
+                        <span className="font-mono-num text-[11px] text-emerald-300">{ck.known.length} known</span>
+                      </div>
+                      <div className="flex flex-wrap gap-1">
+                        {ck.known.map((kid) => (
+                          <span
+                            key={kid}
+                            className="px-1.5 py-0.5 rounded bg-white/6 text-[10px] text-slate-200"
+                          >
+                            {KNOWLEDGE_CATALOG[kid]?.name ?? kid}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
               <p className="text-slate-400">
-                Only real, emergent discoveries achieved through inhabitant actions are recorded here.
+                Only real, emergent discoveries achieved through inhabitant experimentation and actions are recorded here.
               </p>
               {data.inventions.length === 0 ? (
                 <div className="p-8 text-center text-slate-400 border border-white/8 rounded">
-                  No inventions or cultural milestones discovered yet. Watch residents plant seeds, build multi-room family homes, or establish trade.
+                  No inventions or cultural milestones discovered yet. Watch residents experiment, build hearths, domesticate animals, or cultivate crops.
                 </div>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -1215,6 +1317,75 @@ export const CivilizationAtlas: React.FC<Props> = ({
                       <span className="text-slate-200">{count}</span>
                     </div>
                   ))}
+                </div>
+              </div>
+
+              {/* Living World Subsystems: Wildlife/Livestock, Cultivated Agriculture & Controlled Fire */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div className="p-3.5 rounded bg-white/[0.025] border border-white/8 space-y-1.5">
+                  <h3 className="font-semibold text-white">Wildlife & Livestock</h3>
+                  <div className="font-mono-num text-[11px] text-slate-300 space-y-1">
+                    <div className="flex justify-between">
+                      <span className="font-sans text-slate-400">Wild Animals</span>
+                      <span>{data.fauna.totalWild}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="font-sans text-slate-400">Domesticated Livestock</span>
+                      <span className="text-emerald-300">{data.fauna.totalLivestock}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="font-sans text-slate-400">Domestications / Harvests</span>
+                      <span>{data.fauna.stats.domesticationsCompleted} / {data.fauna.stats.harvestedCount}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="font-sans text-slate-400">Births (Wild / Farm)</span>
+                      <span>{data.fauna.stats.birthsWild} / {data.fauna.stats.birthsLivestock}</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="p-3.5 rounded bg-white/[0.025] border border-white/8 space-y-1.5">
+                  <h3 className="font-semibold text-white">Agriculture & Spoilage</h3>
+                  <div className="font-mono-num text-[11px] text-slate-300 space-y-1">
+                    <div className="flex justify-between">
+                      <span className="font-sans text-slate-400">Cultivated Plots (Mature)</span>
+                      <span className="text-emerald-300">{data.agriculture.totalPlots} ({data.agriculture.maturePlots})</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="font-sans text-slate-400">Harvested Food / Seeds</span>
+                      <span>{data.agriculture.stats.totalFoodHarvested} / {data.agriculture.stats.seedsReclaimed}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="font-sans text-slate-400">Frost / Drought Failures</span>
+                      <span>{data.agriculture.stats.cropFailuresFrost} / {data.agriculture.stats.cropFailuresDrought}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="font-sans text-slate-400">Spoiled Food Units</span>
+                      <span className="text-amber-300">{data.agriculture.stats.foodUnitsSpoiled}</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="p-3.5 rounded bg-white/[0.025] border border-white/8 space-y-1.5">
+                  <h3 className="font-semibold text-white">Fire, Hearths & Cooking</h3>
+                  <div className="font-mono-num text-[11px] text-slate-300 space-y-1">
+                    <div className="flex justify-between">
+                      <span className="font-sans text-slate-400">Active Hearths / Built</span>
+                      <span className="text-amber-300">{data.fire.activeHearths} / {data.fire.totalHearths}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="font-sans text-slate-400">Active Wildfires / Ignited</span>
+                      <span>{data.fire.activeWildfires} / {data.fire.stats.wildfiresIgnited}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="font-sans text-slate-400">Meals Cooked / Fuel Burned</span>
+                      <span className="text-emerald-300">{data.fire.stats.mealsCooked} / {data.fire.stats.fuelUnitsBurned}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="font-sans text-slate-400">Ash Produced / Extinguished</span>
+                      <span>{data.fire.stats.ashProduced} / {data.fire.stats.firesExtinguished}</span>
+                    </div>
+                  </div>
                 </div>
               </div>
 
@@ -1361,6 +1532,26 @@ export const CivilizationAtlas: React.FC<Props> = ({
                             Discovered: {discoveredCount}/{otherClansCount} · Aid: {c.carePackagesReceived}
                           </div>
                         </div>
+                        {(() => {
+                          const act = data.clanActivitySummaries.find((s) => s.clanId === c.id);
+                          if (!act) return null;
+                          return (
+                            <div className="pt-2 border-t border-white/8 text-[11px] text-slate-300 flex flex-wrap gap-x-3 gap-y-1 font-mono-num">
+                              <span className="font-sans text-slate-400">Activity:</span>
+                              <span>Gath {act.gathering}</span>
+                              <span>Haul {act.hauling}</span>
+                              <span>Build {act.constructing}</span>
+                              <span>Farm {act.farming}</span>
+                              <span>Anim {act.tendingAnimals}</span>
+                              <span>Fire {act.cookingAndFire}</span>
+                              <span>Learn {act.learningAndTeaching}</span>
+                              <span>Rest {act.resting}</span>
+                              {act.blockedOrIdle > 0 && (
+                                <span className="text-amber-300">Idle/Blk {act.blockedOrIdle}</span>
+                              )}
+                            </div>
+                          );
+                        })()}
                         {Object.keys(c.relations).length > 0 ? (
                           <div className="pt-2 border-t border-white/8 space-y-1 text-[11px]">
                             <div className="text-slate-400">Inter-Clan Relations</div>
@@ -1406,7 +1597,7 @@ export const CivilizationAtlas: React.FC<Props> = ({
                   className="px-2.5 py-1.5 rounded bg-[#161c24] border border-white/12 text-xs text-slate-200"
                 >
                   <option value="all">All Categories</option>
-                  {(['birth', 'death', 'family', 'clan', 'housing', 'economy', 'invention', 'ecology', 'intervention', 'discovery'] as HistoryCategory[]).map((cat) => (
+                  {(['cosmic', 'wish', 'birth', 'death', 'family', 'clan', 'housing', 'economy', 'invention', 'fire', 'fauna', 'agriculture', 'ecology', 'intervention', 'discovery'] as HistoryCategory[]).map((cat) => (
                     <option key={cat} value={cat}>{cat}</option>
                   ))}
                 </select>

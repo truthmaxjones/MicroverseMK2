@@ -1,17 +1,19 @@
 import React, { useState } from 'react';
 import { Eye, X, Crosshair, GitFork } from 'lucide-react';
-import type { Inhabitant } from '../simulation/inhabitants';
+import { buildReadableActivityProfile, type Inhabitant } from '../simulation/inhabitants';
 import { computeItemMassKg, getMaterial } from '../simulation/materials';
 import { getInventoryMassKg } from '../simulation/inventory';
 import type { Clan, Household } from '../simulation/society';
 import { CURRENCY_SYMBOL } from '../simulation/economy';
 import { dayToYear } from '../simulation/history';
+import { KNOWLEDGE_CATALOG, type KnowledgeId } from '../simulation/knowledge';
 
 interface Props {
   inhabitant: Inhabitant;
   allInhabitants: Inhabitant[];
   household?: Household | null;
   clan?: Clan | null;
+  knowledgeIds?: KnowledgeId[];
   isFollowing: boolean;
   onToggleFollow: () => void;
   onSelectInhabitant: (id: string) => void;
@@ -57,6 +59,7 @@ export const InhabitantInspector: React.FC<Props> = ({
   allInhabitants,
   household,
   clan,
+  knowledgeIds = [],
   isFollowing,
   onToggleFollow,
   onSelectInhabitant,
@@ -65,6 +68,7 @@ export const InhabitantInspector: React.FC<Props> = ({
 }) => {
   const [tab, setTab] = useState<InspectorTab>('vitals');
   const carriedMass = getInventoryMassKg(inhabitant.inventory);
+  const activityProfile = buildReadableActivityProfile(inhabitant);
 
   const byId = (id: string | null) => (id ? allInhabitants.find((a) => a.id === id) ?? null : null);
   const mother = byId(inhabitant.motherId);
@@ -140,25 +144,48 @@ export const InhabitantInspector: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* Current Autonomous Activity Summary */}
-      <div className="px-4 py-2.5 bg-white/[0.03] border-b border-white/10 text-xs space-y-1">
+      {/* Current Autonomous Activity Profile */}
+      <div className="px-4 py-2.5 bg-white/[0.03] border-b border-white/10 text-xs space-y-1.5">
         {inhabitant.alive ? (
           <>
             <div className="flex items-center justify-between gap-2">
-              <span className="text-slate-400">Activity</span>
-              <span className="font-medium text-emerald-300 font-mono-num">
-                {inhabitant.currentAction} · {inhabitant.currentGoal.replace(/_/g, ' ')}
+              <span
+                className={`px-1.5 py-0.5 rounded text-[10px] font-medium uppercase tracking-wide ${
+                  activityProfile.status === 'blocked'
+                    ? 'bg-rose-500/20 text-rose-300 border border-rose-500/35'
+                    : activityProfile.status === 'working' || activityProfile.status === 'learning'
+                    ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/35'
+                    : 'bg-white/8 text-slate-200 border border-white/10'
+                }`}
+              >
+                {activityProfile.statusLabel}
+              </span>
+              <span className="font-medium text-emerald-300 truncate">
+                {activityProfile.goalLabel}
               </span>
             </div>
-            <p className="text-slate-300 leading-snug">{inhabitant.goalReason}</p>
+            <div className="text-[11px] text-slate-200 font-medium">
+              Action: <span className="text-white">{activityProfile.actionLabel}</span>
+            </div>
+            <p className="text-slate-300 leading-snug">{activityProfile.plainReason}</p>
+            <div className="grid grid-cols-1 gap-0.5 text-[11px] text-slate-400">
+              <div className="truncate">
+                Next: <span className="text-slate-200">{activityProfile.nextActionLabel}</span>
+              </div>
+              <div className="flex items-center justify-between gap-2 font-mono-num">
+                <span className="truncate">Dest {activityProfile.destinationText}</span>
+                <span className="truncate text-slate-300 font-sans">Need: {activityProfile.requiredResourcesText}</span>
+              </div>
+            </div>
+            {activityProfile.blockerReason && (
+              <div className="px-2 py-1 rounded bg-rose-950/50 border border-rose-500/35 text-[11px] text-rose-200">
+                Blocker: {activityProfile.blockerReason}
+                {activityProfile.stuckDurationSec > 0 ? ` (${activityProfile.stuckDurationSec}s)` : ''}
+              </div>
+            )}
             {inhabitant.pregnancy && (
               <div className="text-[11px] text-amber-300 font-mono-num">
                 Expecting child · {Math.round(inhabitant.pregnancy.progress * 100)}% gestation
-              </div>
-            )}
-            {inhabitant.targetPos && (
-              <div className="text-[11px] text-slate-400 font-mono-num">
-                Target ({inhabitant.targetPos.x}, {inhabitant.targetPos.y}, {inhabitant.targetPos.z}) · Pos ({inhabitant.x.toFixed(1)}, {inhabitant.y.toFixed(1)}, {inhabitant.z.toFixed(1)})
               </div>
             )}
           </>
@@ -202,6 +229,7 @@ export const InhabitantInspector: React.FC<Props> = ({
               <VitalRow label="Hydration" value={inhabitant.hydration} tone="bg-sky-400" />
               <VitalRow label="Energy" value={inhabitant.energy} tone="bg-lime-400" />
               <VitalRow label="Stamina" value={inhabitant.stamina} tone="bg-teal-400" />
+              <VitalRow label="Warmth" value={inhabitant.warmth ?? 82} tone="bg-amber-400" />
             </div>
 
             <div className="pt-3 border-t border-white/10">
@@ -480,6 +508,26 @@ export const InhabitantInspector: React.FC<Props> = ({
                   <span>{inhabitant.memory.failedTargets.length}</span>
                 </div>
               </div>
+            </div>
+
+            <div className="pt-3 border-t border-white/10">
+              <h3 className="text-slate-400 font-medium mb-1.5">
+                Personal Knowledge ({knowledgeIds.length})
+              </h3>
+              {knowledgeIds.length === 0 ? (
+                <p className="text-slate-500">Still observing local environment.</p>
+              ) : (
+                <div className="flex flex-wrap gap-1">
+                  {knowledgeIds.map((kid) => (
+                    <span
+                      key={kid}
+                      className="px-2 py-0.5 rounded bg-emerald-500/12 border border-emerald-500/25 text-[11px] text-emerald-200"
+                    >
+                      {KNOWLEDGE_CATALOG[kid]?.name ?? kid}
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
 
             <div className="pt-3 border-t border-white/10">

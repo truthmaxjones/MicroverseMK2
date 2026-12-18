@@ -42,6 +42,21 @@ export enum MaterialId {
   // Forestry byproducts & prepared solid fuels (appended — never renumber 0..27)
   BRANCHES = 28,
   FIREWOOD = 29,
+  // Wildlife, livestock, agriculture, cooking & fire materials (appended 30..43 — never renumber 0..29)
+  RAW_MEAT = 30,
+  COOKED_MEAT = 31,
+  EGGS = 32,
+  MILK = 33,
+  WOOL = 34,
+  HIDE = 35,
+  MANURE = 36,
+  VEGETABLES = 37,
+  GRAIN = 38,
+  FRUIT = 39,
+  COOKED_MEAL = 40,
+  CHARCOAL = 41,
+  ASH = 42,
+  HEARTH_STONE = 43,
 }
 
 export type MaterialCategory = 'empty' | 'natural' | 'mineral' | 'biological' | 'fluid' | 'constructed';
@@ -213,6 +228,33 @@ function defineMaterial(raw: RawMaterialInput): MaterialDef {
     friction: deriveFriction(raw),
     waterPermeability: deriveWaterPermeability(raw),
   };
+}
+
+function def(
+  partial: Omit<
+    RawMaterialInput,
+    'composition' | 'toughness' | 'durability' | 'combustibility' | 'baseTemperatureC' | 'moisture'
+  > & {
+    composition?: Record<string, number>;
+    toughness?: number;
+    durability?: number;
+    combustibility?: number;
+    baseTemperatureC?: number;
+    moisture?: number;
+    moistureRetention?: number;
+    fertility?: number;
+  }
+): MaterialDef {
+  const { moistureRetention, fertility: _fertility, ...rest } = partial;
+  return defineMaterial({
+    ...rest,
+    composition: partial.composition ?? { Organic: 1.0 },
+    toughness: partial.toughness ?? Math.max(0.5, partial.hardness * 1.1),
+    durability: partial.durability ?? Math.max(8, partial.structuralStrength),
+    combustibility: partial.combustibility ?? (partial.fuel ? 0.85 : 0.15),
+    baseTemperatureC: partial.baseTemperatureC ?? 18,
+    moisture: partial.moisture ?? moistureRetention ?? 0.25,
+  });
 }
 
 export const MATERIALS: Record<MaterialId, MaterialDef> = {
@@ -1675,6 +1717,314 @@ export const MATERIALS: Record<MaterialId, MaterialDef> = {
     refinement: ['Sustained Hearth & Heating Fuel (1 Log -> 2 Split Firewood)'],
     description: 'Seasoned hardwood split from raw timber logs (mass-conserved 1:2) for efficient sustained fuel.',
   }),
+  [MaterialId.RAW_MEAT]: def({
+    id: MaterialId.RAW_MEAT,
+    key: 'raw_meat',
+    name: 'Raw Meat',
+    category: 'biological',
+    density: 1050,
+    unitVolume: 0.001,
+    hardness: 0.5,
+    structuralStrength: 2,
+    thermalConductivity: 0.45,
+    friction: 0.5,
+    loadCapacity: 0,
+    moistureRetention: 0.7,
+    fertility: 0.3,
+    fuel: null,
+    nutrition: { calories: 380, protein: 34, carbs: 0, fat: 22, hydration: 4, quality: 0.68 },
+    visual: { hex: '#b34c4c', roughness: 0.75, metalness: 0, atlasIndexTop: 15, atlasIndexSide: 15, atlasIndexBottom: 15 },
+    behavior: { solid: false, fluid: false, gravityAffected: true, harvestable: false, placeable: false, edible: true, drinkable: false, walkThrough: true, opaque: false },
+    harvest: null,
+    refinement: ['Cook over hearth into Cooked Meat or Cooked Meal'],
+    description: 'Fresh harvested meat rich in protein; spoils rapidly unless cooked or preserved.',
+  }),
+  [MaterialId.COOKED_MEAT]: def({
+    id: MaterialId.COOKED_MEAT,
+    key: 'cooked_meat',
+    name: 'Cooked Meat',
+    category: 'biological',
+    density: 920,
+    unitVolume: 0.001,
+    hardness: 0.7,
+    structuralStrength: 3,
+    thermalConductivity: 0.4,
+    friction: 0.6,
+    loadCapacity: 0,
+    moistureRetention: 0.35,
+    fertility: 0.1,
+    fuel: null,
+    nutrition: { calories: 520, protein: 42, carbs: 2, fat: 24, hydration: 2, quality: 0.92 },
+    visual: { hex: '#7d4129', roughness: 0.8, metalness: 0, atlasIndexTop: 15, atlasIndexSide: 15, atlasIndexBottom: 15 },
+    behavior: { solid: false, fluid: false, gravityAffected: true, harvestable: false, placeable: false, edible: true, drinkable: false, walkThrough: true, opaque: false },
+    harvest: null,
+    refinement: ['Safe high-calorie hearth food with extended shelf life'],
+    description: 'Roasted hearth meat offering superior nutrition, safety, and longer storage life.',
+  }),
+  [MaterialId.EGGS]: def({
+    id: MaterialId.EGGS,
+    key: 'eggs',
+    name: 'Eggs',
+    category: 'biological',
+    density: 1030,
+    unitVolume: 0.0005,
+    hardness: 0.4,
+    structuralStrength: 1,
+    thermalConductivity: 0.5,
+    friction: 0.45,
+    loadCapacity: 0,
+    moistureRetention: 0.6,
+    fertility: 0.2,
+    fuel: null,
+    nutrition: { calories: 210, protein: 18, carbs: 2, fat: 14, hydration: 4, quality: 0.85 },
+    visual: { hex: '#ebe2cf', roughness: 0.55, metalness: 0, atlasIndexTop: 14, atlasIndexSide: 14, atlasIndexBottom: 14 },
+    behavior: { solid: false, fluid: false, gravityAffected: true, harvestable: false, placeable: false, edible: true, drinkable: false, walkThrough: true, opaque: false },
+    harvest: null,
+    refinement: ['Renewable poultry food or cooked meal ingredient'],
+    description: 'Nutritious eggs laid by domesticated fowl.',
+  }),
+  [MaterialId.MILK]: def({
+    id: MaterialId.MILK,
+    key: 'milk',
+    name: 'Milk',
+    category: 'biological',
+    density: 1030,
+    unitVolume: 0.001,
+    hardness: 0.1,
+    structuralStrength: 0,
+    thermalConductivity: 0.58,
+    friction: 0.25,
+    loadCapacity: 0,
+    moistureRetention: 0.95,
+    fertility: 0.1,
+    fuel: null,
+    nutrition: { calories: 260, protein: 16, carbs: 20, fat: 14, hydration: 24, quality: 0.88 },
+    visual: { hex: '#f4f2ea', roughness: 0.35, metalness: 0, atlasIndexTop: 14, atlasIndexSide: 14, atlasIndexBottom: 14 },
+    behavior: { solid: false, fluid: false, gravityAffected: true, harvestable: false, placeable: false, edible: true, drinkable: true, walkThrough: true, opaque: false },
+    harvest: null,
+    refinement: ['Nourishing dairy food for families and children'],
+    description: 'Fresh milk produced by tended dairy livestock; highly nourishing and hydrating.',
+  }),
+  [MaterialId.WOOL]: def({
+    id: MaterialId.WOOL,
+    key: 'wool',
+    name: 'Wool Fleece',
+    category: 'biological',
+    density: 280,
+    unitVolume: 0.004,
+    hardness: 0.3,
+    structuralStrength: 4,
+    thermalConductivity: 0.04,
+    friction: 0.85,
+    loadCapacity: 0,
+    moistureRetention: 0.3,
+    fertility: 0.1,
+    fuel: null,
+    nutrition: null,
+    visual: { hex: '#dfd9cc', roughness: 0.95, metalness: 0, atlasIndexTop: 14, atlasIndexSide: 14, atlasIndexBottom: 14 },
+    behavior: { solid: false, fluid: false, gravityAffected: true, harvestable: false, placeable: false, edible: false, drinkable: false, walkThrough: true, opaque: false },
+    harvest: null,
+    refinement: ['Warm bedding, textiles, and high-value trade fiber'],
+    description: 'Insulating fleece sheared from domesticated sheep for winter warmth and textiles.',
+  }),
+  [MaterialId.HIDE]: def({
+    id: MaterialId.HIDE,
+    key: 'hide',
+    name: 'Animal Hide',
+    category: 'biological',
+    density: 860,
+    unitVolume: 0.002,
+    hardness: 0.8,
+    structuralStrength: 12,
+    thermalConductivity: 0.14,
+    friction: 0.72,
+    loadCapacity: 0,
+    moistureRetention: 0.2,
+    fertility: 0.05,
+    fuel: null,
+    nutrition: null,
+    visual: { hex: '#8c6244', roughness: 0.86, metalness: 0, atlasIndexTop: 7, atlasIndexSide: 7, atlasIndexBottom: 7 },
+    behavior: { solid: false, fluid: false, gravityAffected: true, harvestable: false, placeable: false, edible: false, drinkable: false, walkThrough: true, opaque: false },
+    harvest: null,
+    refinement: ['Leather garments, tool bindings, and warm shelter liners'],
+    description: 'Tough animal hide useful for clothing, shelter insulation, and trade.',
+  }),
+  [MaterialId.MANURE]: def({
+    id: MaterialId.MANURE,
+    key: 'manure',
+    name: 'Organic Manure',
+    category: 'biological',
+    density: 620,
+    unitVolume: 0.002,
+    hardness: 0.3,
+    structuralStrength: 1,
+    thermalConductivity: 0.25,
+    friction: 0.65,
+    loadCapacity: 0,
+    moistureRetention: 0.65,
+    fertility: 0.98,
+    fuel: null,
+    nutrition: null,
+    visual: { hex: '#543d27', roughness: 0.96, metalness: 0, atlasIndexTop: 3, atlasIndexSide: 3, atlasIndexBottom: 3 },
+    behavior: { solid: false, fluid: false, gravityAffected: true, harvestable: false, placeable: false, edible: false, drinkable: false, walkThrough: true, opaque: false },
+    harvest: null,
+    refinement: ['Compost & agricultural soil fertilizer'],
+    description: 'Nutrient-rich livestock manure that restores crop soil fertility.',
+  }),
+  [MaterialId.VEGETABLES]: def({
+    id: MaterialId.VEGETABLES,
+    key: 'vegetables',
+    name: 'Farm Vegetables',
+    category: 'biological',
+    density: 740,
+    unitVolume: 0.0012,
+    hardness: 0.6,
+    structuralStrength: 2,
+    thermalConductivity: 0.45,
+    friction: 0.6,
+    loadCapacity: 0,
+    moistureRetention: 0.75,
+    fertility: 0.35,
+    fuel: null,
+    nutrition: { calories: 290, protein: 10, carbs: 56, fat: 3, hydration: 14, quality: 0.84 },
+    visual: { hex: '#c77a38', roughness: 0.78, metalness: 0, atlasIndexTop: 15, atlasIndexSide: 15, atlasIndexBottom: 15 },
+    behavior: { solid: false, fluid: false, gravityAffected: true, harvestable: false, placeable: false, edible: true, drinkable: false, walkThrough: true, opaque: false },
+    harvest: null,
+    refinement: ['Eat fresh or cook into hearty Cooked Meals'],
+    description: 'Cultivated root and garden vegetables harvested from tended clan farm plots.',
+  }),
+  [MaterialId.GRAIN]: def({
+    id: MaterialId.GRAIN,
+    key: 'grain',
+    name: 'Harvested Grain',
+    category: 'biological',
+    density: 760,
+    unitVolume: 0.0012,
+    hardness: 0.5,
+    structuralStrength: 2,
+    thermalConductivity: 0.18,
+    friction: 0.58,
+    loadCapacity: 0,
+    moistureRetention: 0.15,
+    fertility: 0.25,
+    fuel: null,
+    nutrition: { calories: 340, protein: 12, carbs: 68, fat: 4, hydration: 1, quality: 0.80 },
+    visual: { hex: '#d4b35b', roughness: 0.88, metalness: 0, atlasIndexTop: 14, atlasIndexSide: 14, atlasIndexBottom: 14 },
+    behavior: { solid: false, fluid: false, gravityAffected: true, harvestable: false, placeable: false, edible: true, drinkable: false, walkThrough: true, opaque: false },
+    harvest: null,
+    refinement: ['Long-storing staple grain for bread, meals, and livestock feed'],
+    description: 'Dry harvested cereal grain that stores well across winter and feeds families or livestock.',
+  }),
+  [MaterialId.FRUIT]: def({
+    id: MaterialId.FRUIT,
+    key: 'fruit',
+    name: 'Orchard Fruit',
+    category: 'biological',
+    density: 820,
+    unitVolume: 0.001,
+    hardness: 0.5,
+    structuralStrength: 2,
+    thermalConductivity: 0.5,
+    friction: 0.5,
+    loadCapacity: 0,
+    moistureRetention: 0.82,
+    fertility: 0.3,
+    fuel: null,
+    nutrition: { calories: 250, protein: 4, carbs: 58, fat: 2, hydration: 20, quality: 0.88 },
+    visual: { hex: '#c84b42', roughness: 0.62, metalness: 0, atlasIndexTop: 15, atlasIndexSide: 15, atlasIndexBottom: 15 },
+    behavior: { solid: false, fluid: false, gravityAffected: true, harvestable: false, placeable: false, edible: true, drinkable: false, walkThrough: true, opaque: false },
+    harvest: null,
+    refinement: ['Seasonal orchard harvest rich in hydration and vitamins'],
+    description: 'Sweet seasonal fruit harvested from mature clan orchard trees.',
+  }),
+  [MaterialId.COOKED_MEAL]: def({
+    id: MaterialId.COOKED_MEAL,
+    key: 'cooked_meal',
+    name: 'Cooked Meal',
+    category: 'biological',
+    density: 940,
+    unitVolume: 0.0012,
+    hardness: 0.4,
+    structuralStrength: 1,
+    thermalConductivity: 0.5,
+    friction: 0.55,
+    loadCapacity: 0,
+    moistureRetention: 0.55,
+    fertility: 0.1,
+    fuel: null,
+    nutrition: { calories: 640, protein: 32, carbs: 74, fat: 22, hydration: 14, quality: 0.96 },
+    visual: { hex: '#b56e35', roughness: 0.72, metalness: 0, atlasIndexTop: 15, atlasIndexSide: 15, atlasIndexBottom: 15 },
+    behavior: { solid: false, fluid: false, gravityAffected: true, harvestable: false, placeable: false, edible: true, drinkable: false, walkThrough: true, opaque: false },
+    harvest: null,
+    refinement: ['Balanced cooked hearth meal supporting growth and family health'],
+    description: 'Hearty hearth-cooked stew or baked grain meal providing balanced calories and warmth.',
+  }),
+  [MaterialId.CHARCOAL]: def({
+    id: MaterialId.CHARCOAL,
+    key: 'charcoal',
+    name: 'Charcoal',
+    category: 'mineral',
+    density: 420,
+    unitVolume: 0.003,
+    hardness: 1.4,
+    structuralStrength: 10,
+    thermalConductivity: 0.12,
+    friction: 0.75,
+    loadCapacity: 0,
+    moistureRetention: 0.08,
+    fertility: 0.15,
+    fuel: { category: 'mineral_fuel', energyMJ: 78.0, burnDurationSec: 540, ignitionDifficulty: 'moderate' },
+    nutrition: null,
+    visual: { hex: '#262528', roughness: 0.94, metalness: 0.04, atlasIndexTop: 12, atlasIndexSide: 12, atlasIndexBottom: 12 },
+    behavior: { solid: false, fluid: false, gravityAffected: true, harvestable: false, placeable: false, edible: false, drinkable: false, walkThrough: true, opaque: false },
+    harvest: null,
+    refinement: ['High-heat clean fuel for hearths, kilns, and future metallurgy'],
+    description: 'Carbonized wood fuel burning hotter and longer than raw timber.',
+  }),
+  [MaterialId.ASH]: def({
+    id: MaterialId.ASH,
+    key: 'ash',
+    name: 'Wood Ash',
+    category: 'natural',
+    density: 540,
+    unitVolume: 0.001,
+    hardness: 0.2,
+    structuralStrength: 0,
+    thermalConductivity: 0.15,
+    friction: 0.7,
+    loadCapacity: 0,
+    moistureRetention: 0.25,
+    fertility: 0.65,
+    fuel: null,
+    nutrition: null,
+    visual: { hex: '#9c9b97', roughness: 0.98, metalness: 0, atlasIndexTop: 4, atlasIndexSide: 4, atlasIndexBottom: 4 },
+    behavior: { solid: false, fluid: false, gravityAffected: true, harvestable: false, placeable: false, edible: false, drinkable: false, walkThrough: true, opaque: false },
+    harvest: null,
+    refinement: ['Soil potash amendment and soap/kiln material'],
+    description: 'Mineral ash left behind after wood or branch combustion.',
+  }),
+  [MaterialId.HEARTH_STONE]: def({
+    id: MaterialId.HEARTH_STONE,
+    key: 'hearth_stone',
+    name: 'Stone Hearth',
+    category: 'constructed',
+    density: 2450,
+    unitVolume: 0.01,
+    hardness: 5.5,
+    structuralStrength: 88,
+    thermalConductivity: 1.9,
+    friction: 0.85,
+    loadCapacity: 4,
+    moistureRetention: 0.02,
+    fertility: 0,
+    fuel: null,
+    nutrition: null,
+    visual: { hex: '#7a523c', topHex: '#cf6427', sideHex: '#6f6c68', roughness: 0.88, metalness: 0.05, atlasIndexTop: 5, atlasIndexSide: 5, atlasIndexBottom: 5 },
+    behavior: { solid: true, fluid: false, gravityAffected: false, harvestable: true, placeable: true, edible: false, drinkable: false, walkThrough: false, opaque: true },
+    harvest: { dropMaterialId: MaterialId.RAW_STONE, dropQty: 2, harvestTimeSec: 2.2, minStrength: 25, depleteToMaterialId: MaterialId.AIR },
+    refinement: ['Stone-ringed fire pit for warmth, cooking, and safe ember containment'],
+    description: 'Constructed stone-lined fire hearth that safely contains controlled fires for cooking and warmth.',
+  }),
 };
 
 export const ALL_MATERIALS: MaterialDef[] = Object.values(MATERIALS);
@@ -1729,6 +2079,12 @@ export function computeMaterialBaseValue(id: MaterialId): number {
     val = 1.6;
   } else if (id === MaterialId.FIREWOOD) {
     val = 2.4;
+  } else if (id === MaterialId.CHARCOAL) {
+    val = 5.4;
+  } else if (id === MaterialId.WOOL) {
+    val = 5.2;
+  } else if (id === MaterialId.HIDE) {
+    val = 4.8;
   } else if (id === MaterialId.RAW_STONE) {
     val = 4.2;
   }
@@ -1753,6 +2109,49 @@ export function getFuelProfile(id: MaterialId): FuelProfile | null {
 
 export function isFuelMaterial(id: MaterialId): boolean {
   return Boolean(getMaterial(id).fuel);
+}
+
+/** Returns true if a voxel material can catch and propagate fire (strictly false for stone/water/sand/soil). */
+export function isFlammableVoxelMaterial(id: MaterialId): boolean {
+  return (
+    id === MaterialId.WOOD ||
+    id === MaterialId.LEAVES ||
+    id === MaterialId.TIMBER_PLANK ||
+    id === MaterialId.TIMBER_STAIR ||
+    id === MaterialId.TIMBER_LADDER ||
+    id === MaterialId.TIMBER_BRIDGE ||
+    id === MaterialId.WILD_PLANT ||
+    id === MaterialId.BERRY_BUSH ||
+    id === MaterialId.SAPLING
+  );
+}
+
+/** Returns shelf life in simulated days before unpreserved food spoils (null = non-perishable). */
+export function getFoodShelfLifeDays(id: MaterialId): number | null {
+  switch (id) {
+    case MaterialId.RAW_MEAT:
+      return 3.5;
+    case MaterialId.MILK:
+      return 3.0;
+    case MaterialId.BERRIES:
+      return 5.0;
+    case MaterialId.FRUIT:
+      return 6.5;
+    case MaterialId.EGGS:
+      return 8.0;
+    case MaterialId.COOKED_MEAT:
+      return 9.5;
+    case MaterialId.COOKED_MEAL:
+      return 10.0;
+    case MaterialId.VEGETABLES:
+      return 14.0;
+    case MaterialId.HARVESTED_CROP:
+      return 18.0;
+    case MaterialId.GRAIN:
+      return 42.0;
+    default:
+      return null;
+  }
 }
 
 export function isFluidMaterial(id: MaterialId): boolean {

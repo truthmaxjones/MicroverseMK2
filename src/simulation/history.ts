@@ -7,6 +7,7 @@ import type { MaterialId } from './materials';
 import type { Vec3i } from './world';
 
 export type HistoryCategory =
+  | 'cosmic'
   | 'birth'
   | 'death'
   | 'family'
@@ -15,13 +16,21 @@ export type HistoryCategory =
   | 'housing'
   | 'economy'
   | 'discovery'
+  | 'fire'
+  | 'fauna'
+  | 'agriculture'
+  | 'wish'
   | 'intervention';
+
+export type SeasonName = 'Spring' | 'Summer' | 'Autumn' | 'Winter';
 
 export interface HistoryEvent {
   id: string;
   tick: number;
   day: number;
   year: number;
+  week?: number;
+  epochLabel?: string;
   category: HistoryCategory;
   title: string;
   description: string;
@@ -51,6 +60,8 @@ export interface InventionRecord {
   adoptionCount: number;
   description: string;
   impact: string;
+  question?: string;
+  process?: string;
 }
 
 export interface SerializedHistoryState {
@@ -59,17 +70,64 @@ export interface SerializedHistoryState {
   nextEventSeq: number;
 }
 
-export const DAYS_PER_YEAR = 12;
+/** Authoritative calendar: 7 days = 1 week (1 seasonal quarter), 4 weeks = 28 days = 1 full year. */
+export const DAYS_PER_WEEK = 7;
+export const WEEKS_PER_YEAR = 4;
+export const DAYS_PER_YEAR = DAYS_PER_WEEK * WEEKS_PER_YEAR; // 28 days/year
+
+export function dayToWeek(day: number): number {
+  return Math.floor((Math.max(1, day) - 1) / DAYS_PER_WEEK) + 1;
+}
 
 export function dayToYear(day: number): number {
   return Math.floor((Math.max(1, day) - 1) / DAYS_PER_YEAR) + 1;
+}
+
+export function dayToSeason(day: number): SeasonName {
+  const weekInYear = Math.floor(((Math.max(1, day) - 1) % DAYS_PER_YEAR) / DAYS_PER_WEEK);
+  if (weekInYear === 0) return 'Spring';
+  if (weekInYear === 1) return 'Summer';
+  if (weekInYear === 2) return 'Autumn';
+  return 'Winter';
 }
 
 export class HistoryLog {
   public events: HistoryEvent[] = [];
   public inventions: InventionRecord[] = [];
   private nextEventSeq = 1;
-  private readonly maxEvents = 480;
+  private readonly maxEvents = 640;
+
+  /** Seeds the immutable cosmic genesis milestones beginning with the Big Bang. */
+  public seedCosmicGenesis(seed: string): void {
+    if (this.events.some((e) => e.category === 'cosmic' && e.title.includes('Big Bang'))) return;
+    this.record({
+      tick: 0,
+      day: 1,
+      category: 'cosmic',
+      epochLabel: 'T = 0 · Cosmic Origin',
+      title: 'The Big Bang',
+      description: `Universe seed ${seed} ignited from primordial singularity — space, time, matter, and physical constants began unfolding.`,
+      landmark: true,
+    });
+    this.record({
+      tick: 0,
+      day: 1,
+      category: 'cosmic',
+      epochLabel: '4.54 Gya · Planetary Formation',
+      title: 'Earth & Moon Accretion (1:1000 Scale)',
+      description: 'Terrestrial crust, oceans, atmosphere, and an airless natural lunar companion stabilized in mutual orbit.',
+      landmark: true,
+    });
+    this.record({
+      tick: 0,
+      day: 1,
+      category: 'clan',
+      epochLabel: 'Year 1 · Week 1 · Day 1',
+      title: 'Dawn of Humanity: Twelve Founders Across Six Lands',
+      description: 'Six founding couples awakened in separated biomes with no knowledge of one another, beginning autonomous human civilization.',
+      landmark: true,
+    });
+  }
 
   public record(params: {
     tick: number;
@@ -77,6 +135,7 @@ export class HistoryLog {
     category: HistoryCategory;
     title: string;
     description: string;
+    epochLabel?: string;
     involvedAgentIds?: string[];
     householdId?: string;
     clanId?: string;
@@ -88,6 +147,8 @@ export class HistoryLog {
       tick: params.tick,
       day: params.day,
       year: dayToYear(params.day),
+      week: dayToWeek(params.day),
+      epochLabel: params.epochLabel,
       category: params.category,
       title: params.title,
       description: params.description,

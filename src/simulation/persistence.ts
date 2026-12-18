@@ -11,12 +11,17 @@ import type { SerializedSocietyState } from './society';
 import type { SerializedEcologyState } from './ecology';
 import type { SerializedHousingState } from './housing';
 import type { SerializedEconomyState } from './economy';
+import type { SerializedWishCouncilState } from './wishes';
+import type { SerializedKnowledgeState } from './knowledge';
+import type { SerializedFaunaState } from './fauna';
+import type { SerializedAgricultureState } from './agriculture';
+import type { SerializedFireState } from './fire';
 
 import type { QualityPresetId } from './performanceManager';
 import type { EarthClanAnchor } from '../planetary/clanGeography';
 import { type FellingTreeState, getResourceDecaySec } from './forestry';
 
-export const SAVE_SCHEMA_VERSION = 4;
+export const SAVE_SCHEMA_VERSION = 5;
 export type WorldFormat = 'legacy_single_valley' | 'six_clans_12' | 'planetary_earth_moon';
 const DB_NAME = 'MicroverseMK2_Genesis_DB';
 const DB_VERSION = 1;
@@ -74,12 +79,16 @@ export interface WorldSaveData {
   dayCount: number;
   timeOfDay: number;
   simSpeed: number;
+  /** v5 exact authoritative simulated clock hours & completed week counter */
+  elapsedSimHours?: number;
+  completedWeeks?: number;
+  timeDebtSec?: number;
   chunkModifications: SerializedChunkMods[];
   inhabitants: Inhabitant[];
   stockpiles: Stockpile[];
   shelter: ShelterBlueprint;
   dynamicObjects: DynamicObject[];
-  /** Active trees mid-fall (optional for backward compatibility with v1..v4 saves) */
+  /** Active trees mid-fall (optional for backward compatibility with v1..v5 saves) */
   fellingTrees?: FellingTreeState[];
   settings: SimulationSettings;
   // Operation 2+ persisted civilization state (optional on legacy v1 saves; safely migrated)
@@ -89,8 +98,14 @@ export interface WorldSaveData {
   housing?: SerializedHousingState;
   economy?: SerializedEconomyState;
   populationHistory?: PopulationHistoryPoint[];
-  /** Planetary Earth-Moon v4 founding geography anchors (present ONLY on planetary worlds, never fabricated on legacy saves) */
+  /** Planetary Earth-Moon v4+ founding geography anchors (present ONLY on planetary worlds, never fabricated on legacy saves) */
   planetaryAnchors?: EarthClanAnchor[];
+  /** v5 Autonomous Civilization subsystems (optional on legacy v1..v4 saves; cleanly hydrated) */
+  wishes?: SerializedWishCouncilState;
+  knowledge?: SerializedKnowledgeState;
+  fauna?: SerializedFaunaState;
+  agriculture?: SerializedAgricultureState;
+  fire?: SerializedFireState;
 }
 
 export interface SaveSlotSummary {
@@ -167,6 +182,19 @@ export function migrateSaveData(raw: any): WorldSaveData | null {
       }
     : undefined;
 
+  const rawDay = Number(raw.dayCount ?? 1);
+  const rawTime = Number(raw.timeOfDay ?? 8.5);
+  const rawSpeed = Number(raw.simSpeed ?? 1);
+  const clampedSpeed = rawSpeed <= 0 ? 1 : Math.max(1, Math.min(5, Math.round(rawSpeed)));
+  const derivedElapsedHours =
+    typeof raw.elapsedSimHours === 'number' && Number.isFinite(raw.elapsedSimHours)
+      ? Math.max(0, raw.elapsedSimHours)
+      : Math.max(0, (rawDay - 1) * 24 + Math.max(0, rawTime - 8.5));
+  const derivedCompletedWeeks =
+    typeof raw.completedWeeks === 'number' && Number.isFinite(raw.completedWeeks)
+      ? Math.max(0, Math.floor(raw.completedWeeks))
+      : Math.floor((derivedElapsedHours + 1e-9) / 168);
+
   const migrated: WorldSaveData = {
     schemaVersion: SAVE_SCHEMA_VERSION,
     worldFormat,
@@ -175,9 +203,12 @@ export function migrateSaveData(raw: any): WorldSaveData | null {
     savedAtIso: raw.savedAtIso ?? new Date().toISOString(),
     worldSeed: String(raw.worldSeed),
     tick: Number(raw.tick ?? 0),
-    dayCount: Number(raw.dayCount ?? 1),
-    timeOfDay: Number(raw.timeOfDay ?? 8.5),
-    simSpeed: Number(raw.simSpeed ?? 1),
+    dayCount: rawDay,
+    timeOfDay: rawTime,
+    simSpeed: clampedSpeed,
+    elapsedSimHours: derivedElapsedHours,
+    completedWeeks: derivedCompletedWeeks,
+    timeDebtSec: typeof raw.timeDebtSec === 'number' ? Math.max(0, raw.timeDebtSec) : 0,
     chunkModifications: Array.isArray(raw.chunkModifications) ? raw.chunkModifications : [],
     inhabitants: hydratedInhabitants,
     stockpiles: Array.isArray(raw.stockpiles) ? raw.stockpiles : [],
@@ -201,6 +232,11 @@ export function migrateSaveData(raw: any): WorldSaveData | null {
     economy: raw.economy ?? undefined,
     populationHistory: Array.isArray(raw.populationHistory) ? raw.populationHistory : [],
     planetaryAnchors: Array.isArray(raw.planetaryAnchors) ? raw.planetaryAnchors : undefined,
+    wishes: raw.wishes ?? undefined,
+    knowledge: raw.knowledge ?? undefined,
+    fauna: raw.fauna ?? undefined,
+    agriculture: raw.agriculture ?? undefined,
+    fire: raw.fire ?? undefined,
   };
   return migrated;
 }
