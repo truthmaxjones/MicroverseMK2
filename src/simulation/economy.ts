@@ -30,6 +30,8 @@ export const TRADABLE_MATERIALS: MaterialId[] = [
   MaterialId.BERRIES,
   MaterialId.HARVESTED_CROP,
   MaterialId.WOOD,
+  MaterialId.BRANCHES,
+  MaterialId.FIREWOOD,
   MaterialId.RAW_STONE,
   MaterialId.SEEDS,
   MaterialId.CLAY,
@@ -716,6 +718,8 @@ export class EconomySystem {
         demand = livingCount * 2.2 + hungryBonus;
       } else if (matId === MaterialId.WOOD) {
         demand = Math.max(6, incompleteBlocksWood * 0.45 + households.length * 2.5);
+      } else if (matId === MaterialId.FIREWOOD || matId === MaterialId.BRANCHES) {
+        demand = Math.max(4, households.length * 2.0);
       } else if (matId === MaterialId.RAW_STONE) {
         demand = Math.max(5, incompleteBlocksStone * 0.45 + households.length * 1.8);
       } else if (matId === MaterialId.SEEDS) {

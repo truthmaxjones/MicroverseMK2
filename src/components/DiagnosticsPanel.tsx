@@ -315,6 +315,12 @@ export const DiagnosticsPanel: React.FC<Props> = ({
                 {nav.reroutesAttempted} reroute · {nav.safeLocalRecoveries} rec · {nav.teleportsUsed} tp
               </span>
             </div>
+            <div className="flex justify-between col-span-2">
+              <span className="text-slate-400 font-sans">Canopy / Harvest / Bundle</span>
+              <span className={nav.canopySupportIncidents === 0 ? 'text-emerald-300' : 'text-amber-300'}>
+                {nav.canopySupportIncidents} canopy · {nav.failedHarvestApproaches} harv · {nav.resourceCollisionIncidents} col
+              </span>
+            </div>
           </div>
         </div>
 
@@ -365,12 +371,16 @@ export const DiagnosticsPanel: React.FC<Props> = ({
           <h3 className="text-slate-400 font-medium mb-2">Settlement Stockpile & Shelter</h3>
           <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 font-mono-num">
             <div className="flex justify-between">
-              <span className="text-slate-400 font-sans">Timber</span>
-              <span>{diagnostics.stockpileResources.wood}</span>
+              <span className="text-slate-400 font-sans">Timber / Kindling</span>
+              <span>
+                {diagnostics.stockpileResources.wood} / {diagnostics.stockpileResources.branches}
+              </span>
             </div>
             <div className="flex justify-between">
-              <span className="text-slate-400 font-sans">Stone</span>
-              <span>{diagnostics.stockpileResources.stone}</span>
+              <span className="text-slate-400 font-sans">Firewood / Stone</span>
+              <span>
+                {diagnostics.stockpileResources.firewood} / {diagnostics.stockpileResources.stone}
+              </span>
             </div>
             <div className="flex justify-between">
               <span className="text-slate-400 font-sans">Food Units</span>
@@ -383,6 +393,20 @@ export const DiagnosticsPanel: React.FC<Props> = ({
             <div className="flex justify-between">
               <span className="text-slate-400 font-sans">Stored Mass</span>
               <span>{diagnostics.stockpileResources.totalMassKg} kg</span>
+            </div>
+            <div className="flex justify-between col-span-2 pt-1 border-t border-white/6">
+              <span className="text-slate-400 font-sans">Forestry (Felled / Rec / Dec)</span>
+              <span>
+                {diagnostics.forestry.treesHarvested} trees · {diagnostics.forestry.timberFelledUnits}/
+                {diagnostics.forestry.timberRecoveredUnits}/{diagnostics.forestry.timberDecayedUnits} wood
+              </span>
+            </div>
+            <div className="flex justify-between col-span-2">
+              <span className="text-slate-400 font-sans">Fuel Prep & Reserves</span>
+              <span>
+                {diagnostics.forestry.firewoodSplitUnits} firewood · {diagnostics.forestry.protectedSaplingsSkipped} sap ·{' '}
+                {diagnostics.forestry.seedReserveSkips} res
+              </span>
             </div>
             <div className="flex justify-between">
               <span className="text-slate-400 font-sans">Shelter Built</span>

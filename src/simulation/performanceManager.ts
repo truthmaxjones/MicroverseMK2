@@ -120,6 +120,12 @@ export interface NavigationRecoveryDiagnostics {
   reroutesAttempted: number;
   reroutesSucceeded: number;
   safeLocalRecoveries: number;
+  /** Failed harvest approaches / unreachable tree work spots */
+  failedHarvestApproaches: number;
+  /** Canopy / unsupported leaf-top support incidents detected and recovered */
+  canopySupportIncidents: number;
+  /** Resource collision / wedged bundle approach incidents */
+  resourceCollisionIncidents: number;
   /** Always 0: no routine teleportation masking path failures */
   teleportsUsed: number;
 }
@@ -157,6 +163,9 @@ export class AdaptivePerformanceManager {
     reroutesAttempted: 0,
     reroutesSucceeded: 0,
     safeLocalRecoveries: 0,
+    failedHarvestApproaches: 0,
+    canopySupportIncidents: 0,
+    resourceCollisionIncidents: 0,
     teleportsUsed: 0,
   };
 

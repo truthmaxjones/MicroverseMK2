@@ -141,6 +141,8 @@ export class MicroverseSceneManager {
   private dynamicBoxGeo: THREE.BoxGeometry;
   private dynamicMat: THREE.MeshStandardMaterial;
   private dynamicInstanced: THREE.InstancedMesh;
+  // Pooled falling-tree visuals (zero per-frame allocations)
+  private fellingTreePool: Array<{ pivot: THREE.Group; trunk: THREE.Mesh; crown: THREE.Mesh }> = [];
 
   // Construction blueprint subtle wireframe markers (shelter + family homes + market stalls)
   private blueprintGroup: THREE.Group;
@@ -320,6 +322,22 @@ export class MicroverseSceneManager {
     this.dynamicInstanced.frustumCulled = false;
     this.dynamicInstanced.castShadow = !this.isSoftwareGl && engine.settings.shadowsEnabled;
     this.localStageGroup.add(this.dynamicInstanced);
+
+    // Pooled controlled tree-fall visuals (max 8 concurrent falling trees)
+    const fellTrunkGeo = new THREE.BoxGeometry(0.62, 1, 0.62);
+    const fellCrownGeo = new THREE.BoxGeometry(2.4, 2.0, 2.4);
+    const fellTrunkMat = new THREE.MeshStandardMaterial({ color: '#6d4b2f', roughness: 0.9 });
+    const fellCrownMat = new THREE.MeshStandardMaterial({ color: '#3b6e35', roughness: 0.92 });
+    for (let i = 0; i < 8; i++) {
+      const pivot = new THREE.Group();
+      pivot.visible = false;
+      const trunk = new THREE.Mesh(fellTrunkGeo, fellTrunkMat);
+      const crown = new THREE.Mesh(fellCrownGeo, fellCrownMat);
+      pivot.add(trunk);
+      pivot.add(crown);
+      this.localStageGroup.add(pivot);
+      this.fellingTreePool.push({ pivot, trunk, crown });
+    }
 
     // Subtle construction blueprint outline markers
     this.blueprintGroup = new THREE.Group();
@@ -1416,10 +1434,33 @@ export class MicroverseSceneManager {
 
     for (let i = 0; i < count; i++) {
       const o = objs[i];
-      const scale = o.isFallingBlock ? 0.96 : 0.34;
-      _dummy.position.set(o.x, o.y, o.z);
-      _dummy.rotation.set(0, o.isFallingBlock ? 0 : o.ageSec * 1.4, 0);
-      _dummy.scale.setScalar(scale);
+      // Deterministic yaw from object id so grounded bundles rest naturally without spinning
+      const seedYaw = ((o.id.charCodeAt(o.id.length - 1) || 3) * 0.85) % Math.PI;
+      if (o.isFallingBlock) {
+        _dummy.position.set(o.x, o.y, o.z);
+        _dummy.rotation.set(0, 0, 0);
+        _dummy.scale.set(0.96, 0.96, 0.96);
+      } else if (o.materialId === MaterialId.WOOD) {
+        _dummy.position.set(o.x, o.y - 0.12, o.z);
+        _dummy.rotation.set(0, seedYaw, 0);
+        _dummy.scale.set(0.72, 0.26, 0.28);
+      } else if (o.materialId === MaterialId.FIREWOOD) {
+        _dummy.position.set(o.x, o.y - 0.14, o.z);
+        _dummy.rotation.set(0, seedYaw, 0);
+        _dummy.scale.set(0.46, 0.22, 0.34);
+      } else if (o.materialId === MaterialId.BRANCHES) {
+        _dummy.position.set(o.x, o.y - 0.16, o.z);
+        _dummy.rotation.set(0, seedYaw, 0);
+        _dummy.scale.set(0.56, 0.14, 0.22);
+      } else if (o.materialId === MaterialId.LEAVES) {
+        _dummy.position.set(o.x, o.y - 0.16, o.z);
+        _dummy.rotation.set(0, seedYaw, 0);
+        _dummy.scale.set(0.44, 0.14, 0.44);
+      } else {
+        _dummy.position.set(o.x, o.y, o.z);
+        _dummy.rotation.set(0, o.grounded ? seedYaw : o.ageSec * 1.4, 0);
+        _dummy.scale.setScalar(0.32);
+      }
       _dummy.updateMatrix();
       this.dynamicInstanced.setMatrixAt(i, _dummy.matrix);
       _colorA.set(getMaterial(o.materialId).visual.hex);
@@ -1431,6 +1472,29 @@ export class MicroverseSceneManager {
       if (this.dynamicInstanced.instanceColor) {
         this.dynamicInstanced.instanceColor.needsUpdate = true;
       }
+    }
+
+    // Sync active controlled tree-fall visuals
+    const activeFalls = this.engine.world.fellingTrees;
+    for (let i = 0; i < this.fellingTreePool.length; i++) {
+      const slot = this.fellingTreePool[i];
+      const f = activeFalls[i];
+      if (!f) {
+        slot.pivot.visible = false;
+        continue;
+      }
+      slot.pivot.visible = true;
+      const t = Math.min(1, Math.max(0, f.elapsedSec / Math.max(0.1, f.durationSec)));
+      const fallAngle = t * t * (Math.PI * 0.48); // Accelerating gravity tip-over to ~86 deg
+      const yaw = Math.atan2(f.dirX, f.dirZ);
+      slot.pivot.position.set(f.baseX + 0.5, f.baseY, f.baseZ + 0.5);
+      slot.pivot.rotation.order = 'YXZ';
+      slot.pivot.rotation.set(fallAngle, yaw, 0);
+      slot.trunk.scale.set(1, Math.max(2, f.trunkHeight), 1);
+      slot.trunk.position.set(0, f.trunkHeight * 0.5, 0);
+      const cScale = Math.max(0.7, f.canopyRadius * 0.5);
+      slot.crown.scale.set(cScale, cScale * 0.85, cScale);
+      slot.crown.position.set(0, f.trunkHeight + 0.3, 0);
     }
   }
 

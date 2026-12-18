@@ -8,7 +8,18 @@ import {
   isClimbableMaterial,
   isFluidMaterial,
   isSolidMaterial,
+  isWalkableSupportMaterial,
 } from './materials';
+import {
+  FellingTreeState,
+  DetectedTree,
+  chooseSafeFallDirection,
+  detectMatureTreeAt,
+  getResourceDecaySec,
+  isNaturalTreeRootSoil,
+  planTreeYields,
+  resolveGroundedBundlePosition,
+} from './forestry';
 import { SeededNoise, hashCoords2D, hashCoords3D } from './noise';
 import {
   EarthClanAnchor,
@@ -73,6 +84,14 @@ export interface DynamicObject {
   grounded: boolean;
   ageSec: number;
   integrity: number;
+  /** Lightweight target reservation so workers do not swarm identical bundles */
+  reservedByAgentId?: string | null;
+  reservedUntilTick?: number;
+  /** Documented decay / cleanup lifetime in simulated seconds */
+  maxAgeSec?: number;
+  /** Provenance tracking for felled timber accounting */
+  sourceTreeId?: string | null;
+  originClanId?: string | null;
 }
 
 export function chunkKey(cx: number, cz: number): string {
@@ -232,8 +251,15 @@ export class VoxelWorld {
   public readonly persistentMods: Map<string, Map<number, [MaterialId, number]>> = new Map();
   /** Active water cells queued for cellular fluid simulation */
   public readonly activeWater: Set<string> = new Set();
-  /** Active physical dynamic objects (falling blocks & dropped resources) */
+  /** Active physical dynamic objects (falling blocks & dropped resource bundles) */
   public dynamicObjects: DynamicObject[] = [];
+  /** Active trees undergoing controlled felling transition before landing as grounded bundles */
+  public fellingTrees: FellingTreeState[] = [];
+  /** Monotonic revision counter bumped on voxel edits & tree collapses for route invalidation */
+  public terrainEditRevision = 0;
+  /** Idempotency guard preventing double-felling/double-yielding the same tree base */
+  private felledTreeKeys: Set<string> = new Set();
+  private suppressStructuralCheck = false;
   private nextObjId = 1;
   private waterStepCursor = 0;
 
@@ -368,6 +394,7 @@ export class VoxelWorld {
     chunk.voxels[idx] = mat;
     chunk.water[idx] = actualWater;
     chunk.dirty = true;
+    this.terrainEditRevision++;
 
     if (recordMod) {
       chunk.modified = true;
@@ -392,7 +419,7 @@ export class VoxelWorld {
     }
 
     // Check gravity-affected blocks above if a supporting block was removed
-    if (mat === MaterialId.AIR && recordMod) {
+    if (mat === MaterialId.AIR && recordMod && !this.suppressStructuralCheck) {
       this.checkStructuralCollapseAbove(wx, wy, wz);
     }
 
@@ -435,26 +462,52 @@ export class VoxelWorld {
     return WATER_LEVEL + 1;
   }
 
-  /** Returns highest solid block Y including constructed blocks, for character physics. */
+  /** Returns the highest solid ground Y excluding canopy leaves and tree trunks. */
+  public getSafeGroundY(wx: number, wz: number): number {
+    return this.getSurfaceY(wx, wz);
+  }
+
+  /**
+   * Returns true if (wx, wy, wz) is a WOOD voxel belonging to a living ground-rooted tree trunk.
+   * Used to prevent inhabitants from climbing onto or standing atop tree stumps/trunks.
+   */
+  public isLivingTreeWood(wx: number, wy: number, wz: number): boolean {
+    if (this.getVoxel(wx, wy, wz) !== MaterialId.WOOD) return false;
+    let y = wy;
+    for (let step = 0; step < 8; step++) {
+      const below = this.getVoxel(wx, y - 1, wz);
+      if (below === MaterialId.WOOD) {
+        y--;
+      } else {
+        return isNaturalTreeRootSoil(below);
+      }
+    }
+    return false;
+  }
+
+  /** Returns highest walkable solid block Y (explicitly excluding canopy LEAVES) for character physics. */
   public getHighestSolidY(wx: number, wz: number, maxY = CHUNK_HEIGHT - 1): number {
     const ix = Math.floor(wx);
     const iz = Math.floor(wz);
     const top = Math.min(CHUNK_HEIGHT - 1, Math.floor(maxY));
     for (let y = top; y >= 0; y--) {
       const mat = this.getVoxel(ix, y, iz);
-      if (isSolidMaterial(mat)) {
+      if (isWalkableSupportMaterial(mat)) {
         return y + 1;
       }
     }
     return 1;
   }
 
-  /** Checks if an inhabitant can safely stand or climb at integer cell (wx, wy, wz) where feet rest at wy. */
+  /**
+   * Checks if an inhabitant can safely stand or climb at integer cell (wx, wy, wz) where feet rest at wy.
+   * Explicitly forbids standing on canopy LEAVES or living tree trunk tops.
+   */
   public isStandable(wx: number, wy: number, wz: number): boolean {
     if (wy < 1 || wy >= CHUNK_HEIGHT - 2) return false;
     const atFeet = this.getVoxel(wx, wy, wz);
     const atHead = this.getVoxel(wx, wy + 1, wz);
-    if (isSolidMaterial(atFeet) || isSolidMaterial(atHead)) return false;
+    if (isWalkableSupportMaterial(atFeet) || isWalkableSupportMaterial(atHead)) return false;
     if (isFluidMaterial(atHead)) return false;
 
     // Ladders allow vertical positioning along solid walls without a floor directly underneath
@@ -463,8 +516,26 @@ export class VoxelWorld {
     }
 
     const below = this.getVoxel(wx, wy - 1, wz);
-    if (!isSolidMaterial(below) && !isClimbableMaterial(below)) return false;
+    if (!isWalkableSupportMaterial(below) && !isClimbableMaterial(below)) return false;
+    // Never allow standing atop living tree trunks/stumps
+    if (below === MaterialId.WOOD && this.isLivingTreeWood(wx, wy - 1, wz)) return false;
     if (isFluidMaterial(atFeet) && this.getWaterLevel(wx, wy, wz) >= 3) return false;
+    return true;
+  }
+
+  /**
+   * Stricter standability check for ground-level work positions (felling, collecting, depositing):
+   * requires dry, non-leaf, non-trunk walkable ground with clear headroom.
+   */
+  public isSafeGroundStandable(wx: number, wy: number, wz: number): boolean {
+    if (!this.isStandable(wx, wy, wz)) return false;
+    const atFeet = this.getVoxel(wx, wy, wz);
+    const atHead = this.getVoxel(wx, wy + 1, wz);
+    if (isFluidMaterial(atFeet) || atFeet === MaterialId.LEAVES || atHead === MaterialId.LEAVES) {
+      return false;
+    }
+    const below = this.getVoxel(wx, wy - 1, wz);
+    if (!isWalkableSupportMaterial(below) || below === MaterialId.WOOD) return false;
     return true;
   }
 
@@ -1252,7 +1323,7 @@ export class VoxelWorld {
     originX: number,
     originY: number,
     originZ: number,
-    maxCollapse = 18
+    maxCollapse = 64
   ): number {
     const queue: Vec3i[] = [];
     const queued = new Set<string>();
@@ -1281,7 +1352,8 @@ export class VoxelWorld {
 
     let collapsed = 0;
     let inspected = 0;
-    const maxInspect = 72;
+    const maxInspect = 180;
+    let collapsedLeafCounter = 0;
 
     while (queue.length > 0 && collapsed < maxCollapse && inspected < maxInspect) {
       const cell = queue.shift()!;
@@ -1294,9 +1366,43 @@ export class VoxelWorld {
 
       const check = this.evaluateVoxelSupport(cell.x, cell.y, cell.z, 72);
       if (!check.supported) {
+        this.suppressStructuralCheck = true;
         this.setVoxel(cell.x, cell.y, cell.z, MaterialId.AIR, true, 0);
+        this.suppressStructuralCheck = false;
+
         const def = getMaterial(mat);
-        if (def.behavior.solid) {
+        if (mat === MaterialId.LEAVES) {
+          // Unsupported canopy leaves NEVER re-solidify as solid terrain blocks;
+          // emit bounded organic foliage items periodically and merge automatically.
+          collapsedLeafCounter++;
+          if (collapsedLeafCounter % 8 === 1) {
+            this.spawnDynamicObject(
+              MaterialId.LEAVES,
+              1,
+              cell.x + 0.5,
+              cell.y + 0.35,
+              cell.z + 0.5,
+              false,
+              0,
+              0.2,
+              0
+            );
+          }
+        } else if (mat === MaterialId.WOOD) {
+          // Detached wood collapses as collectible timber resource bundles rather than
+          // re-solidifying on top of workers.
+          this.spawnDynamicObject(
+            MaterialId.WOOD,
+            1,
+            cell.x + 0.5,
+            cell.y + 0.4,
+            cell.z + 0.5,
+            false,
+            0,
+            0.3,
+            0
+          );
+        } else if (def.behavior.solid) {
           this.spawnDynamicObject(mat, 1, cell.x + 0.5, cell.y + 0.5, cell.z + 0.5, true);
         } else if (def.harvest) {
           this.spawnDynamicObject(
@@ -1333,7 +1439,221 @@ export class VoxelWorld {
    * Triggered automatically on voxel removal to enforce localized structural integrity.
    */
   private checkStructuralCollapseAbove(wx: number, wy: number, wz: number): void {
-    this.validateLocalStructuralSupport(wx, wy, wz, 18);
+    this.validateLocalStructuralSupport(wx, wy, wz, 64);
+  }
+
+  /**
+   * Initiates a controlled, idempotent tree-felling sequence for a mature living tree.
+   * Atomically clears the complete trunk + owned canopy so zero floating leaves remain,
+   * chooses a safe fall direction away from the worker, and queues finite grounded bundles.
+   */
+  public beginControlledTreeFelling(
+    wx: number,
+    wy: number,
+    wz: number,
+    workerAgentId: string | null,
+    originClanId: string | null,
+    workerPos: { x: number; y: number; z: number } | null,
+    currentTick: number
+  ): {
+    tree: DetectedTree;
+    fellingState: FellingTreeState;
+    totals: { wood: number; branches: number; leaves: number; seeds: number };
+  } | null {
+    const tree = detectMatureTreeAt(this, wx, wy, wz);
+    if (!tree) return null;
+
+    // Idempotency guard: never fell or yield the same tree twice
+    if (this.felledTreeKeys.has(tree.treeId)) return null;
+    this.felledTreeKeys.add(tree.treeId);
+    if (this.felledTreeKeys.size > 400) {
+      const first = this.felledTreeKeys.values().next().value;
+      if (first) this.felledTreeKeys.delete(first);
+    }
+
+    const { dirX, dirZ } = chooseSafeFallDirection(this, tree.base, workerPos, tree.trunkHeight);
+    const { bundles, totals } = planTreeYields(tree, this.seed, currentTick);
+
+    // Atomically clear full trunk + owned canopy without triggering chaotic intermediate block collapses
+    this.suppressStructuralCheck = true;
+    for (const v of tree.canopyVoxels) {
+      this.setVoxel(v.x, v.y, v.z, MaterialId.AIR, true, 0);
+    }
+    for (const v of tree.trunkVoxels) {
+      this.setVoxel(v.x, v.y, v.z, MaterialId.AIR, true, 0);
+    }
+    this.suppressStructuralCheck = false;
+
+    // Sweep any leftover unsupported canopy fragments around the tree top so zero floating leaves remain
+    this.validateLocalStructuralSupport(tree.base.x, tree.base.y + tree.trunkHeight, tree.base.z, 48);
+
+    const fellingState: FellingTreeState = {
+      id: `fell_${tree.base.x}_${tree.base.y}_${tree.base.z}_${currentTick}`,
+      baseX: tree.base.x,
+      baseY: tree.base.y,
+      baseZ: tree.base.z,
+      dirX,
+      dirZ,
+      trunkHeight: tree.trunkHeight,
+      canopyRadius: tree.canopyCount >= 24 ? 2.2 : 1.6,
+      elapsedSec: 0,
+      durationSec: 1.35,
+      workerAgentId,
+      originClanId,
+      yieldsSpawned: false,
+      plannedBundles: bundles,
+    };
+
+    this.fellingTrees.push(fellingState);
+    if (this.fellingTrees.length > 24) {
+      // Flush oldest falling tree immediately so no timber is lost
+      const oldest = this.fellingTrees.shift()!;
+      if (!oldest.yieldsSpawned) {
+        this.finalizeFellingTree(oldest);
+      }
+    }
+
+    return { tree, fellingState, totals };
+  }
+
+  private finalizeFellingTree(felling: FellingTreeState): DynamicObject[] {
+    if (felling.yieldsSpawned) return [];
+    felling.yieldsSpawned = true;
+
+    const spawned: DynamicObject[] = [];
+    const base = { x: felling.baseX, y: felling.baseY, z: felling.baseZ };
+
+    for (const b of felling.plannedBundles) {
+      if (b.quantity <= 0) continue;
+      const pos = resolveGroundedBundlePosition(
+        this,
+        base,
+        felling.dirX,
+        felling.dirZ,
+        b.offsetAlongFall,
+        b.lateralOffset
+      );
+      const obj = this.spawnDynamicObject(
+        b.materialId,
+        b.quantity,
+        pos.x,
+        pos.y,
+        pos.z,
+        false,
+        0,
+        0.15,
+        0,
+        {
+          sourceTreeId: felling.id,
+          originClanId: felling.originClanId,
+          maxAgeSec: getResourceDecaySec(b.materialId),
+          allowMerge: false, // Keep initial distinct log/branch/leaf/seed bundles clearly separated along fall line
+        }
+      );
+      spawned.push(obj);
+    }
+
+    return spawned;
+  }
+
+  /**
+   * Advances active controlled tree falls and converts completed falls into grounded,
+   * finite resource bundles (idempotent — yieldsSpawned prevents any double drop).
+   */
+  public stepFellingTrees(
+    dt: number,
+    onTreeLanded?: (felling: FellingTreeState, spawnedObjects: DynamicObject[]) => void
+  ): void {
+    if (this.fellingTrees.length === 0) return;
+    const clampedDt = Math.min(0.1, Math.max(0.001, dt));
+    const remaining: FellingTreeState[] = [];
+
+    for (const f of this.fellingTrees) {
+      f.elapsedSec += clampedDt;
+      if (f.elapsedSec >= f.durationSec) {
+        const spawned = this.finalizeFellingTree(f);
+        onTreeLanded?.(f, spawned);
+      } else {
+        remaining.push(f);
+      }
+    }
+
+    this.fellingTrees = remaining;
+  }
+
+  // --- Dynamic Object Reservations & Atomic Consumption ---
+
+  public getDynamicObjectById(objId: string): DynamicObject | null {
+    for (const obj of this.dynamicObjects) {
+      if (obj.id === objId) return obj;
+    }
+    return null;
+  }
+
+  public isDynamicObjectAvailableFor(
+    obj: DynamicObject,
+    agentId: string,
+    currentTick: number
+  ): boolean {
+    if (obj.isFallingBlock || obj.quantity <= 0) return false;
+    if (!obj.reservedByAgentId) return true;
+    if (obj.reservedByAgentId === agentId) return true;
+    if ((obj.reservedUntilTick ?? 0) <= currentTick) return true;
+    return false;
+  }
+
+  public reserveDynamicObject(
+    objId: string,
+    agentId: string,
+    untilTick: number,
+    currentTick: number
+  ): boolean {
+    const obj = this.getDynamicObjectById(objId);
+    if (!obj || !this.isDynamicObjectAvailableFor(obj, agentId, currentTick)) return false;
+    obj.reservedByAgentId = agentId;
+    obj.reservedUntilTick = untilTick;
+    return true;
+  }
+
+  public releaseDynamicObjectReservation(objId: string, agentId?: string): void {
+    const obj = this.getDynamicObjectById(objId);
+    if (!obj) return;
+    if (!agentId || obj.reservedByAgentId === agentId) {
+      obj.reservedByAgentId = null;
+      obj.reservedUntilTick = 0;
+    }
+  }
+
+  public releaseAllReservationsForAgent(agentId: string): void {
+    for (const obj of this.dynamicObjects) {
+      if (obj.reservedByAgentId === agentId) {
+        obj.reservedByAgentId = null;
+        obj.reservedUntilTick = 0;
+      }
+    }
+  }
+
+  /**
+   * Atomically removes up to `requestedQty` from a collectible DynamicObject,
+   * deleting it completely once quantity reaches 0. Returns actual units taken.
+   */
+  public consumeDynamicObject(objId: string, requestedQty: number): number {
+    if (requestedQty <= 0) return 0;
+    const idx = this.dynamicObjects.findIndex((o) => o.id === objId);
+    if (idx === -1) return 0;
+    const obj = this.dynamicObjects[idx];
+    if (obj.isFallingBlock || obj.quantity <= 0) return 0;
+
+    const taken = Math.min(obj.quantity, requestedQty);
+    obj.quantity -= taken;
+    if (obj.quantity <= 0) {
+      this.dynamicObjects.splice(idx, 1);
+    } else {
+      obj.massKg = Math.max(0.05, computeItemMassKg(obj.materialId, obj.quantity));
+      obj.reservedByAgentId = null;
+      obj.reservedUntilTick = 0;
+    }
+    return taken;
   }
 
   public spawnDynamicObject(
@@ -1345,15 +1665,51 @@ export class VoxelWorld {
     isFallingBlock: boolean,
     vx = 0,
     vy = 0,
-    vz = 0
+    vz = 0,
+    options?: {
+      sourceTreeId?: string | null;
+      originClanId?: string | null;
+      maxAgeSec?: number;
+      allowMerge?: boolean;
+    }
   ): DynamicObject {
+    const cleanQty = Math.max(1, Math.round(quantity));
+    const allowMerge = options?.allowMerge !== false;
+
+    // Merge nearby identical collectible bundles to keep world clean & bounded
+    if (!isFallingBlock && allowMerge) {
+      for (const existing of this.dynamicObjects) {
+        if (
+          !existing.isFallingBlock &&
+          existing.materialId === materialId &&
+          !existing.reservedByAgentId &&
+          existing.quantity + cleanQty <= 12
+        ) {
+          const dSq = (existing.x - x) * (existing.x - x) + (existing.y - y) * (existing.y - y) + (existing.z - z) * (existing.z - z);
+          if (dSq <= 1.5 * 1.5) {
+            existing.quantity += cleanQty;
+            existing.massKg = Math.max(0.05, computeItemMassKg(materialId, existing.quantity));
+            existing.ageSec = Math.min(existing.ageSec, 30);
+            return existing;
+          }
+        }
+      }
+    }
+
     const massKg = isFallingBlock
       ? computeBlockMassKg(materialId)
-      : computeItemMassKg(materialId, quantity);
+      : computeItemMassKg(materialId, cleanQty);
+    const radius = isFallingBlock
+      ? 0.45
+      : materialId === MaterialId.WOOD || materialId === MaterialId.FIREWOOD
+      ? 0.28
+      : materialId === MaterialId.BRANCHES
+      ? 0.24
+      : 0.2;
     const obj: DynamicObject = {
       id: `obj_${this.nextObjId++}`,
       materialId,
-      quantity,
+      quantity: cleanQty,
       isFallingBlock,
       x,
       y,
@@ -1361,25 +1717,49 @@ export class VoxelWorld {
       vx,
       vy,
       vz,
-      radius: isFallingBlock ? 0.45 : 0.22,
+      radius,
       massKg: Math.max(0.05, massKg),
       grounded: false,
       ageSec: 0,
       integrity: getMaterial(materialId).durability || 20,
+      reservedByAgentId: null,
+      reservedUntilTick: 0,
+      maxAgeSec: options?.maxAgeSec ?? getResourceDecaySec(materialId),
+      sourceTreeId: options?.sourceTreeId ?? null,
+      originClanId: options?.originClanId ?? null,
     };
     this.dynamicObjects.push(obj);
-    // Cap active dynamic objects to preserve performance
+
+    // Cap active dynamic objects cleanly: prefer evicting oldest unreserved organic litter first
     if (this.dynamicObjects.length > 160) {
-      this.dynamicObjects.shift();
+      let evictIdx = -1;
+      for (let i = 0; i < this.dynamicObjects.length - 1; i++) {
+        const cand = this.dynamicObjects[i];
+        if (
+          !cand.reservedByAgentId &&
+          (cand.materialId === MaterialId.LEAVES || cand.materialId === MaterialId.SEEDS)
+        ) {
+          evictIdx = i;
+          break;
+        }
+      }
+      if (evictIdx === -1) {
+        evictIdx = this.dynamicObjects.findIndex((o) => !o.reservedByAgentId);
+      }
+      if (evictIdx === -1) evictIdx = 0;
+      this.dynamicObjects.splice(evictIdx, 1);
     }
     return obj;
   }
 
   /**
-   * Fixed-timestep rigid-body physics for falling blocks and loose resource items:
-   * gravity, solid terrain collision, friction, impact damage, and settling.
+   * Fixed-timestep rigid-body physics for falling blocks and loose resource bundles:
+   * gravity, solid non-leaf terrain collision, friction, impact damage, decay policy, and settling.
    */
-  public stepDynamicPhysics(dt: number): void {
+  public stepDynamicPhysics(
+    dt: number,
+    onResourceDecayed?: (obj: DynamicObject) => void
+  ): void {
     const GRAVITY = -9.81;
     const toRemove = new Set<string>();
 
@@ -1387,6 +1767,37 @@ export class VoxelWorld {
 
     for (const obj of this.dynamicObjects) {
       obj.ageSec += clampedDt;
+
+      // Documented decay / cleanup policy for abandoned uncollected drops
+      if (!obj.isFallingBlock) {
+        const limitSec = obj.maxAgeSec ?? getResourceDecaySec(obj.materialId);
+        if (obj.ageSec >= limitSec) {
+          toRemove.add(obj.id);
+          onResourceDecayed?.(obj);
+          continue;
+        }
+      }
+
+      // Skip heavy kinematic work for settled, resting grounded bundles
+      if (
+        !obj.isFallingBlock &&
+        obj.grounded &&
+        Math.abs(obj.vx) < 0.02 &&
+        Math.abs(obj.vz) < 0.02 &&
+        Math.abs(obj.vy) < 0.02
+      ) {
+        const gx = Math.floor(obj.x);
+        const gy = Math.floor(obj.y - obj.radius - 0.08);
+        const gz = Math.floor(obj.z);
+        if (isWalkableSupportMaterial(this.getVoxel(gx, gy, gz))) {
+          obj.vx = 0;
+          obj.vy = 0;
+          obj.vz = 0;
+          continue;
+        } else {
+          obj.grounded = false;
+        }
+      }
 
       // Apply gravity (clamped terminal velocity prevents thin-floor tunneling)
       obj.vy = Math.max(-24, obj.vy + GRAVITY * clampedDt);
@@ -1398,31 +1809,31 @@ export class VoxelWorld {
       const nextY = obj.y + obj.vy * clampedDt;
       const nextZ = obj.z + obj.vz * clampedDt;
 
-      // Horizontal collision against solid voxels
+      // Horizontal collision against solid walkable voxels (passes cleanly through canopy leaves)
       const blockX = Math.floor(nextX + Math.sign(obj.vx) * obj.radius);
       const blockY = Math.floor(obj.y);
       const blockZ = Math.floor(obj.z);
-      if (isSolidMaterial(this.getVoxel(blockX, blockY, blockZ))) {
+      if (isWalkableSupportMaterial(this.getVoxel(blockX, blockY, blockZ))) {
         obj.vx = -obj.vx * 0.25;
       } else {
         obj.x = nextX;
       }
 
       const blockZ2 = Math.floor(nextZ + Math.sign(obj.vz) * obj.radius);
-      if (isSolidMaterial(this.getVoxel(Math.floor(obj.x), blockY, blockZ2))) {
+      if (isWalkableSupportMaterial(this.getVoxel(Math.floor(obj.x), blockY, blockZ2))) {
         obj.vz = -obj.vz * 0.25;
       } else {
         obj.z = nextZ;
       }
 
-      // Vertical collision against ground / ceiling
+      // Vertical collision against real solid ground (never lands/perches on LEAVES!)
       const footY = nextY - obj.radius;
       const gx = Math.floor(obj.x);
       const gy = Math.floor(footY);
       const gz = Math.floor(obj.z);
       const groundMat = this.getVoxel(gx, gy, gz);
 
-      if (obj.vy <= 0 && isSolidMaterial(groundMat)) {
+      if (obj.vy <= 0 && isWalkableSupportMaterial(groundMat)) {
         const impactSpeed = Math.abs(obj.vy);
         obj.y = gy + 1 + obj.radius;
 
@@ -1434,20 +1845,31 @@ export class VoxelWorld {
         }
 
         if (obj.isFallingBlock) {
-          const placeY = gy + 1;
-          const existing = this.getVoxel(gx, placeY, gz);
-          if (existing === MaterialId.AIR || isFluidMaterial(existing)) {
-            this.setVoxel(gx, placeY, gz, obj.materialId, true);
+          // NEVER re-solidify falling LEAVES or WOOD blocks back into terrain voxels
+          if (obj.materialId === MaterialId.LEAVES) {
             toRemove.add(obj.id);
-          } else {
+          } else if (obj.materialId === MaterialId.WOOD) {
             obj.isFallingBlock = false;
-            obj.radius = 0.22;
+            obj.radius = 0.28;
             obj.massKg = Math.max(0.1, computeItemMassKg(obj.materialId, obj.quantity));
-            obj.vy = 1.4;
+            obj.vy = 0;
+            obj.grounded = true;
+          } else {
+            const placeY = gy + 1;
+            const existing = this.getVoxel(gx, placeY, gz);
+            if (existing === MaterialId.AIR || isFluidMaterial(existing)) {
+              this.setVoxel(gx, placeY, gz, obj.materialId, true);
+              toRemove.add(obj.id);
+            } else {
+              obj.isFallingBlock = false;
+              obj.radius = 0.22;
+              obj.massKg = Math.max(0.1, computeItemMassKg(obj.materialId, obj.quantity));
+              obj.vy = 1.4;
+            }
           }
         } else {
-          if (impactSpeed > 2.2) {
-            obj.vy = impactSpeed * 0.22;
+          if (impactSpeed > 2.4) {
+            obj.vy = impactSpeed * 0.18;
             obj.grounded = false;
           } else {
             obj.vy = 0;
@@ -1455,7 +1877,7 @@ export class VoxelWorld {
           }
           // Real material-driven surface friction
           const surfFriction = getMaterialFriction(groundMat);
-          const damping = Math.max(0, 1 - (4 + surfFriction * 12) * clampedDt);
+          const damping = Math.max(0, 1 - (5 + surfFriction * 14) * clampedDt);
           obj.vx *= damping;
           obj.vz *= damping;
         }
@@ -1480,7 +1902,7 @@ export class VoxelWorld {
       }
     }
 
-    // Simple pairwise separation impulse for nearby dynamic objects
+    // Simple pairwise separation impulse for nearby dynamic objects (skip settled resting pairs)
     for (let i = 0; i < this.dynamicObjects.length; i++) {
       const a = this.dynamicObjects[i];
       if (toRemove.has(a.id)) continue;

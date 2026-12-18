@@ -62,6 +62,8 @@ export type AgentGoalType =
   | 'REST_RECOVER'
   | 'GATHER_FOOD'
   | 'GATHER_WOOD'
+  | 'COLLECT_TIMBER'
+  | 'PROCESS_FUEL'
   | 'GATHER_STONE'
   | 'DEPOSIT_RESOURCES'
   | 'BUILD_SHELTER'
@@ -78,6 +80,9 @@ export type AgentActionType =
   | 'IDLE'
   | 'MOVE'
   | 'HARVEST'
+  | 'FELL_TREE'
+  | 'COLLECT_BUNDLE'
+  | 'SPLIT_FIREWOOD'
   | 'EAT'
   | 'DRINK'
   | 'REST'
@@ -180,6 +185,10 @@ export interface ActionStep {
   durationSec?: number;
   progressSec?: number;
   blueprintIndex?: number;
+  /** Target DynamicObject bundle id for COLLECT_BUNDLE */
+  targetBundleId?: string;
+  /** Exact trunk base coordinate for FELL_TREE when worker stands at adjacent ground cell */
+  treeBasePos?: Vec3i;
 }
 
 export interface Inhabitant {
@@ -245,6 +254,8 @@ export interface Inhabitant {
   goalReason: string;
   plan: ActionStep[];
   path: Vec3i[];
+  /** World terrainEditRevision when current path was computed (for stale-route invalidation) */
+  pathTerrainRevision?: number;
   targetPos: Vec3i | null;
   stuckTimerSec: number;
   lastProgressPos: { x: number; y: number; z: number };

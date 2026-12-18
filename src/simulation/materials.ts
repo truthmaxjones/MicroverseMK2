@@ -39,6 +39,9 @@ export enum MaterialId {
   TIMBER_STAIR = 25,
   TIMBER_LADDER = 26,
   TIMBER_BRIDGE = 27,
+  // Forestry byproducts & prepared solid fuels (appended — never renumber 0..27)
+  BRANCHES = 28,
+  FIREWOOD = 29,
 }
 
 export type MaterialCategory = 'empty' | 'natural' | 'mineral' | 'biological' | 'fluid' | 'constructed';
@@ -56,6 +59,17 @@ export interface NutritionalProfile {
   hydration: number;
   /** Biological nutritional quality (0-1) */
   quality: number;
+}
+
+export interface FuelProfile {
+  /** Authoritative fuel category */
+  category: 'kindling' | 'firewood' | 'timber' | 'mineral_fuel' | 'biomass';
+  /** Net usable thermal energy per inventory unit in megajoules (MJ) */
+  energyMJ: number;
+  /** Steady burn duration per inventory unit in simulated seconds */
+  burnDurationSec: number;
+  /** Qualitative ignition ease for future hearth/thermal consumers */
+  ignitionDifficulty: 'easy' | 'moderate' | 'hard';
 }
 
 export interface MaterialVisual {
@@ -135,6 +149,8 @@ export interface MaterialDef {
   /** Inherent moisture content (0 - 1) */
   moisture: number;
   nutrition: NutritionalProfile | null;
+  /** Optional physical fuel energy & burn duration specification (null for non-fuels) */
+  fuel?: FuelProfile | null;
   visual: MaterialVisual;
   behavior: MaterialBehavior;
   harvest: MaterialHarvest | null;
@@ -191,6 +207,7 @@ function deriveWaterPermeability(raw: RawMaterialInput): number {
 function defineMaterial(raw: RawMaterialInput): MaterialDef {
   return {
     ...raw,
+    fuel: raw.fuel ?? null,
     unitMassKg: Number((raw.density * raw.unitVolume).toFixed(3)),
     loadCapacity: deriveLoadCapacity(raw),
     friction: deriveFriction(raw),
@@ -545,6 +562,12 @@ export const MATERIALS: Record<MaterialId, MaterialDef> = {
     baseTemperatureC: 16,
     moisture: 0.28,
     nutrition: null,
+    fuel: {
+      category: 'timber',
+      energyMJ: 56.2,
+      burnDurationSec: 420,
+      ignitionDifficulty: 'hard',
+    },
     visual: {
       hex: '#6d4b2f',
       topHex: '#9d7a52',
@@ -594,6 +617,12 @@ export const MATERIALS: Record<MaterialId, MaterialDef> = {
     baseTemperatureC: 18,
     moisture: 0.65,
     nutrition: null,
+    fuel: {
+      category: 'biomass',
+      energyMJ: 7.2,
+      burnDurationSec: 40,
+      ignitionDifficulty: 'easy',
+    },
     visual: {
       hex: '#3b6e35',
       roughness: 0.9,
@@ -787,6 +816,12 @@ export const MATERIALS: Record<MaterialId, MaterialDef> = {
     baseTemperatureC: 12,
     moisture: 0.05,
     nutrition: null,
+    fuel: {
+      category: 'mineral_fuel',
+      energyMJ: 118.0,
+      burnDurationSec: 720,
+      ignitionDifficulty: 'hard',
+    },
     visual: {
       hex: '#2b2e32',
       roughness: 0.52,
@@ -1184,6 +1219,12 @@ export const MATERIALS: Record<MaterialId, MaterialDef> = {
     baseTemperatureC: 17,
     moisture: 0.14,
     nutrition: null,
+    fuel: {
+      category: 'timber',
+      energyMJ: 52.0,
+      burnDurationSec: 360,
+      ignitionDifficulty: 'moderate',
+    },
     visual: {
       hex: '#a98153',
       roughness: 0.78,
@@ -1540,6 +1581,100 @@ export const MATERIALS: Record<MaterialId, MaterialDef> = {
     refinement: ['River & Gorge Crossings'],
     description: 'Braced timber decking capable of spanning streams and shallow ravines.',
   }),
+
+  [MaterialId.BRANCHES]: defineMaterial({
+    id: MaterialId.BRANCHES,
+    key: 'branches',
+    name: 'Branches & Kindling',
+    category: 'biological',
+    composition: { Cellulose: 0.48, Lignin: 0.26, Hemicellulose: 0.16, H2O: 0.10 },
+    density: 480,
+    unitVolume: 0.003,
+    hardness: 1.6,
+    toughness: 2.8,
+    structuralStrength: 12,
+    durability: 18,
+    thermalConductivity: 0.11,
+    combustibility: 0.94,
+    baseTemperatureC: 17,
+    moisture: 0.18,
+    nutrition: null,
+    fuel: {
+      category: 'kindling',
+      energyMJ: 21.6,
+      burnDurationSec: 110,
+      ignitionDifficulty: 'easy',
+    },
+    visual: {
+      hex: '#7c5d3b',
+      roughness: 0.92,
+      metalness: 0,
+      atlasIndexTop: 7,
+      atlasIndexSide: 7,
+      atlasIndexBottom: 7,
+    },
+    behavior: {
+      solid: false,
+      fluid: false,
+      gravityAffected: true,
+      harvestable: false,
+      placeable: false,
+      edible: false,
+      drinkable: false,
+      walkThrough: true,
+      opaque: false,
+    },
+    harvest: null,
+    refinement: ['Easy-Start Kindling Fuel', 'Wattle & Brush Binding'],
+    description: 'Light woody branches and twigs recovered from felled canopies; easy to ignite and quick-burning.',
+  }),
+
+  [MaterialId.FIREWOOD]: defineMaterial({
+    id: MaterialId.FIREWOOD,
+    key: 'firewood',
+    name: 'Split Firewood',
+    category: 'constructed',
+    composition: { Cellulose: 0.52, Lignin: 0.29, Hemicellulose: 0.13, H2O: 0.06 },
+    density: 720,
+    unitVolume: 0.003,
+    hardness: 2.9,
+    toughness: 5.2,
+    structuralStrength: 34,
+    durability: 45,
+    thermalConductivity: 0.13,
+    combustibility: 0.90,
+    baseTemperatureC: 17,
+    moisture: 0.14,
+    nutrition: null,
+    fuel: {
+      category: 'firewood',
+      energyMJ: 35.6,
+      burnDurationSec: 260,
+      ignitionDifficulty: 'moderate',
+    },
+    visual: {
+      hex: '#9e7448',
+      roughness: 0.84,
+      metalness: 0,
+      atlasIndexTop: 8,
+      atlasIndexSide: 7,
+      atlasIndexBottom: 8,
+    },
+    behavior: {
+      solid: false,
+      fluid: false,
+      gravityAffected: true,
+      harvestable: false,
+      placeable: false,
+      edible: false,
+      drinkable: false,
+      walkThrough: true,
+      opaque: false,
+    },
+    harvest: null,
+    refinement: ['Sustained Hearth & Heating Fuel (1 Log -> 2 Split Firewood)'],
+    description: 'Seasoned hardwood split from raw timber logs (mass-conserved 1:2) for efficient sustained fuel.',
+  }),
 };
 
 export const ALL_MATERIALS: MaterialDef[] = Object.values(MATERIALS);
@@ -1590,6 +1725,10 @@ export function computeMaterialBaseValue(id: MaterialId): number {
     val = 3.2;
   } else if (id === MaterialId.WOOD) {
     val = 3.6;
+  } else if (id === MaterialId.BRANCHES) {
+    val = 1.6;
+  } else if (id === MaterialId.FIREWOOD) {
+    val = 2.4;
   } else if (id === MaterialId.RAW_STONE) {
     val = 4.2;
   }
@@ -1598,6 +1737,22 @@ export function computeMaterialBaseValue(id: MaterialId): number {
 
 export function isSolidMaterial(id: MaterialId): boolean {
   return getMaterial(id).behavior.solid;
+}
+
+/**
+ * Returns true ONLY for solid materials capable of physically supporting an inhabitant's weight.
+ * Canopy LEAVES are explicitly excluded so workers can NEVER stand or pathfind on treetops.
+ */
+export function isWalkableSupportMaterial(id: MaterialId): boolean {
+  return getMaterial(id).behavior.solid && id !== MaterialId.LEAVES;
+}
+
+export function getFuelProfile(id: MaterialId): FuelProfile | null {
+  return getMaterial(id).fuel ?? null;
+}
+
+export function isFuelMaterial(id: MaterialId): boolean {
+  return Boolean(getMaterial(id).fuel);
 }
 
 export function isFluidMaterial(id: MaterialId): boolean {

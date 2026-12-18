@@ -2,10 +2,12 @@ import {
   MaterialId,
   computeBlockMassKg,
   computeItemMassKg,
+  getFuelProfile,
   getMaterial,
   getMaterialFriction,
   getMaterialLoadCapacity,
 } from './materials';
+import type { ForestryStats } from './forestry';
 import {
   Inhabitant,
   createSixClanFounders,
@@ -102,11 +104,14 @@ export interface DiagnosticsSnapshot {
   aiDecisionsPerMin: number;
   stockpileResources: {
     wood: number;
+    branches: number;
+    firewood: number;
     stone: number;
     food: number;
     minerals: number;
     totalMassKg: number;
   };
+  forestry: ForestryStats;
   shelterProgress: { built: number; total: number };
   // Operation 2 diagnostics
   householdsCount: number;
@@ -474,16 +479,22 @@ export class SimulationEngine {
       this.perf.recordTiming('waterSimMs', performance.now() - tW0);
     }
 
-    // Step active rigid-body / falling block physics
+    // Step active controlled tree falls & rigid-body / resource bundle physics
     const tP0 = performance.now();
-    this.world.stepDynamicPhysics(dt);
+    this.world.stepFellingTrees(dt);
+    this.world.stepDynamicPhysics(dt, (decayed) => {
+      this.ecology.recordResourceDecayed(decayed.materialId, decayed.quantity);
+    });
     this.perf.recordTiming('physicsMs', performance.now() - tP0);
 
-    // Step each living inhabitant independently
+    // Step each living inhabitant independently (release reservations for deceased inhabitants)
     const tAi0 = performance.now();
     const aiCtx = this.makeAIContext();
     for (const agent of this.inhabitants) {
-      if (!agent.alive) continue;
+      if (!agent.alive) {
+        this.world.releaseAllReservationsForAgent(agent.id);
+        continue;
+      }
       updateInhabitantPhysiology(agent, dt);
       stepInhabitantSimulation(agent, aiCtx, dt);
     }
@@ -651,12 +662,22 @@ export class SimulationEngine {
         }
       },
       onNavRecoveryEvent: (
-        ev: 'stuck' | 'reroute_attempt' | 'reroute_success' | 'safe_local_recovery'
+        ev:
+          | 'stuck'
+          | 'reroute_attempt'
+          | 'reroute_success'
+          | 'safe_local_recovery'
+          | 'failed_harvest_approach'
+          | 'canopy_support'
+          | 'resource_collision'
       ) => {
         if (ev === 'stuck') this.perf.navRecovery.stuckDetectionsTotal++;
         else if (ev === 'reroute_attempt') this.perf.navRecovery.reroutesAttempted++;
         else if (ev === 'reroute_success') this.perf.navRecovery.reroutesSucceeded++;
         else if (ev === 'safe_local_recovery') this.perf.navRecovery.safeLocalRecoveries++;
+        else if (ev === 'failed_harvest_approach') this.perf.navRecovery.failedHarvestApproaches++;
+        else if (ev === 'canopy_support') this.perf.navRecovery.canopySupportIncidents++;
+        else if (ev === 'resource_collision') this.perf.navRecovery.resourceCollisionIncidents++;
       },
     };
   }
@@ -1003,6 +1024,7 @@ export class SimulationEngine {
       stockpiles: JSON.parse(JSON.stringify(this.stockpiles)),
       shelter: JSON.parse(JSON.stringify(this.shelter)),
       dynamicObjects: JSON.parse(JSON.stringify(this.world.dynamicObjects)),
+      fellingTrees: JSON.parse(JSON.stringify(this.world.fellingTrees)),
       settings: { ...this.settings },
       history: this.history.exportState(),
       society: this.society.exportState(),
@@ -1057,6 +1079,16 @@ export class SimulationEngine {
     this.stockpiles = JSON.parse(JSON.stringify(data.stockpiles ?? []));
     this.shelter = data.shelter ? JSON.parse(JSON.stringify(data.shelter)) : null;
     this.world.dynamicObjects = JSON.parse(JSON.stringify(data.dynamicObjects ?? []));
+    this.world.fellingTrees = JSON.parse(JSON.stringify(data.fellingTrees ?? []));
+
+    // Release stale reservations from deceased or missing agents on load
+    const livingIds = new Set(this.inhabitants.filter((a) => a.alive).map((a) => a.id));
+    for (const obj of this.world.dynamicObjects) {
+      if (obj.reservedByAgentId && !livingIds.has(obj.reservedByAgentId)) {
+        obj.reservedByAgentId = null;
+        obj.reservedUntilTick = 0;
+      }
+    }
 
     // Restore or safely bootstrap civilization subsystems
     this.history = new HistoryLog();
@@ -1113,6 +1145,8 @@ export class SimulationEngine {
     const recentDecisions = this.aiDecisionTimestamps.filter((t) => now - t <= 60000).length;
 
     let wood = 0;
+    let branches = 0;
+    let firewood = 0;
     let stone = 0;
     let food = 0;
     let minerals = 0;
@@ -1120,6 +1154,8 @@ export class SimulationEngine {
 
     for (const stock of this.stockpiles) {
       wood += getItemCount(stock.inventory, MaterialId.WOOD);
+      branches += getItemCount(stock.inventory, MaterialId.BRANCHES);
+      firewood += getItemCount(stock.inventory, MaterialId.FIREWOOD);
       stone +=
         getItemCount(stock.inventory, MaterialId.RAW_STONE) +
         getItemCount(stock.inventory, MaterialId.STONE);
@@ -1167,11 +1203,14 @@ export class SimulationEngine {
       aiDecisionsPerMin: recentDecisions,
       stockpileResources: {
         wood,
+        branches,
+        firewood,
         stone,
         food,
         minerals,
         totalMassKg: Number(totalMassKg.toFixed(1)),
       },
+      forestry: { ...this.ecology.forestry },
       shelterProgress: { built: builtCount, total: this.shelter.blocks.length },
       householdsCount: this.society.households.filter((h) => h.memberIds.length > 0).length,
       clansCount: this.society.clans.length,
@@ -1547,6 +1586,104 @@ export class SimulationEngine {
         detail: `Preserved legacy format (${this.worldFormat}) without fabricating Earth anchors`,
       });
     }
+
+    // --- TREE HARVESTING, TIMBER RECOVERY & FUEL FOUNDATION CHECKS (21..23) ---
+
+    // 21. Canopy Non-Standability & Controlled Tree Collapse (Zero Floating Canopy)
+    const treeTestWorld = new VoxelWorld('TREE-FELL-TEST');
+    treeTestWorld.getChunk(0, 0, true);
+    const tBaseY = treeTestWorld.getSurfaceY(8, 8);
+    // Construct a deterministic mature oak at (8, tBaseY, 8)
+    for (let dx = -3; dx <= 3; dx++) {
+      for (let dz = -3; dz <= 3; dz++) {
+        for (let dy = 0; dy <= 8; dy++) treeTestWorld.setVoxel(8 + dx, tBaseY + dy, 8 + dz, MaterialId.AIR, false, 0);
+        treeTestWorld.setVoxel(8 + dx, tBaseY - 1, 8 + dz, MaterialId.GRASS, false, 0);
+      }
+    }
+    for (let ty = 0; ty < 5; ty++) treeTestWorld.setVoxel(8, tBaseY + ty, 8, MaterialId.WOOD, false, 0);
+    for (let dy = 3; dy <= 5; dy++) {
+      const rad = dy === 5 ? 1 : 2;
+      for (let dx = -rad; dx <= rad; dx++) {
+        for (let dz = -rad; dz <= rad; dz++) {
+          if (treeTestWorld.getVoxel(8 + dx, tBaseY + dy, 8 + dz) === MaterialId.AIR) {
+            treeTestWorld.setVoxel(8 + dx, tBaseY + dy, 8 + dz, MaterialId.LEAVES, false, 0);
+          }
+        }
+      }
+    }
+    const leavesStandable = treeTestWorld.isStandable(8, tBaseY + 6, 8);
+    const fellRes = treeTestWorld.beginControlledTreeFelling(8, tBaseY, 8, 'test_worker', 'clan_1', { x: 7.5, y: tBaseY, z: 8.5 }, 10);
+    for (let s = 0; s < 35; s++) {
+      treeTestWorld.stepFellingTrees(FIXED_TIMESTEP);
+      treeTestWorld.stepDynamicPhysics(FIXED_TIMESTEP);
+    }
+    let leftoverTreeVoxels = 0;
+    for (let dx = -3; dx <= 3; dx++) {
+      for (let dz = -3; dz <= 3; dz++) {
+        for (let dy = 0; dy <= 8; dy++) {
+          const m = treeTestWorld.getVoxel(8 + dx, tBaseY + dy, 8 + dz);
+          if (m === MaterialId.WOOD || m === MaterialId.LEAVES) leftoverTreeVoxels++;
+        }
+      }
+    }
+    const spawnedWoodQty = treeTestWorld.dynamicObjects
+      .filter((o) => o.materialId === MaterialId.WOOD)
+      .reduce((sum, o) => sum + o.quantity, 0);
+    const fellOk =
+      !leavesStandable &&
+      Boolean(fellRes) &&
+      leftoverTreeVoxels === 0 &&
+      spawnedWoodQty === (fellRes?.totals.wood ?? -1) &&
+      treeTestWorld.dynamicObjects.every((o) => !o.isFallingBlock && o.grounded);
+    results.push({
+      name: 'Safe Tree Felling & Zero Floating Canopy',
+      passed: fellOk,
+      detail: fellOk
+        ? `Canopy standable=false, 0 leftover voxels, ${spawnedWoodQty} grounded wood units across ${treeTestWorld.dynamicObjects.length} bundles`
+        : `leavesStandable=${leavesStandable}, leftover=${leftoverTreeVoxels}, woodQty=${spawnedWoodQty}`,
+    });
+
+    // 22. Fuel Metadata & Mass-Conserved Firewood Splitting (1 WOOD -> 2 FIREWOOD)
+    const woodFuel = getFuelProfile(MaterialId.WOOD);
+    const branchFuel = getFuelProfile(MaterialId.BRANCHES);
+    const firewoodFuel = getFuelProfile(MaterialId.FIREWOOD);
+    const woodUnitMass = computeItemMassKg(MaterialId.WOOD, 1);
+    const twoFirewoodMass = computeItemMassKg(MaterialId.FIREWOOD, 2);
+    const fuelOk =
+      Boolean(woodFuel && branchFuel && firewoodFuel) &&
+      branchFuel!.ignitionDifficulty === 'easy' &&
+      firewoodFuel!.burnDurationSec > branchFuel!.burnDurationSec &&
+      Math.abs(woodUnitMass - twoFirewoodMass) < 0.001;
+    results.push({
+      name: 'Fuel Metadata & Mass-Conserved Firewood Split',
+      passed: fuelOk,
+      detail: `1 Wood (${woodUnitMass.toFixed(2)}kg) == 2 Firewood (${twoFirewoodMass.toFixed(2)}kg); kindling ${branchFuel?.burnDurationSec}s < firewood ${firewoodFuel?.burnDurationSec}s`,
+    });
+
+    // 23. Atomic Bundle Reservation & Zero-Duplication Consumption
+    const resObj = treeTestWorld.dynamicObjects.find((o) => o.materialId === MaterialId.WOOD);
+    let resOk = false;
+    if (resObj) {
+      const initialQty = resObj.quantity;
+      const claimA = treeTestWorld.reserveDynamicObject(resObj.id, 'agent_a', 100, 10);
+      const claimBBlocked = !treeTestWorld.reserveDynamicObject(resObj.id, 'agent_b', 100, 20);
+      const claimBAfterExpiry = treeTestWorld.reserveDynamicObject(resObj.id, 'agent_b', 200, 120);
+      const taken1 = treeTestWorld.consumeDynamicObject(resObj.id, 1);
+      const taken2 = treeTestWorld.consumeDynamicObject(resObj.id, initialQty + 5);
+      resOk =
+        claimA &&
+        claimBBlocked &&
+        claimBAfterExpiry &&
+        taken1 + taken2 === initialQty &&
+        !treeTestWorld.getDynamicObjectById(resObj.id);
+    }
+    results.push({
+      name: 'Bundle Reservation & Atomic Zero-Dup Recovery',
+      passed: resOk,
+      detail: resOk
+        ? 'Reservation exclusivity, timeout release, and exact finite consumption verified'
+        : 'Reservation or consumption check failed',
+    });
 
     return results;
   }

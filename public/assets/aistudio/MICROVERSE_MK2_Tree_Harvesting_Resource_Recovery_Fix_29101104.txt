@@ -1,0 +1,195 @@
+MICROVERSE MK2 — NEXT IMPLEMENTATION PROMPT
+Operation: Tree Harvesting, Timber Recovery, Forestry & Worker Navigation Repair
+
+REPOSITORY
+truthmaxjones/MicroverseMK2
+Work from the latest main branch. Inspect the actual current source before changing anything.
+
+MISSION
+Fix the problem where inhabitants become trapped or stranded on tree canopies/tops while cutting trees. Turn tree harvesting into a reliable, useful resource chain: trees are felled safely, recoverable timber and byproducts become physical resources, workers collect and transport them, and clans can store and eventually use them for fuel and other future industries.
+
+This is a focused repair and foundation upgrade. Do not rebuild the simulation or replace unrelated systems.
+
+NON-NEGOTIABLE PRESERVATION
+- Preserve the existing 12 founders, six founding clans, independent AI, family/genealogy, housing, ecology, economy, history, save/load, planetary Earth–Moon foundation, and current rendering architecture.
+- Preserve the approved observer-only player role and the existing weekly wish system.
+- Preserve canonical 1:1000 planetary coordinates and existing local settlement presentation/physics conventions.
+- Preserve the 1x–5x speed target and five-real-minutes-per-simulated-week design. Audit current time constants, but do not silently change unrelated timing behavior in this operation.
+- Preserve existing material IDs and save compatibility. Add new material/item IDs only if necessary, append safely, and never renumber existing IDs.
+- Do not add player manual harvesting, inventory editing, direct worker commands, or other god-mode controls.
+- Do not claim a feature or test passed unless it was actually implemented and run.
+
+PHASE 1 — ROOT-CAUSE AUDIT BEFORE CODING
+Inspect at minimum:
+- src/simulation/ai.ts: wood-site discovery, GATHER_WOOD planning, HARVEST execution, MOVE/pathfinding, collision/gravity, stuck detection and recovery.
+- src/simulation/world.ts: tree generation, voxel support, structural collapse, dynamic falling objects, ground detection, collision and chunk boundaries.
+- src/simulation/ecology.ts: tree lifecycle, canopy generation, plant registration and onBlockHarvested.
+- src/simulation/materials.ts: wood, leaves, harvest/drop definitions, mass, friction, collision and fuel-related properties.
+- src/simulation/inventory.ts: inventory capacity, item transfer and stockpile handling.
+- src/simulation/engine.ts: harvesting callbacks, resource spawning, stockpile creation, persistence and self-tests.
+- Rendering/chunk meshing only where needed to verify that visuals match physical collision.
+
+Reproduce and identify the exact reason inhabitants get onto or remain on tree tops. Potential causes to investigate (do not assume any one is the cause):
+- AI targets an upper trunk/canopy voxel instead of a reachable base-level work position.
+- Harvest targets are considered reachable when the agent cannot physically stand adjacent to them.
+- A tree canopy or trunk collapses in an unsafe order and leaves a worker supported on a detached block.
+- Falling blocks/dynamic objects collide with or pin inhabitants.
+- A* route, waypoint height, standable checks, gravity, or collision disagree about walkable surfaces.
+- A tree's remaining trunk/canopy is incorrectly treated as stable ground.
+- Chunk seams, unloaded neighbors, stale paths, or recovery logic cause a false reachable route.
+
+Create a deterministic regression reproduction with a mature tree, a worker, and a known harvest target. Record the failing condition before fixing it. Add diagnostics that reveal target voxel, worker feet/ground cell, standing surface, route status, and stuck/recovery reason.
+
+PHASE 2 — SAFE TREE-FELLING BEHAVIOR
+Replace unsafe arbitrary canopy-first or upper-voxel harvesting with a coherent tree-felling workflow.
+
+Desired behavior:
+1. A worker identifies a mature tree and selects a safe, reachable work position at the base/trunk.
+2. The worker approaches a valid ground-level adjacent tile, not a canopy or elevated trunk tile.
+3. The worker performs a felling action against the trunk using the existing action/goal framework or a carefully integrated new action.
+4. The tree transitions through a controlled fall/collapse state. Do not leave a worker standing on a canopy that is no longer rooted.
+5. The falling tree must not teleport, clip through terrain, crush-lock the worker, or create an unbounded number of dynamic objects.
+6. Once grounded, the tree becomes recoverable timber resources.
+7. The worker can safely move to the grounded resources, collect them, and return to a suitable clan stockpile.
+8. If the target is blocked or unsafe, the worker abandons it, chooses another valid approach, or retries later. Never endlessly repeat the same impossible route.
+
+You may choose a physically plausible staged tree-felling representation if the current voxel engine cannot safely simulate a full rigid tree. Correct and reliable gameplay takes priority over expensive full-physics simulation. Keep the trunk and canopy visuals coherent and avoid sudden unexplained disappearance.
+
+If a full tree entity is introduced, keep it deterministic, bounded, serializable, and integrated with existing chunk streaming. Do not create an entirely separate forestry simulation disconnected from voxel/world state.
+
+PHASE 3 — RECOVERABLE TIMBER AND BYPRODUCTS
+A felled tree should yield useful, finite resources rather than vanish or produce duplicated resources.
+
+Implement a balanced resource breakdown using existing material/item systems wherever possible:
+- Logs / raw timber for construction and later processing.
+- Branches / kindling for starting fires and fuel.
+- Leaves / organic matter for compost or other later uses, if the current item model supports it.
+- Seeds or viable reproductive material only where biologically appropriate; do not create infinite seeds from every harvested tree.
+
+Requirements:
+- Define realistic, deterministic yields based on tree size/species and material quantities.
+- Separate large logs from small branches/kindling if needed; do not represent an entire tree as a single tiny wood drop.
+- Resources must be finite and recoverable. No duplication when blocks collapse, harvest callbacks fire, chunks unload/reload, or saves reload.
+- If a resource is missed, it remains in the world and can be collected later, subject to a documented decay/cleanup policy. Do not silently delete valuable timber immediately.
+- Physical dropped resources need sensible mass, collision radius, friction, settling, and stacking/merging behavior.
+- Avoid hundreds of tiny dynamic objects. Prefer a small number of resource bundles/log segments per tree, with quantities represented explicitly.
+- Keep resource quantities and mass internally consistent across world objects, carried inventory, stockpiles, crafting, and diagnostics.
+
+PHASE 4 — COLLECTION, HAULING AND STOCKPILING
+Extend autonomous worker behavior so that workers can:
+- Notice reachable fallen timber and resource bundles.
+- Prioritize collecting nearby useful resources when carrying capacity and survival needs allow.
+- Pick up resources without standing on top of them or entering the tree canopy.
+- Carry a sensible load based on inventory capacity and item mass.
+- Return to their own clan's stockpile or a valid nearby storage location.
+- Deposit resources atomically; quantities must not duplicate or disappear.
+- Resume unfinished harvesting/collection work after depositing.
+- Avoid all workers selecting the same single bundle indefinitely. Add lightweight target reservation/claiming with timeout or release when an agent dies, changes urgent goal, or cannot reach the target.
+- Prefer clan-owned stockpiles and preserve clan boundaries/ownership rules.
+- If the stockpile is full or inaccessible, find another valid storage option or leave the resource safely on the ground and choose another task.
+
+Do not make every inhabitant a lumberjack. Keep autonomous goal selection balanced against food, water, rest, family care, shelter, farming, exploration and other existing needs. Children must not perform unsafe heavy felling or hauling.
+
+PHASE 5 — FUEL FOUNDATION
+Make harvested wood useful as a fuel resource without prematurely building a complete industrial-age system.
+
+Implement a minimal, coherent fuel distinction:
+- Raw logs / timber are primarily construction and processing materials.
+- Branches/kindling can serve as easy-start fuel.
+- Firewood may be produced from logs through a simple existing-compatible processing action if feasible.
+- Define fuel value/energy content and burn duration using a consistent unit and material data, not arbitrary per-frame consumption.
+- If an existing fire/hearth/cooking system exists, integrate with it. If not, add only the data model and resource preparation needed for future fire/cooking systems; do not invent a fake working furnace.
+- Do not allow wood to be consumed as fuel unless a real consuming system requests it.
+- Preserve resource accounting and record meaningful processing/consumption events in the Chronicle where appropriate.
+
+The resulting timber stockpile should be a foundation for future fuel, cooking, pottery, brick firing, charcoal, metalworking and other technologies, but those advanced industries are OUT OF SCOPE for this operation.
+
+PHASE 6 — FORESTRY AND SUSTAINABILITY
+Prevent autonomous agents from stripping every nearby tree without regard for future resources.
+- Preserve existing plant/ecology lifecycle and seed dispersal.
+- Add a basic sustainable-harvest preference: prioritize mature trees, avoid unnecessary removal of saplings, and retain a minimum local seed-tree/regeneration reserve where ecologically feasible.
+- Allow clans to plant and grow replacement trees through the existing ecology/planting systems.
+- Do not make tree regrowth instantaneous.
+- Track harvested trees, felled timber, recovered timber, lost/decayed timber, planted trees and mature regrowth in diagnostics or ecology summary.
+- Avoid hard-coded culture stereotypes; forestry practices should emerge from needs, local ecology and available knowledge.
+
+PHASE 7 — NAVIGATION AND PHYSICAL SAFETY
+Fix the underlying worker navigation issue rather than masking it.
+- Ensure all harvest/collection goals have a valid ground-level approach position and a valid standable work cell.
+- Make pathfinding, standability, character gravity, collision and waypoint arrival agree on the same foot/ground coordinate convention.
+- Revalidate the work position immediately before starting the action.
+- Detect workers standing on unsupported leaves, detached tree pieces, or falling blocks; resolve through legitimate collision/gravity and safe local recovery.
+- Add obstacle-aware rerouting and bounded retries for blocked harvest/collection targets.
+- Invalidate stale routes after tree collapse, terrain edits, chunk load/unload or obstacle changes.
+- Never use routine teleportation to conceal a pathfinding defect.
+- Do not let dropped logs or branches permanently trap workers or block the only settlement route.
+- Keep recovery bounded and observable; expose stuck counts, reroute attempts/successes, failed harvest approaches, canopy-support incidents, and resource collision incidents.
+
+PHASE 8 — SAVE/LOAD, DETERMINISM AND PERFORMANCE
+- Persist any new tree-felling state, dropped resource bundles, target reservations where appropriate, and resource-processing state.
+- Implement safe migration from existing saves. Old saves without new fields must load with sensible defaults.
+- Saving and loading must not duplicate felled trees, logs, branches, inventory items, or reserved targets.
+- Keep all queues, caches, dynamic objects and reservations bounded.
+- Avoid full-world scans every tick. Use local spatial indexes/chunk queries and event-driven updates.
+- Keep tree collapse and resource spawning local to affected chunks.
+- Preserve deterministic world-seed behavior. Avoid Math.random in new simulation-critical paths; use the established seeded PRNG.
+- Do not reduce meaningful simulation fidelity to hide performance problems.
+
+PHASE 9 — TESTS AND ACCEPTANCE CRITERIA
+Add and run deterministic automated tests/self-tests for:
+
+A. Tree-worker safety
+1. Worker approaches a mature tree from the ground.
+2. Worker never chooses a canopy voxel as its standing/work position.
+3. Worker can fell a tree without becoming stranded on top.
+4. Tree collapse leaves no unsupported canopy block acting as a permanent platform.
+5. Worker can navigate away from the felling site after the tree falls.
+6. Worker recovers from an obstructed approach without endless retries or routine teleportation.
+
+B. Resource recovery
+7. A felled tree produces the expected finite timber/byproduct quantities.
+8. All expected resources can be collected and deposited.
+9. Inventory capacity is respected.
+10. Stockpile deposit and withdrawal conserve quantities exactly.
+11. Resource bundles persist correctly across save/load.
+12. Repeated harvest/collapse callbacks cannot duplicate drops.
+13. Uncollected resources remain available according to the stated decay policy.
+
+C. Autonomous behavior and ecology
+14. Workers choose harvesting based on actual needs and stock levels.
+15. Workers do not all target the same bundle forever.
+16. Children do not fell trees or haul heavy timber.
+17. Saplings are protected from unnecessary harvesting.
+18. Harvested areas can regenerate through existing planting/ecology.
+
+D. Stability and regression
+19. Six-clan stockpile ownership remains correct.
+20. Existing building, housing, farming, family, economy and save/load tests still pass.
+21. Run a multi-year deterministic soak with tree harvesting enabled.
+22. Verify no stuck-on-tree-top incidents, resource duplication, unbounded dropped-object growth, or persistent navigation deadlocks.
+23. Compare resource totals before and after each transfer/processing step; conservation must hold.
+24. Test mobile Medium settings and ensure the new system does not cause major frame-time spikes.
+
+FINAL REPORT — REQUIRED
+Return:
+1. Exact root cause(s) of workers getting stuck on tree tops, with file/line references.
+2. Files changed and a concise explanation of each change.
+3. The actual tree-felling and timber-recovery workflow.
+4. Resource types, quantities/yield rules, mass, fuel values and processing behavior.
+5. Navigation and recovery changes.
+6. Save schema/migration impact.
+7. Automated tests actually run, with pass/fail output.
+8. Deterministic soak duration, seeds, population and results.
+9. Before/after performance measurements on the same device/configuration if available.
+10. Remaining limitations and any tests not performed.
+
+STRICT SCOPE
+- Do not implement the next civilization roadmap operation.
+- Do not add advanced furnaces, charcoal production, metallurgy, industrial supply chains, or full fire simulation unless a minimal existing system already supports it.
+- Do not redesign the entire AI or pathfinding system if a targeted fix is sufficient.
+- Do not replace real Earth/Moon planetary systems.
+- Do not push, commit, merge, or change GitHub branches unless explicitly authorized.
+- If you discover the bug is caused by a broader shared navigation/physics defect, fix the smallest correct shared layer and document why.
+- If a required behavior cannot be safely implemented in this operation, explain the blocker and leave it unimplemented rather than faking it.
+
+Start by auditing and reproducing the tree-top trapping bug. Then implement the smallest complete, testable solution across felling, resource recovery, hauling, stockpiling and safe navigation.

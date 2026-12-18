@@ -11,6 +11,7 @@ import { MaterialId, isSolidMaterial } from './materials';
 import { CHUNK_HEIGHT, CHUNK_SIZE, WATER_LEVEL, VoxelWorld, chunkKey } from './world';
 import { HistoryLog } from './history';
 import { createPRNG, hashSeedString } from './noise';
+import { ForestryStats, createEmptyForestryStats } from './forestry';
 
 export type PlantSpeciesId = 'hardwood_oak' | 'berry_shrub' | 'meadow_grain';
 export type PlantGrowthStage = 'seedling' | 'sapling' | 'young' | 'mature';
@@ -132,6 +133,7 @@ export interface SerializedEcologyState {
   seeds: DispersedSeed[];
   indexedChunks: string[];
   stats: GerminationStats;
+  forestry?: ForestryStats;
   nextPlantSeq: number;
   nextSeedSeq: number;
   rngState: number;
@@ -161,6 +163,7 @@ export class EcologySystem {
       obstructed: 0,
     },
   };
+  public forestry: ForestryStats = createEmptyForestryStats();
 
   private nextPlantSeq = 1;
   private nextSeedSeq = 1;
@@ -635,6 +638,41 @@ export class EcologySystem {
     this.plants.delete(this.coordKey(wx, wy, wz));
   }
 
+  public recordTreeHarvested(totals: { wood: number; branches: number; leaves: number; seeds: number }): void {
+    this.forestry.treesHarvested += 1;
+    this.forestry.timberFelledUnits += totals.wood;
+    this.forestry.branchesFelledUnits += totals.branches;
+    this.forestry.leavesFelledUnits += totals.leaves;
+    this.forestry.seedsFelledUnits += totals.seeds;
+  }
+
+  public recordResourceRecovered(materialId: MaterialId, quantity: number): void {
+    if (quantity <= 0) return;
+    if (materialId === MaterialId.WOOD) this.forestry.timberRecoveredUnits += quantity;
+    else if (materialId === MaterialId.BRANCHES) this.forestry.branchesRecoveredUnits += quantity;
+    else if (materialId === MaterialId.LEAVES) this.forestry.leavesRecoveredUnits += quantity;
+  }
+
+  public recordResourceDecayed(materialId: MaterialId, quantity: number): void {
+    if (quantity <= 0) return;
+    if (materialId === MaterialId.WOOD || materialId === MaterialId.FIREWOOD) {
+      this.forestry.timberDecayedUnits += quantity;
+    }
+  }
+
+  public recordFirewoodSplit(woodConsumed: number, firewoodProduced: number): void {
+    this.forestry.woodConsumedForFirewoodUnits += woodConsumed;
+    this.forestry.firewoodSplitUnits += firewoodProduced;
+  }
+
+  public recordProtectedSaplingSkip(): void {
+    this.forestry.protectedSaplingsSkipped += 1;
+  }
+
+  public recordSeedReserveSkip(): void {
+    this.forestry.seedReserveSkips += 1;
+  }
+
   /**
    * Finds a nearby fertile planting site for an inhabitant carrying seeds.
    */
@@ -651,7 +689,7 @@ export class EcologySystem {
       const wz = Math.round(originZ + Math.sin(angle) * dist);
       const wy = world.getSurfaceY(wx, wz);
       const check = this.checkGerminationSite(world, wx, wy, wz, species);
-      if (check.ok && world.isStandable(wx, wy, wz)) {
+      if (check.ok && world.isSafeGroundStandable(wx, wy, wz)) {
         return { x: wx, y: wy, z: wz };
       }
     }
@@ -666,6 +704,7 @@ export class EcologySystem {
     meadowGrains: number;
     dispersedSeeds: number;
     stats: GerminationStats;
+    forestry: ForestryStats;
   } {
     let matureTrees = 0;
     let saplings = 0;
@@ -692,6 +731,7 @@ export class EcologySystem {
         ...this.stats,
         failureReasons: { ...this.stats.failureReasons },
       },
+      forestry: { ...this.forestry },
     };
   }
 
@@ -701,6 +741,7 @@ export class EcologySystem {
       seeds: JSON.parse(JSON.stringify(this.seeds)),
       indexedChunks: Array.from(this.indexedChunks),
       stats: JSON.parse(JSON.stringify(this.stats)),
+      forestry: { ...this.forestry },
       nextPlantSeq: this.nextPlantSeq,
       nextSeedSeq: this.nextSeedSeq,
       rngState: this.rngState,
@@ -711,6 +752,7 @@ export class EcologySystem {
     this.plants.clear();
     this.seeds = [];
     this.indexedChunks.clear();
+    this.forestry = createEmptyForestryStats();
     if (!data) return;
     for (const p of data.plants ?? []) {
       this.plants.set(this.coordKey(p.x, p.y, p.z), { ...p });
@@ -721,6 +763,9 @@ export class EcologySystem {
     }
     if (data.stats) {
       this.stats = JSON.parse(JSON.stringify(data.stats));
+    }
+    if (data.forestry) {
+      this.forestry = { ...createEmptyForestryStats(), ...data.forestry };
     }
     this.nextPlantSeq = Number(data.nextPlantSeq ?? this.plants.size + 1);
     this.nextSeedSeq = Number(data.nextSeedSeq ?? this.seeds.length + 1);

@@ -14,6 +14,7 @@ import type { SerializedEconomyState } from './economy';
 
 import type { QualityPresetId } from './performanceManager';
 import type { EarthClanAnchor } from '../planetary/clanGeography';
+import { type FellingTreeState, getResourceDecaySec } from './forestry';
 
 export const SAVE_SCHEMA_VERSION = 4;
 export type WorldFormat = 'legacy_single_valley' | 'six_clans_12' | 'planetary_earth_moon';
@@ -78,6 +79,8 @@ export interface WorldSaveData {
   stockpiles: Stockpile[];
   shelter: ShelterBlueprint;
   dynamicObjects: DynamicObject[];
+  /** Active trees mid-fall (optional for backward compatibility with v1..v4 saves) */
+  fellingTrees?: FellingTreeState[];
   settings: SimulationSettings;
   // Operation 2+ persisted civilization state (optional on legacy v1 saves; safely migrated)
   history?: SerializedHistoryState;
@@ -179,7 +182,17 @@ export function migrateSaveData(raw: any): WorldSaveData | null {
     inhabitants: hydratedInhabitants,
     stockpiles: Array.isArray(raw.stockpiles) ? raw.stockpiles : [],
     shelter: raw.shelter,
-    dynamicObjects: Array.isArray(raw.dynamicObjects) ? raw.dynamicObjects : [],
+    dynamicObjects: Array.isArray(raw.dynamicObjects)
+      ? raw.dynamicObjects.map((o: any) => ({
+          ...o,
+          maxAgeSec: typeof o.maxAgeSec === 'number' ? o.maxAgeSec : getResourceDecaySec(o.materialId),
+          reservedByAgentId: o.reservedByAgentId ?? null,
+          reservedUntilTick: Number(o.reservedUntilTick ?? 0),
+          sourceTreeId: o.sourceTreeId ?? null,
+          originClanId: o.originClanId ?? null,
+        }))
+      : [],
+    fellingTrees: Array.isArray(raw.fellingTrees) ? raw.fellingTrees : [],
     settings: { ...DEFAULT_SETTINGS, ...(raw.settings ?? {}) },
     history: raw.history ?? undefined,
     society: migratedSociety,
