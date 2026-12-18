@@ -152,6 +152,14 @@ export class MicroverseSceneManager {
   private dynamicInstanced: THREE.InstancedMesh;
   // Pooled falling-tree visuals (zero per-frame allocations)
   private fellingTreePool: Array<{ pivot: THREE.Group; trunk: THREE.Mesh; crown: THREE.Mesh }> = [];
+  // Pooled world-entity instanced meshes (animals, fish, farm plots, hearths/fires, workstations, Wish rain)
+  private faunaInstanced: THREE.InstancedMesh;
+  private fishInstanced: THREE.InstancedMesh;
+  private farmInstanced: THREE.InstancedMesh;
+  private fireInstanced: THREE.InstancedMesh;
+  private stationInstanced: THREE.InstancedMesh;
+  private rainInstanced: THREE.InstancedMesh;
+  private worldAnimTime = 0;
 
   // Construction blueprint subtle wireframe markers (shelter + family homes + market stalls)
   private blueprintGroup: THREE.Group;
@@ -373,6 +381,42 @@ export class MicroverseSceneManager {
       this.localStageGroup.add(pivot);
       this.fellingTreePool.push({ pivot, trunk, crown });
     }
+
+    // Pooled InstancedMeshes for live animals, swimming fish, farm plots, hearths/fires, workstations, and Wish rain
+    this.faunaInstanced = new THREE.InstancedMesh(this.dynamicBoxGeo, this.dynamicMat, 360);
+    this.faunaInstanced.count = 0;
+    this.faunaInstanced.frustumCulled = false;
+    this.faunaInstanced.castShadow = !this.isSoftwareGl && engine.settings.shadowsEnabled;
+    this.localStageGroup.add(this.faunaInstanced);
+
+    const fishMat = new THREE.MeshStandardMaterial({ roughness: 0.3, metalness: 0.45 });
+    this.fishInstanced = new THREE.InstancedMesh(this.dynamicBoxGeo, fishMat, 160);
+    this.fishInstanced.count = 0;
+    this.fishInstanced.frustumCulled = false;
+    this.localStageGroup.add(this.fishInstanced);
+
+    this.farmInstanced = new THREE.InstancedMesh(this.dynamicBoxGeo, this.dynamicMat, 260);
+    this.farmInstanced.count = 0;
+    this.farmInstanced.frustumCulled = false;
+    this.localStageGroup.add(this.farmInstanced);
+
+    const fireMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.88 });
+    this.fireInstanced = new THREE.InstancedMesh(this.dynamicBoxGeo, fireMat, 120);
+    this.fireInstanced.count = 0;
+    this.fireInstanced.frustumCulled = false;
+    this.localStageGroup.add(this.fireInstanced);
+
+    this.stationInstanced = new THREE.InstancedMesh(this.dynamicBoxGeo, this.dynamicMat, 96);
+    this.stationInstanced.count = 0;
+    this.stationInstanced.frustumCulled = false;
+    this.stationInstanced.castShadow = !this.isSoftwareGl && engine.settings.shadowsEnabled;
+    this.localStageGroup.add(this.stationInstanced);
+
+    const rainMat = new THREE.MeshBasicMaterial({ color: '#9bd3ff', transparent: true, opacity: 0.55 });
+    this.rainInstanced = new THREE.InstancedMesh(this.dynamicBoxGeo, rainMat, 140);
+    this.rainInstanced.count = 0;
+    this.rainInstanced.frustumCulled = false;
+    this.localStageGroup.add(this.rainInstanced);
 
     // Subtle construction blueprint outline markers
     this.blueprintGroup = new THREE.Group();
@@ -1469,12 +1513,286 @@ export class MicroverseSceneManager {
         addedNew = true;
       }
       if (rig) {
-        updateInhabitantRig(rig, agent, agent.id === this.selectedInhabitantId, dt);
+        const equippedTool = this.engine.crafting.getToolById(agent.equippedToolId);
+        updateInhabitantRig(rig, agent, agent.id === this.selectedInhabitantId, dt, equippedTool);
       }
     }
 
     if (addedNew) {
       this.hitProxyList = Array.from(this.inhabitantRigs.values()).map((r) => r.hitProxy);
+    }
+  }
+
+  private syncWorldEcosystemVisuals(dt: number): void {
+    this.worldAnimTime += dt;
+    const t = this.worldAnimTime;
+    const world = this.engine.world;
+
+    // 1. Living wild & domesticated animals (2 boxes per animal: body + head)
+    const speciesColors: Record<string, { body: string; head: string; sx: number; sy: number; sz: number }> = {
+      chicken: { body: '#f0ece1', head: '#d9534f', sx: 0.34, sy: 0.32, sz: 0.42 },
+      wild_fowl: { body: '#9c7853', head: '#c25b38', sx: 0.32, sy: 0.3, sz: 0.4 },
+      rabbit: { body: '#c7b8a1', head: '#d6c8b4', sx: 0.28, sy: 0.24, sz: 0.38 },
+      sheep: { body: '#ecebe6', head: '#47433e', sx: 0.56, sy: 0.55, sz: 0.84 },
+      goat: { body: '#c8bfb0', head: '#7a6f61', sx: 0.52, sy: 0.58, sz: 0.8 },
+      pig: { body: '#df9c92', head: '#d4877d', sx: 0.54, sy: 0.48, sz: 0.82 },
+      boar: { body: '#634d3d', head: '#4a392d', sx: 0.58, sy: 0.52, sz: 0.88 },
+      cattle: { body: '#7c5338', head: '#593a27', sx: 0.82, sy: 0.88, sz: 1.38 },
+      deer: { body: '#9c6e44', head: '#7c5533', sx: 0.54, sy: 0.78, sz: 1.05 },
+      fox: { body: '#c8602a', head: '#e6ded2', sx: 0.36, sy: 0.34, sz: 0.68 },
+      wolf: { body: '#737980', head: '#585d63', sx: 0.46, sy: 0.52, sz: 0.92 },
+    };
+
+    let faunaIdx = 0;
+    const animals = this.engine.fauna.animals;
+    for (let i = 0; i < animals.length && faunaIdx + 1 < 360; i++) {
+      const a = animals[i];
+      if (!a.alive) continue;
+      const spec = speciesColors[a.species] ?? speciesColors.sheep;
+      const gy = world.getSafeGroundY(Math.floor(a.x), Math.floor(a.z));
+      const phase = (i * 1.37) % (Math.PI * 2);
+      const bob = Math.abs(Math.sin(t * 2.2 + phase)) * 0.04;
+      const yaw = Math.sin(t * 0.45 + phase) * 1.6 + phase;
+
+      // Body
+      _dummy.position.set(a.x, gy + spec.sy * 0.55 + bob, a.z);
+      _dummy.rotation.set(0, yaw, 0);
+      _dummy.scale.set(spec.sx, spec.sy, spec.sz);
+      _dummy.updateMatrix();
+      this.faunaInstanced.setMatrixAt(faunaIdx, _dummy.matrix);
+      _colorA.set(spec.body);
+      this.faunaInstanced.setColorAt(faunaIdx, _colorA);
+      faunaIdx++;
+
+      // Head
+      const hx = a.x + Math.sin(yaw) * (spec.sz * 0.56);
+      const hz = a.z + Math.cos(yaw) * (spec.sz * 0.56);
+      _dummy.position.set(hx, gy + spec.sy * 0.88 + bob, hz);
+      _dummy.rotation.set(0, yaw, 0);
+      _dummy.scale.set(spec.sx * 0.58, spec.sy * 0.52, spec.sx * 0.62);
+      _dummy.updateMatrix();
+      this.faunaInstanced.setMatrixAt(faunaIdx, _dummy.matrix);
+      _colorA.set(spec.head);
+      this.faunaInstanced.setColorAt(faunaIdx, _colorA);
+      faunaIdx++;
+    }
+    this.faunaInstanced.count = faunaIdx;
+    if (faunaIdx > 0) {
+      this.faunaInstanced.instanceMatrix.needsUpdate = true;
+      if (this.faunaInstanced.instanceColor) this.faunaInstanced.instanceColor.needsUpdate = true;
+    }
+
+    // 2. Aquatic fish shoals swimming inside real water bodies
+    let fishIdx = 0;
+    const shoals = this.engine.fauna.fishShoals;
+    for (let sIdx = 0; sIdx < shoals.length && fishIdx < 160; sIdx++) {
+      const shoal = shoals[sIdx];
+      const visualCount = Math.min(6, Math.max(0, Math.ceil(shoal.population / 3)));
+      const fishHex =
+        shoal.species === 'river_trout' ? '#7ba7b8' : shoal.species === 'coastal_perch' ? '#8cb8cc' : '#c99b66';
+      for (let f = 0; f < visualCount && fishIdx < 160; f++) {
+        const ang = t * (0.9 + (f % 3) * 0.25) + f * 1.15 + sIdx * 2.1;
+        const rad = 0.6 + (f % 3) * 0.55;
+        const fx = shoal.x + Math.cos(ang) * rad;
+        const fz = shoal.z + Math.sin(ang) * rad;
+        _dummy.position.set(fx, shoal.y + 0.22 + Math.sin(t * 2.4 + f) * 0.05, fz);
+        _dummy.rotation.set(0, -ang, 0);
+        _dummy.scale.set(0.14, 0.12, 0.42);
+        _dummy.updateMatrix();
+        this.fishInstanced.setMatrixAt(fishIdx, _dummy.matrix);
+        _colorA.set(fishHex);
+        this.fishInstanced.setColorAt(fishIdx, _colorA);
+        fishIdx++;
+      }
+    }
+    this.fishInstanced.count = fishIdx;
+    if (fishIdx > 0) {
+      this.fishInstanced.instanceMatrix.needsUpdate = true;
+      if (this.fishInstanced.instanceColor) this.fishInstanced.instanceColor.needsUpdate = true;
+    }
+
+    // 3. Cultivated farm plots (tilled dark soil bed + crop canopy scaled by growth stage)
+    let farmIdx = 0;
+    const plots = this.engine.agriculture.plots;
+    for (let i = 0; i < plots.length && farmIdx + 1 < 260; i++) {
+      const p = plots[i];
+      const gy = world.getSafeGroundY(p.x, p.z);
+
+      // Tilled soil bed
+      _dummy.position.set(p.x + 0.5, gy + 0.06, p.z + 0.5);
+      _dummy.rotation.set(0, 0, 0);
+      _dummy.scale.set(1.65, 0.12, 1.65);
+      _dummy.updateMatrix();
+      this.farmInstanced.setMatrixAt(farmIdx, _dummy.matrix);
+      _colorA.set(p.moisture > 0.5 ? '#432f1f' : '#6b5139');
+      this.farmInstanced.setColorAt(farmIdx, _colorA);
+      farmIdx++;
+
+      // Crop foliage at real stage
+      const stageHeight =
+        p.stage === 'mature'
+          ? p.crop === 'orchard' ? 1.55 : 0.72
+          : p.stage === 'growing'
+          ? p.crop === 'orchard' ? 1.0 : 0.44
+          : p.stage === 'sprouting'
+          ? 0.2
+          : p.stage === 'withered'
+          ? 0.22
+          : 0.08;
+      const cropColor =
+        p.stage === 'withered'
+          ? '#876b44'
+          : p.stage === 'mature'
+          ? p.crop === 'grain'
+            ? '#deb64b'
+            : p.crop === 'legumes'
+            ? '#5ea356'
+            : p.crop === 'herbs'
+            ? '#3c9c78'
+            : p.crop === 'orchard'
+            ? '#d9644a'
+            : '#68b045'
+          : '#569c46';
+      _dummy.position.set(p.x + 0.5, gy + 0.12 + stageHeight * 0.5, p.z + 0.5);
+      _dummy.rotation.set(0, 0, 0);
+      _dummy.scale.set(p.crop === 'orchard' ? 1.1 : 1.35, stageHeight, p.crop === 'orchard' ? 1.1 : 1.35);
+      _dummy.updateMatrix();
+      this.farmInstanced.setMatrixAt(farmIdx, _dummy.matrix);
+      _colorA.set(cropColor);
+      this.farmInstanced.setColorAt(farmIdx, _colorA);
+      farmIdx++;
+    }
+    this.farmInstanced.count = farmIdx;
+    if (farmIdx > 0) {
+      this.farmInstanced.instanceMatrix.needsUpdate = true;
+      if (this.farmInstanced.instanceColor) this.farmInstanced.instanceColor.needsUpdate = true;
+    }
+
+    // 4. Lit Hearths & Wildfires (flickering flame core + rising smoke puff)
+    let fireIdx = 0;
+    const fires = this.engine.fire.fires;
+    for (let i = 0; i < fires.length && fireIdx + 1 < 120; i++) {
+      const f = fires[i];
+      if (f.fuelBurnSecRemaining <= 0) continue;
+      const flicker = 0.85 + Math.sin(t * 11.5 + i * 2.3) * 0.22;
+      const gy = Math.max(f.y, world.getSafeGroundY(f.x, f.z));
+
+      // Flame core
+      _dummy.position.set(f.x + 0.5, gy + 0.38 * flicker, f.z + 0.5);
+      _dummy.rotation.set(0, t * 2.5 + i, 0);
+      _dummy.scale.set(0.42 * flicker, 0.65 * flicker, 0.42 * flicker);
+      _dummy.updateMatrix();
+      this.fireInstanced.setMatrixAt(fireIdx, _dummy.matrix);
+      _colorA.set(f.kind === 'wildfire' ? '#ff511c' : '#ff9f2e');
+      this.fireInstanced.setColorAt(fireIdx, _colorA);
+      fireIdx++;
+
+      // Rising smoke puff
+      const smokePhase = (t * 0.75 + i * 0.4) % 1;
+      _dummy.position.set(
+        f.x + 0.5 + Math.sin(t * 1.6 + i) * 0.16,
+        gy + 0.95 + smokePhase * 1.45,
+        f.z + 0.5
+      );
+      _dummy.rotation.set(0, smokePhase * 2, 0);
+      const sSize = 0.26 + smokePhase * 0.34;
+      _dummy.scale.set(sSize, sSize, sSize);
+      _dummy.updateMatrix();
+      this.fireInstanced.setMatrixAt(fireIdx, _dummy.matrix);
+      _colorA.set('#9ea4ad');
+      this.fireInstanced.setColorAt(fireIdx, _colorA);
+      fireIdx++;
+    }
+    this.fireInstanced.count = fireIdx;
+    if (fireIdx > 0) {
+      this.fireInstanced.instanceMatrix.needsUpdate = true;
+      if (this.fireInstanced.instanceColor) this.fireInstanced.instanceColor.needsUpdate = true;
+    }
+
+    // 5. Physical Workstations (workbenches, clay/stone kilns, drying racks)
+    let stIdx = 0;
+    const stations = this.engine.crafting.workstations;
+    for (let i = 0; i < stations.length && stIdx + 1 < 96; i++) {
+      const ws = stations[i];
+      if (!ws.active) continue;
+      const gy = world.getSafeGroundY(ws.x, ws.z);
+
+      if (ws.kind === 'kiln') {
+        // Stone/clay kiln dome
+        _dummy.position.set(ws.x + 0.5, gy + 0.55, ws.z + 0.5);
+        _dummy.rotation.set(0, 0, 0);
+        _dummy.scale.set(1.1, 1.1, 1.1);
+        _dummy.updateMatrix();
+        this.stationInstanced.setMatrixAt(stIdx, _dummy.matrix);
+        _colorA.set('#a35c3e');
+        this.stationInstanced.setColorAt(stIdx, _colorA);
+        stIdx++;
+        // Chimney cap
+        _dummy.position.set(ws.x + 0.5, gy + 1.25, ws.z + 0.5);
+        _dummy.scale.set(0.45, 0.42, 0.45);
+        _dummy.updateMatrix();
+        this.stationInstanced.setMatrixAt(stIdx, _dummy.matrix);
+        _colorA.set('#6e7075');
+        this.stationInstanced.setColorAt(stIdx, _colorA);
+        stIdx++;
+      } else if (ws.kind === 'drying_rack') {
+        // Vertical frame + drying bar
+        _dummy.position.set(ws.x + 0.5, gy + 0.65, ws.z + 0.5);
+        _dummy.rotation.set(0, 0, 0);
+        _dummy.scale.set(1.25, 1.3, 0.24);
+        _dummy.updateMatrix();
+        this.stationInstanced.setMatrixAt(stIdx, _dummy.matrix);
+        _colorA.set('#87613a');
+        this.stationInstanced.setColorAt(stIdx, _colorA);
+        stIdx++;
+      } else {
+        // Timber Workbench table + stone anvil block
+        _dummy.position.set(ws.x + 0.5, gy + 0.42, ws.z + 0.5);
+        _dummy.rotation.set(0, 0, 0);
+        _dummy.scale.set(1.3, 0.84, 0.85);
+        _dummy.updateMatrix();
+        this.stationInstanced.setMatrixAt(stIdx, _dummy.matrix);
+        _colorA.set('#7a5330');
+        this.stationInstanced.setColorAt(stIdx, _colorA);
+        stIdx++;
+        _dummy.position.set(ws.x + 0.5, gy + 0.92, ws.z + 0.5);
+        _dummy.scale.set(0.44, 0.16, 0.36);
+        _dummy.updateMatrix();
+        this.stationInstanced.setMatrixAt(stIdx, _dummy.matrix);
+        _colorA.set('#8f959c');
+        this.stationInstanced.setColorAt(stIdx, _colorA);
+        stIdx++;
+      }
+    }
+    this.stationInstanced.count = stIdx;
+    if (stIdx > 0) {
+      this.stationInstanced.instanceMatrix.needsUpdate = true;
+      if (this.stationInstanced.instanceColor) this.stationInstanced.instanceColor.needsUpdate = true;
+    }
+
+    // 6. Active Localized Wish Rain Events
+    let rainIdx = 0;
+    const activeRains = this.engine.agriculture.activeRainEvents.filter((r) => r.expiresDay >= this.engine.dayCount);
+    for (const r of activeRains) {
+      const dropsPerRain = Math.min(35, Math.floor(140 / Math.max(1, activeRains.length)));
+      for (let d = 0; d < dropsPerRain && rainIdx < 140; d++) {
+        const ang = (d * 2.39996) % (Math.PI * 2);
+        const dist = 2 + ((d * 5.7) % 18);
+        const fall = ((t * 14 + d * 1.9) % 16);
+        const rx = r.x + Math.cos(ang) * dist;
+        const rz = r.z + Math.sin(ang) * dist;
+        const gy = world.getSafeGroundY(Math.floor(rx), Math.floor(rz));
+        _dummy.position.set(rx, gy + 16 - fall, rz);
+        _dummy.rotation.set(0, 0, 0.08);
+        _dummy.scale.set(0.05, 1.15, 0.05);
+        _dummy.updateMatrix();
+        this.rainInstanced.setMatrixAt(rainIdx, _dummy.matrix);
+        rainIdx++;
+      }
+    }
+    this.rainInstanced.count = rainIdx;
+    if (rainIdx > 0) {
+      this.rainInstanced.instanceMatrix.needsUpdate = true;
     }
   }
 
@@ -1993,6 +2311,7 @@ export class MicroverseSceneManager {
           this.syncBlueprintVisuals();
           this.syncTerritoryOverlays();
           this.syncDynamicObjects();
+          this.syncWorldEcosystemVisuals(realDt);
           this.syncInhabitantRigs(realDt);
 
           // 3. Animate water shader, sky, lighting, clouds, and decoupled camera controls
@@ -2095,6 +2414,9 @@ export class MicroverseSceneManager {
     this.atlasTexture.dispose();
     this.dynamicBoxGeo.dispose();
     this.dynamicMat.dispose();
+    (this.fishInstanced.material as THREE.Material).dispose();
+    (this.fireInstanced.material as THREE.Material).dispose();
+    (this.rainInstanced.material as THREE.Material).dispose();
     this.blueprintEdgeGeo.dispose();
     this.blueprintLineMat.dispose();
     this.cloudMesh.geometry.dispose();

@@ -57,6 +57,19 @@ export enum MaterialId {
   CHARCOAL = 41,
   ASH = 42,
   HEARTH_STONE = 43,
+  // Crafting, fishing, cooking recipes, textiles & workstations (appended 44..55 — never renumber 0..43)
+  PLANT_FIBER = 44,
+  CORDAGE = 45,
+  POTTERY_VESSEL = 46,
+  RAW_FISH = 47,
+  COOKED_FISH = 48,
+  PRESERVED_FOOD = 49,
+  HERBS = 50,
+  LEGUMES = 51,
+  SALT = 52,
+  CLOTH = 53,
+  WORKBENCH = 54,
+  KILN = 55,
 }
 
 export type MaterialCategory = 'empty' | 'natural' | 'mineral' | 'biological' | 'fluid' | 'constructed';
@@ -2025,6 +2038,270 @@ export const MATERIALS: Record<MaterialId, MaterialDef> = {
     refinement: ['Stone-ringed fire pit for warmth, cooking, and safe ember containment'],
     description: 'Constructed stone-lined fire hearth that safely contains controlled fires for cooking and warmth.',
   }),
+  [MaterialId.PLANT_FIBER]: def({
+    id: MaterialId.PLANT_FIBER,
+    key: 'plant_fiber',
+    name: 'Plant Fibers & Reeds',
+    category: 'biological',
+    density: 320,
+    unitVolume: 0.002,
+    hardness: 0.4,
+    structuralStrength: 6,
+    thermalConductivity: 0.08,
+    friction: 0.78,
+    loadCapacity: 0,
+    moistureRetention: 0.25,
+    fertility: 0.15,
+    fuel: { category: 'kindling', energyMJ: 12.0, burnDurationSec: 55, ignitionDifficulty: 'easy' },
+    nutrition: null,
+    visual: { hex: '#8fa65a', roughness: 0.92, metalness: 0, atlasIndexTop: 16, atlasIndexSide: 16, atlasIndexBottom: 16 },
+    behavior: { solid: false, fluid: false, gravityAffected: true, harvestable: false, placeable: false, edible: false, drinkable: false, walkThrough: true, opaque: false },
+    harvest: null,
+    refinement: ['Twist into Cordage', 'Weave into Baskets'],
+    description: 'Tough stalks and riverside reeds harvested for rope, baskets, and tool bindings.',
+  }),
+  [MaterialId.CORDAGE]: def({
+    id: MaterialId.CORDAGE,
+    key: 'cordage',
+    name: 'Twisted Cordage',
+    category: 'constructed',
+    density: 460,
+    unitVolume: 0.0018,
+    hardness: 0.9,
+    structuralStrength: 22,
+    thermalConductivity: 0.09,
+    friction: 0.85,
+    loadCapacity: 0,
+    moistureRetention: 0.15,
+    fertility: 0,
+    fuel: null,
+    nutrition: null,
+    visual: { hex: '#b89f6b', roughness: 0.9, metalness: 0, atlasIndexTop: 18, atlasIndexSide: 18, atlasIndexBottom: 18 },
+    behavior: { solid: false, fluid: false, gravityAffected: true, harvestable: false, placeable: false, edible: false, drinkable: false, walkThrough: true, opaque: false },
+    harvest: null,
+    refinement: ['Bind Hafted Tools', 'Knot into Fishing Nets'],
+    description: 'Braided plant-fiber rope used for tool lashing, nets, and structural bindings.',
+  }),
+  [MaterialId.POTTERY_VESSEL]: def({
+    id: MaterialId.POTTERY_VESSEL,
+    key: 'pottery_vessel',
+    name: 'Fired Pottery Vessel',
+    category: 'constructed',
+    density: 1850,
+    unitVolume: 0.003,
+    hardness: 4.5,
+    structuralStrength: 46,
+    thermalConductivity: 1.2,
+    friction: 0.72,
+    loadCapacity: 0,
+    moistureRetention: 0.05,
+    fertility: 0,
+    fuel: null,
+    nutrition: null,
+    visual: { hex: '#b56c47', roughness: 0.68, metalness: 0.04, atlasIndexTop: 6, atlasIndexSide: 6, atlasIndexBottom: 6 },
+    behavior: { solid: false, fluid: false, gravityAffected: true, harvestable: false, placeable: false, edible: false, drinkable: false, walkThrough: true, opaque: false },
+    harvest: null,
+    refinement: ['Boil Stews & Soups', 'Long-Term Dry Grain Storage'],
+    description: 'Kiln- or hearth-fired ceramic pot enabling boiling recipes, water transport, and sealed food storage.',
+  }),
+  [MaterialId.RAW_FISH]: def({
+    id: MaterialId.RAW_FISH,
+    key: 'raw_fish',
+    name: 'Fresh Catch Fish',
+    category: 'biological',
+    density: 1020,
+    unitVolume: 0.001,
+    hardness: 0.4,
+    structuralStrength: 2,
+    thermalConductivity: 0.48,
+    friction: 0.35,
+    loadCapacity: 0,
+    moistureRetention: 0.78,
+    fertility: 0.35,
+    fuel: null,
+    nutrition: { calories: 330, protein: 36, carbs: 0, fat: 16, hydration: 8, quality: 0.74 },
+    visual: { hex: '#6c95ad', roughness: 0.42, metalness: 0.14, atlasIndexTop: 10, atlasIndexSide: 10, atlasIndexBottom: 10 },
+    behavior: { solid: false, fluid: false, gravityAffected: true, harvestable: false, placeable: false, edible: true, drinkable: false, walkThrough: true, opaque: false },
+    harvest: null,
+    refinement: ['Roast or Boil over Hearth', 'Smoke for Winter Stores'],
+    description: 'Fresh river or coastal fish rich in lean protein; spoils quickly if uncooked.',
+  }),
+  [MaterialId.COOKED_FISH]: def({
+    id: MaterialId.COOKED_FISH,
+    key: 'cooked_fish',
+    name: 'Roasted Fish',
+    category: 'biological',
+    density: 900,
+    unitVolume: 0.001,
+    hardness: 0.6,
+    structuralStrength: 2,
+    thermalConductivity: 0.4,
+    friction: 0.55,
+    loadCapacity: 0,
+    moistureRetention: 0.4,
+    fertility: 0.1,
+    fuel: null,
+    nutrition: { calories: 470, protein: 42, carbs: 2, fat: 18, hydration: 5, quality: 0.94 },
+    visual: { hex: '#c28b59', roughness: 0.72, metalness: 0.02, atlasIndexTop: 15, atlasIndexSide: 15, atlasIndexBottom: 15 },
+    behavior: { solid: false, fluid: false, gravityAffected: true, harvestable: false, placeable: false, edible: true, drinkable: false, walkThrough: true, opaque: false },
+    harvest: null,
+    refinement: ['Nourishing Hearth Fish Meal'],
+    description: 'Hearth-roasted fish providing clean protein and extended pantry life.',
+  }),
+  [MaterialId.PRESERVED_FOOD]: def({
+    id: MaterialId.PRESERVED_FOOD,
+    key: 'preserved_food',
+    name: 'Smoked & Preserved Rations',
+    category: 'biological',
+    density: 820,
+    unitVolume: 0.001,
+    hardness: 1.0,
+    structuralStrength: 4,
+    thermalConductivity: 0.25,
+    friction: 0.68,
+    loadCapacity: 0,
+    moistureRetention: 0.12,
+    fertility: 0.05,
+    fuel: null,
+    nutrition: { calories: 560, protein: 34, carbs: 52, fat: 18, hydration: 2, quality: 0.92 },
+    visual: { hex: '#7f4c2f', roughness: 0.85, metalness: 0, atlasIndexTop: 15, atlasIndexSide: 15, atlasIndexBottom: 15 },
+    behavior: { solid: false, fluid: false, gravityAffected: true, harvestable: false, placeable: false, edible: true, drinkable: false, walkThrough: true, opaque: false },
+    harvest: null,
+    refinement: ['Long-Duration Winter & Expedition Provisions'],
+    description: 'Smoked, dried, or fermented food stores engineered to survive across entire seasons.',
+  }),
+  [MaterialId.HERBS]: def({
+    id: MaterialId.HERBS,
+    key: 'herbs',
+    name: 'Culinary & Medicinal Herbs',
+    category: 'biological',
+    density: 380,
+    unitVolume: 0.0006,
+    hardness: 0.2,
+    structuralStrength: 1,
+    thermalConductivity: 0.3,
+    friction: 0.6,
+    loadCapacity: 0,
+    moistureRetention: 0.65,
+    fertility: 0.25,
+    fuel: null,
+    nutrition: { calories: 85, protein: 4, carbs: 14, fat: 1, hydration: 6, quality: 0.95 },
+    visual: { hex: '#4f8f54', roughness: 0.82, metalness: 0, atlasIndexTop: 16, atlasIndexSide: 16, atlasIndexBottom: 16 },
+    behavior: { solid: false, fluid: false, gravityAffected: true, harvestable: false, placeable: false, edible: true, drinkable: false, walkThrough: true, opaque: false },
+    harvest: null,
+    refinement: ['Season Stews & Broths', 'Brew Restorative Infusions'],
+    description: 'Aromatic leaves and blossoms cultivated for cooking recipes and restorative care.',
+  }),
+  [MaterialId.LEGUMES]: def({
+    id: MaterialId.LEGUMES,
+    key: 'legumes',
+    name: 'Cultivated Legumes',
+    category: 'biological',
+    density: 780,
+    unitVolume: 0.001,
+    hardness: 0.7,
+    structuralStrength: 2,
+    thermalConductivity: 0.24,
+    friction: 0.56,
+    loadCapacity: 0,
+    moistureRetention: 0.2,
+    fertility: 0.55,
+    fuel: null,
+    nutrition: { calories: 360, protein: 24, carbs: 56, fat: 3, hydration: 2, quality: 0.88 },
+    visual: { hex: '#8f6b47', roughness: 0.82, metalness: 0, atlasIndexTop: 14, atlasIndexSide: 14, atlasIndexBottom: 14 },
+    behavior: { solid: false, fluid: false, gravityAffected: true, harvestable: false, placeable: false, edible: true, drinkable: false, walkThrough: true, opaque: false },
+    harvest: null,
+    refinement: ['Simmer into Protein-Rich Porridge & Stew', 'Restore Nitrogen in Crop Rotation'],
+    description: 'Protein-rich beans, lentils, and peas that nourish households and replenish soil nitrogen.',
+  }),
+  [MaterialId.SALT]: def({
+    id: MaterialId.SALT,
+    key: 'salt',
+    name: 'Mineral Salt',
+    category: 'mineral',
+    density: 2160,
+    unitVolume: 0.001,
+    hardness: 2.5,
+    structuralStrength: 18,
+    thermalConductivity: 5.5,
+    friction: 0.65,
+    loadCapacity: 0,
+    moistureRetention: 0.05,
+    fertility: 0,
+    fuel: null,
+    nutrition: null,
+    visual: { hex: '#ecebe6', roughness: 0.45, metalness: 0.05, atlasIndexTop: 14, atlasIndexSide: 14, atlasIndexBottom: 14 },
+    behavior: { solid: false, fluid: false, gravityAffected: true, harvestable: false, placeable: false, edible: false, drinkable: false, walkThrough: true, opaque: false },
+    harvest: null,
+    refinement: ['Cure Meat & Fish', 'Season Hearth Recipes'],
+    description: 'Crystalline mineral salt prized for food curing, cooking recipes, and inter-clan trade.',
+  }),
+  [MaterialId.CLOTH]: def({
+    id: MaterialId.CLOTH,
+    key: 'cloth',
+    name: 'Woven Cloth',
+    category: 'constructed',
+    density: 360,
+    unitVolume: 0.0025,
+    hardness: 0.5,
+    structuralStrength: 16,
+    thermalConductivity: 0.045,
+    friction: 0.82,
+    loadCapacity: 0,
+    moistureRetention: 0.25,
+    fertility: 0,
+    fuel: null,
+    nutrition: null,
+    visual: { hex: '#d8ccb8', roughness: 0.92, metalness: 0, atlasIndexTop: 14, atlasIndexSide: 14, atlasIndexBottom: 14 },
+    behavior: { solid: false, fluid: false, gravityAffected: true, harvestable: false, placeable: false, edible: false, drinkable: false, walkThrough: true, opaque: false },
+    harvest: null,
+    refinement: ['Warm Garments, Bedding & Trade Textiles'],
+    description: 'Loom-woven wool or plant-fiber cloth providing insulation, comfort, and high trade value.',
+  }),
+  [MaterialId.WORKBENCH]: def({
+    id: MaterialId.WORKBENCH,
+    key: 'workbench',
+    name: 'Timber Workbench',
+    category: 'constructed',
+    density: 710,
+    unitVolume: 0.015,
+    hardness: 3.4,
+    structuralStrength: 70,
+    thermalConductivity: 0.14,
+    friction: 0.84,
+    loadCapacity: 3,
+    moistureRetention: 0.14,
+    fertility: 0,
+    fuel: null,
+    nutrition: null,
+    visual: { hex: '#8f653b', topHex: '#b38859', sideHex: '#6e4c2b', roughness: 0.78, metalness: 0.04, atlasIndexTop: 18, atlasIndexSide: 18, atlasIndexBottom: 18 },
+    behavior: { solid: true, fluid: false, gravityAffected: false, harvestable: true, placeable: true, edible: false, drinkable: false, walkThrough: false, opaque: true },
+    harvest: { dropMaterialId: MaterialId.WOOD, dropQty: 3, harvestTimeSec: 2.0, minStrength: 14, depleteToMaterialId: MaterialId.AIR },
+    refinement: ['Craft Precision Tools & Prototypes'],
+    description: 'Sturdy timber crafting bench enabling precision toolmaking, hafting, and prototype trials.',
+  }),
+  [MaterialId.KILN]: def({
+    id: MaterialId.KILN,
+    key: 'kiln',
+    name: 'Clay & Stone Kiln',
+    category: 'constructed',
+    density: 2150,
+    unitVolume: 0.02,
+    hardness: 5.2,
+    structuralStrength: 86,
+    thermalConductivity: 1.5,
+    friction: 0.86,
+    loadCapacity: 4,
+    moistureRetention: 0.04,
+    fertility: 0,
+    fuel: null,
+    nutrition: null,
+    visual: { hex: '#995c43', topHex: '#d46b2c', sideHex: '#7d5b49', roughness: 0.86, metalness: 0.05, atlasIndexTop: 6, atlasIndexSide: 5, atlasIndexBottom: 5 },
+    behavior: { solid: true, fluid: false, gravityAffected: false, harvestable: true, placeable: true, edible: false, drinkable: false, walkThrough: false, opaque: true },
+    harvest: { dropMaterialId: MaterialId.RAW_STONE, dropQty: 3, harvestTimeSec: 2.6, minStrength: 18, depleteToMaterialId: MaterialId.AIR },
+    refinement: ['Fire Ceramic Pottery, Charcoal & Early Smelting'],
+    description: 'Enclosed dome kiln capable of high-temperature pottery firing, baking, and mineral experiments.',
+  }),
 };
 
 export const ALL_MATERIALS: MaterialDef[] = Object.values(MATERIALS);
@@ -2087,6 +2364,26 @@ export function computeMaterialBaseValue(id: MaterialId): number {
     val = 4.8;
   } else if (id === MaterialId.RAW_STONE) {
     val = 4.2;
+  } else if (id === MaterialId.PLANT_FIBER) {
+    val = 2.0;
+  } else if (id === MaterialId.CORDAGE) {
+    val = 4.6;
+  } else if (id === MaterialId.POTTERY_VESSEL) {
+    val = 7.4;
+  } else if (id === MaterialId.RAW_FISH) {
+    val = 4.5;
+  } else if (id === MaterialId.COOKED_FISH) {
+    val = 6.2;
+  } else if (id === MaterialId.PRESERVED_FOOD) {
+    val = 7.8;
+  } else if (id === MaterialId.HERBS) {
+    val = 4.4;
+  } else if (id === MaterialId.LEGUMES) {
+    val = 4.6;
+  } else if (id === MaterialId.SALT) {
+    val = 6.5;
+  } else if (id === MaterialId.CLOTH) {
+    val = 8.2;
   }
   return Number(Math.max(1, val).toFixed(2));
 }
@@ -2131,24 +2428,34 @@ export function getFoodShelfLifeDays(id: MaterialId): number | null {
   switch (id) {
     case MaterialId.RAW_MEAT:
       return 3.5;
+    case MaterialId.RAW_FISH:
+      return 2.5;
     case MaterialId.MILK:
       return 3.0;
     case MaterialId.BERRIES:
       return 5.0;
     case MaterialId.FRUIT:
       return 6.5;
+    case MaterialId.HERBS:
+      return 7.5;
     case MaterialId.EGGS:
       return 8.0;
     case MaterialId.COOKED_MEAT:
       return 9.5;
+    case MaterialId.COOKED_FISH:
+      return 9.0;
     case MaterialId.COOKED_MEAL:
       return 10.0;
     case MaterialId.VEGETABLES:
       return 14.0;
     case MaterialId.HARVESTED_CROP:
       return 18.0;
+    case MaterialId.LEGUMES:
+      return 36.0;
     case MaterialId.GRAIN:
       return 42.0;
+    case MaterialId.PRESERVED_FOOD:
+      return 64.0;
     default:
       return null;
   }

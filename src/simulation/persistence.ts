@@ -16,6 +16,8 @@ import type { SerializedKnowledgeState } from './knowledge';
 import type { SerializedFaunaState } from './fauna';
 import type { SerializedAgricultureState } from './agriculture';
 import type { SerializedFireState } from './fire';
+import type { SerializedCraftingState } from './crafting';
+import type { SerializedCultureState } from './culture';
 
 import type { QualityPresetId } from './performanceManager';
 import type { SimulationQualityMode } from './simulationTiers';
@@ -23,7 +25,7 @@ import type { SerializedSchedulerState } from './scheduler';
 import type { EarthClanAnchor } from '../planetary/clanGeography';
 import { type FellingTreeState, getResourceDecaySec } from './forestry';
 
-export const SAVE_SCHEMA_VERSION = 6;
+export const SAVE_SCHEMA_VERSION = 7;
 export type WorldFormat = 'legacy_single_valley' | 'six_clans_12' | 'planetary_earth_moon';
 const DB_NAME = 'MicroverseMK2_Genesis_DB';
 const DB_VERSION = 1;
@@ -117,6 +119,9 @@ export interface WorldSaveData {
     queuedSimTimeSec: number;
     processedSimTimeSec: number;
   };
+  /** v7 Physical tools, workstations, production chains & emergent clan cultures */
+  crafting?: SerializedCraftingState;
+  culture?: SerializedCultureState;
 }
 
 export interface SaveSlotSummary {
@@ -257,6 +262,8 @@ export function migrateSaveData(raw: any): WorldSaveData | null {
             processedSimTimeSec: Math.max(0, Number(raw.timeFlow.processedSimTimeSec ?? 0)),
           }
         : undefined,
+    crafting: raw.crafting ?? undefined,
+    culture: raw.culture ?? undefined,
   };
   return migrated;
 }

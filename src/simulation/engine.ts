@@ -65,11 +65,13 @@ import {
   TRADABLE_MATERIALS,
   WEALTH_CLASS_THRESHOLDS,
 } from './economy';
-import { WishCouncilSystem } from './wishes';
+import { WishCouncilSystem, type InterventionExecutionHandlers } from './wishes';
 import { KnowledgeSystem } from './knowledge';
 import { FaunaSystem } from './fauna';
 import { AgricultureSystem } from './agriculture';
 import { FireSystem } from './fire';
+import { CraftingAndToolsSystem } from './crafting';
+import { CultureSystem } from './culture';
 import { computeClanActivitySummary } from './inhabitants';
 import {
   AdaptivePerformanceManager,
@@ -211,6 +213,8 @@ export class SimulationEngine {
   public fauna: FaunaSystem;
   public agriculture: AgricultureSystem;
   public fire: FireSystem;
+  public crafting: CraftingAndToolsSystem;
+  public culture: CultureSystem;
 
   // Adaptive Simulation Performance Architecture (Event-Driven Scheduler, Spatial Index, Shared Cache, 3 Detail Tiers)
   public scheduler: EventDrivenScheduler;
@@ -288,6 +292,8 @@ export class SimulationEngine {
     this.fauna = new FaunaSystem(seed);
     this.agriculture = new AgricultureSystem(seed);
     this.fire = new FireSystem(seed);
+    this.crafting = new CraftingAndToolsSystem(seed);
+    this.culture = new CultureSystem();
     this.scheduler = new EventDrivenScheduler();
     this.spatialIndex = new HierarchicalSpatialIndex();
     this.cache = new SharedSimulationCache();
@@ -355,6 +361,8 @@ export class SimulationEngine {
     this.fauna = new FaunaSystem(this.world.seed);
     this.agriculture = new AgricultureSystem(this.world.seed);
     this.fire = new FireSystem(this.world.seed);
+    this.crafting = new CraftingAndToolsSystem(this.world.seed);
+    this.culture = new CultureSystem();
     this.scheduler = new EventDrivenScheduler();
     this.spatialIndex = new HierarchicalSpatialIndex();
     this.cache = new SharedSimulationCache();
@@ -370,8 +378,9 @@ export class SimulationEngine {
     const foundingClans = this.society.initializeSixFoundingClans(pairGroups, 1, this.history);
     // Initialize modest baseline survival knowledge (NO founder starts with fire-making, cooking, or domestication)
     this.knowledge.initializeFounders(this.inhabitants);
-    // Populate biome-appropriate wild fauna ecosystem around each founding land
+    // Populate biome-appropriate wild fauna & aquatic fish ecosystem around each founding land
     this.fauna.initializeWildEcosystem(regions);
+    this.fauna.initializeAquaticEcosystem(regions, this.world);
 
     // Attach real Earth geographic anchor metadata strictly for observer/diagnostics display
     for (let i = 0; i < foundingClans.length; i++) {
@@ -487,6 +496,19 @@ export class SimulationEngine {
       households: this.society.households,
       stockpiles: this.stockpiles,
       housing: this.housing,
+      dayCount: this.dayCount,
+    });
+
+    // Initial emergent clan culture profiles
+    this.culture.updateCultures({
+      clans: this.society.clans,
+      inhabitants: this.inhabitants,
+      housing: this.housing,
+      knowledge: this.knowledge,
+      fire: this.fire,
+      fauna: this.fauna,
+      agriculture: this.agriculture,
+      crafting: this.crafting,
       dayCount: this.dayCount,
     });
 
@@ -657,9 +679,20 @@ export class SimulationEngine {
           fire: this.fire,
           fauna: this.fauna,
           agriculture: this.agriculture,
+          crafting: this.crafting,
           history: this.history,
         });
       }
+    }
+
+    // Drain any queued causal Wish Council interventions deterministically
+    if (this.wishes.interventions.some((iv) => iv.status === 'queued')) {
+      this.wishes.processInterventionQueue(
+        this.dayCount,
+        this.tick,
+        this.makeInterventionHandlers(),
+        this.history
+      );
     }
 
     // Step cellular water simulation every 2 ticks
@@ -831,7 +864,20 @@ export class SimulationEngine {
       history: this.history,
     });
 
-    // 7. Fire, Controlled Hearths, Fuel Burn, Natural Wildfires & Thermal Comfort
+    // 7. Physical Tools, Workstations & Conserved Intermediate Production Chains
+    this.crafting.stepCrafting({
+      dtDays,
+      dayCount: this.dayCount,
+      tick: this.tick,
+      clans: this.society.clans,
+      households: this.society.households,
+      stockpiles: this.stockpiles,
+      inhabitants: this.inhabitants,
+      knowledge: this.knowledge,
+      history: this.history,
+    });
+
+    // 8. Fire, Controlled Hearths, Fuel Burn, Natural Wildfires & Thermal Comfort
     const dtSimSec = dtDays * HOURS_PER_DAY / (HOURS_PER_WEEK / REAL_SECONDS_PER_WEEK_AT_1X);
     this.fire.stepFire({
       dtSimSec,
@@ -843,11 +889,23 @@ export class SimulationEngine {
       stockpiles: this.stockpiles,
       inhabitants: this.inhabitants,
       knowledge: this.knowledge,
+      crafting: this.crafting,
       history: this.history,
     });
 
-    // 8. Inter-Clan Knowledge Exchange after Organic Contact
+    // 9. Inter-Clan Knowledge Exchange & Emergent Clan Culture Derivation
     this.knowledge.stepInterClanExchange(this.society.clans, this.inhabitants);
+    this.culture.updateCultures({
+      clans: this.society.clans,
+      inhabitants: this.inhabitants,
+      housing: this.housing,
+      knowledge: this.knowledge,
+      fire: this.fire,
+      fauna: this.fauna,
+      agriculture: this.agriculture,
+      crafting: this.crafting,
+      dayCount: this.dayCount,
+    });
 
     // 9. Synchronize spatial index & scheduler with any macro births/deaths/constructions
     this.spatialIndex.rebuild(this.inhabitants, this.world.dynamicObjects, this.housing.properties);
@@ -954,6 +1012,7 @@ export class SimulationEngine {
       fauna: this.fauna,
       agriculture: this.agriculture,
       wishes: this.wishes,
+      crafting: this.crafting,
       scheduler: this.scheduler,
       spatialIndex: this.spatialIndex,
       cache: this.cache,
@@ -999,15 +1058,148 @@ export class SimulationEngine {
   }
 
   /**
+   * Builds causal intervention handlers linking approved Wish Council decisions to real world state.
+   */
+  private makeInterventionHandlers(): InterventionExecutionHandlers {
+    return {
+      deliverCarePackage: (clanId, items) => this.deliverCarePackage(clanId, items),
+      grantPhysicalTool: (clanId, toolType, wishId) => {
+        const clan = this.society.getClan(clanId);
+        const sp = this.stockpiles.find((s) => s.clanId === clanId);
+        if (!clan || !sp) {
+          return { ok: false, summary: 'Target clan or stockpile unavailable.' };
+        }
+        const tool = this.crafting.craftTool({
+          type: toolType,
+          clan,
+          crafter: null,
+          sourceInv: sp.inventory,
+          knowledge: this.knowledge,
+          day: this.dayCount,
+          tick: this.tick,
+          bypassPrerequisites: true,
+          fromWishId: wishId,
+          history: this.history,
+        });
+        if (!tool) return { ok: false, summary: `Could not craft physical ${toolType}.` };
+        return {
+          ok: true,
+          summary: `Delivered physical ${tool.name} (quality ${Math.round(tool.quality * 100)}%, durability ${tool.maxDurability}) to ${clan.name}.`,
+        };
+      },
+      triggerRainWeather: (clanId, moistureBoost, durationDays) => {
+        const clan = this.society.getClan(clanId);
+        if (!clan) return { ok: false, summary: 'Clan not found.' };
+        const res = this.agriculture.applyRainBoost(clan, moistureBoost, durationDays, this.dayCount);
+        // Localized rain also extinguishes any nearby wildfires within 35m of clan center
+        let extinguished = 0;
+        for (const f of [...this.fire.fires]) {
+          if (f.kind === 'wildfire' && Math.hypot(f.x - clan.territoryCenter.x, f.z - clan.territoryCenter.z) <= 35) {
+            if (this.fire.extinguishFire(f.id)) extinguished++;
+          }
+        }
+        return {
+          ok: true,
+          summary: `Localized ${durationDays}-day rain fell on ${clan.name} (${res.plotsMoistened} plot(s) moistened${
+            extinguished > 0 ? `, ${extinguished} wildfire(s) doused` : ''
+          }).`,
+        };
+      },
+      enrichClanSoil: (clanId, fertilityBoost) => {
+        const clan = this.society.getClan(clanId);
+        if (!clan) return { ok: false, summary: 'Clan not found.' };
+        const res = this.agriculture.enrichSoilArea(clan.id, fertilityBoost);
+        return {
+          ok: true,
+          summary: `Enriched soil fertility (+${Math.round(fertilityBoost * 100)}%) across ${res.plotsEnriched} plot(s) in ${clan.name}.`,
+        };
+      },
+      introduceAnimalPair: (clanId, species) => {
+        const clan = this.society.getClan(clanId);
+        if (!clan) return { ok: false, summary: 'Clan not found.' };
+        const hh = this.society.households.find((h) => h.clanId === clan.id) ?? null;
+        const regionIndex = Math.max(0, this.society.clans.findIndex((c) => c.id === clan.id));
+        const res = this.fauna.introduceBreedingPair({
+          clan,
+          household: hh,
+          regionIndex,
+          species,
+          day: this.dayCount,
+          tick: this.tick,
+          history: this.history,
+        });
+        return { ok: res.ok, summary: res.message };
+      },
+      stockFishNearClan: (clanId, count) => {
+        const clan = this.society.getClan(clanId);
+        if (!clan) return { ok: false, summary: 'Clan not found.' };
+        const res = this.fauna.stockFishShoalNear(clan, count);
+        return {
+          ok: res.ok,
+          summary: res.ok
+            ? `Stocked +${res.added} fish into ${res.shoalName} near ${clan.name}.`
+            : `No fish shoal available to restock near ${clan.name}.`,
+        };
+      },
+      grantTreasuryFunds: (clanId, amount, _reason) => {
+        const clan = this.society.getClan(clanId);
+        const hh = this.society.households.find((h) => h.clanId === clanId);
+        if (!clan || !hh) return { ok: false, summary: 'Clan household not found.' };
+        const granted = this.economy.grantTreasuryFunds(hh, amount);
+        return {
+          ok: granted > 0,
+          summary: `Credited +${granted.toFixed(1)} ${CURRENCY_SYMBOL} to ${hh.name} (money supply reconciled).`,
+        };
+      },
+      grantKnowledgeInsight: (clanId, knowledgeId) => {
+        const members = this.inhabitants.filter(
+          (a) => a.alive && a.clanId === clanId && (a.lifeStage === 'adult' || a.lifeStage === 'adolescent')
+        );
+        if (members.length === 0) return { ok: false, summary: 'No active adult researchers in clan.' };
+        for (const m of members) {
+          this.knowledge.addInsight(m.id, knowledgeId, 0.35);
+        }
+        return {
+          ok: true,
+          summary: `Granted +35% practical study insight on "${knowledgeId.replace(/_/g, ' ')}" to ${members.length} clan member(s).`,
+        };
+      },
+    };
+  }
+
+  /**
    * Player responds to a Weekly Wish Council item: 'accepted' | 'declined' | 'ignored'.
    */
   public respondToWish(wishId: string, decision: 'accepted' | 'declined' | 'ignored') {
+    const handlers = this.makeInterventionHandlers();
     return this.wishes.respondToWish({
       wishId,
       decision,
       dayCount: this.dayCount,
       tick: this.tick,
-      deliverCarePackage: (clanId, items) => this.deliverCarePackage(clanId, items),
+      deliverCarePackage: handlers.deliverCarePackage,
+      handlers,
+      history: this.history,
+    });
+  }
+
+  /**
+   * Player bulk-responds to all pending Weekly Wish Council items (Accept All / Decline All).
+   */
+  public respondToAllPendingWishes(
+    decision: 'accepted' | 'declined',
+    includeExtraordinary = true,
+    weekFilter: number | 'all' = 'all'
+  ) {
+    const handlers = this.makeInterventionHandlers();
+    return this.wishes.respondToAllPendingWishes({
+      decision,
+      includeExtraordinary,
+      weekFilter,
+      dayCount: this.dayCount,
+      tick: this.tick,
+      deliverCarePackage: handlers.deliverCarePackage,
+      handlers,
       history: this.history,
     });
   }
@@ -1358,6 +1550,38 @@ export class SimulationEngine {
       fauna: this.fauna.getSummary(this.society.clans),
       agriculture: this.agriculture.getSummary(this.society.clans),
       fire: this.fire.getSummary(this.society.clans),
+      crafting: this.crafting.getSummary(this.society.clans),
+      culture: this.culture.getSummary(),
+      clanIntelligence: this.society.clans.map((clan) => {
+        const sp = this.stockpiles.find((s) => s.clanId === clan.id) ?? null;
+        return {
+          clanId: clan.id,
+          clanName: clan.name,
+          culture: this.culture.getProfile(clan.id),
+          priorityExplanations: this.culture.generateClanPriorityExplanations({
+            clan,
+            inhabitants: this.inhabitants,
+            households: this.society.households,
+            stockpile: sp,
+            housing: this.housing,
+            knowledge: this.knowledge,
+            fire: this.fire,
+            fauna: this.fauna,
+            agriculture: this.agriculture,
+            crafting: this.crafting,
+            season: this.getSeason(),
+          }),
+          tools: this.crafting.getClanTools(clan.id, true),
+          workstations: this.crafting.getClanWorkstations(clan.id),
+          recipes: this.fire.getClanRecipes(clan.id),
+          prototypes: this.knowledge.prototypes.filter((p) => p.clanId === clan.id),
+          fishShoals: this.fauna.getShoalsNear(clan.territoryCenter.x, clan.territoryCenter.z, 40),
+          recentInterventions: this.wishes.interventions
+            .filter((iv) => iv.clanId === clan.id)
+            .slice(-8)
+            .reverse(),
+        };
+      }),
       worldRecords: {
         oldestLiving: oldestLiving ? { name: oldestLiving.name, ageYears: Number(oldestLiving.ageYears.toFixed(1)) } : null,
         mostDescendants: mostDescendants ? { name: mostDescendants.name, childrenCount: mostDescendants.childrenIds.length } : null,
@@ -1412,6 +1636,8 @@ export class SimulationEngine {
       fauna: this.fauna.exportState(),
       agriculture: this.agriculture.exportState(),
       fire: this.fire.exportState(),
+      crafting: this.crafting.exportState(),
+      culture: this.culture.exportState(),
       scheduler: this.scheduler.exportState(),
       timeFlow: {
         wallClockDelaySec: this.perf.wallClockDelaySec,
@@ -1553,14 +1779,37 @@ export class SimulationEngine {
     else this.knowledge.initializeFounders(this.inhabitants);
 
     this.fauna = new FaunaSystem(data.worldSeed);
-    if (data.fauna) this.fauna.importState(data.fauna);
-    else this.fauna.initializeWildEcosystem(this.world.foundingRegions);
+    if (data.fauna) {
+      this.fauna.importState(data.fauna, this.world.foundingRegions, this.world);
+    } else {
+      this.fauna.initializeWildEcosystem(this.world.foundingRegions);
+      this.fauna.initializeAquaticEcosystem(this.world.foundingRegions, this.world);
+    }
 
     this.agriculture = new AgricultureSystem(data.worldSeed);
     this.agriculture.importState(data.agriculture);
 
     this.fire = new FireSystem(data.worldSeed);
     this.fire.importState(data.fire);
+
+    this.crafting = new CraftingAndToolsSystem(data.worldSeed);
+    this.crafting.importState(data.crafting);
+
+    this.culture = new CultureSystem();
+    this.culture.importState(data.culture);
+    if (this.culture.profiles.size === 0) {
+      this.culture.updateCultures({
+        clans: this.society.clans,
+        inhabitants: this.inhabitants,
+        housing: this.housing,
+        knowledge: this.knowledge,
+        fire: this.fire,
+        fauna: this.fauna,
+        agriculture: this.agriculture,
+        crafting: this.crafting,
+        dayCount: this.dayCount,
+      });
+    }
 
     // Restore deterministic scheduler and rebuild transient spatial index & caches cleanly on load
     this.scheduler = new EventDrivenScheduler();
@@ -2178,11 +2427,11 @@ export class SimulationEngine {
       detail: `Wild fauna=${faunaSummary.totalWild}, livestock=${faunaSummary.totalLivestock}, hearths=${this.fire.hearths.length}`,
     });
 
-    // 27. Save Schema v6 & Wish Council Readiness
+    // 27. Save Schema v7 & Wish Council Readiness
     const wishSummary = this.wishes.getSummary();
     results.push({
-      name: 'Save Schema v6 & Six-Clan Weekly Wish Council Ready',
-      passed: SAVE_SCHEMA_VERSION === 6 && this.society.clans.length === 6,
+      name: 'Save Schema v7 & Six-Clan Weekly Wish Council Ready',
+      passed: SAVE_SCHEMA_VERSION === 7 && this.society.clans.length === 6,
       detail: `Schema v${SAVE_SCHEMA_VERSION}, ${this.society.clans.length} clans, ${wishSummary.totalCouncils} weekly council(s) logged`,
     });
 

@@ -1,15 +1,13 @@
 /**
- * Natural Fire, Controlled Hearths, Fuel Combustion, Cooking & Fire Safety System (Part I).
+ * Natural Fire, Controlled Hearths, Fuel Combustion, Cooking Recipes & Fire Safety System (Phase C + I).
  *
  * - Natural fire: localized lightning/dry-spell ignition on flammable vegetation/wood ONLY;
  *   spreads locally to adjacent flammable blocks and is strictly blocked by stone, brick,
  *   water, sand, soil, and clay.
  * - Controlled hearths: built from real RAW_STONE + fuel, burn real finite fuel using
  *   MaterialDef.fuel (BRANCHES, FIREWOOD, WOOD, CHARCOAL, COAL), radiate warmth, enable
- *   cooking (RAW_MEAT/VEGETABLES/GRAIN -> COOKED_MEAT/COOKED_MEAL), and produce ASH.
- * - Hazards: uncontained/wild fire causes burn/smoke injury if humans stand inside active fire,
- *   consumes flammable blocks, and can be extinguished by water or knowledgeable clans.
- * - Bounded & persistent: localized active fire list persisted across save/load.
+ *   real multi-method cooking recipes (roasting, boiling with clay pot, baking, drying/smoking,
+ *   fermenting) with recipe discovery provenance, and produce ASH.
  */
 
 import { MaterialId, getFuelProfile, isFlammableVoxelMaterial } from './materials';
@@ -25,7 +23,147 @@ import type { Clan, Household } from './society';
 import type { Inhabitant } from './inhabitants';
 import { dayToSeason, type HistoryLog } from './history';
 import type { KnowledgeSystem } from './knowledge';
+import type { CraftingAndToolsSystem } from './crafting';
 import { createPRNG, hashSeedString } from './noise';
+
+export type CookingMethod = 'roasting' | 'boiling' | 'baking' | 'smoking_drying' | 'fermenting';
+
+export interface CookingRecipeDef {
+  id: string;
+  name: string;
+  method: CookingMethod;
+  ingredients: Array<{ materialId: MaterialId; quantity: number }>;
+  outputMaterialId: MaterialId;
+  outputQty: number;
+  requiresPot?: boolean;
+  requiresPreservationKnowledge?: boolean;
+  description: string;
+}
+
+export const COOKING_RECIPES: CookingRecipeDef[] = [
+  {
+    id: 'herb_fish_stew',
+    name: 'Herbed River Fish Stew',
+    method: 'boiling',
+    ingredients: [
+      { materialId: MaterialId.RAW_FISH, quantity: 1 },
+      { materialId: MaterialId.HERBS, quantity: 1 },
+    ],
+    outputMaterialId: MaterialId.COOKED_MEAL,
+    outputQty: 2,
+    requiresPot: true,
+    description: 'Simmered in a fired pottery vessel with fragrant herbs for high protein and warmth.',
+  },
+  {
+    id: 'legume_grain_potage',
+    name: 'Hearty Legume & Grain Potage',
+    method: 'boiling',
+    ingredients: [
+      { materialId: MaterialId.LEGUMES, quantity: 1 },
+      { materialId: MaterialId.GRAIN, quantity: 1 },
+    ],
+    outputMaterialId: MaterialId.COOKED_MEAL,
+    outputQty: 2,
+    requiresPot: true,
+    description: 'Slow-boiled complete protein porridge sustaining families through long workdays.',
+  },
+  {
+    id: 'smoked_winter_rations',
+    name: 'Smoked & Dried Trail Rations',
+    method: 'smoking_drying',
+    ingredients: [
+      { materialId: MaterialId.RAW_MEAT, quantity: 1 },
+      { materialId: MaterialId.VEGETABLES, quantity: 1 },
+    ],
+    outputMaterialId: MaterialId.PRESERVED_FOOD,
+    outputQty: 2,
+    requiresPreservationKnowledge: true,
+    description: 'Slow-smoked over hearth embers for a 64-day winter shelf life.',
+  },
+  {
+    id: 'fermented_berry_grain',
+    name: 'Fermented Fruit & Grain Mash',
+    method: 'fermenting',
+    ingredients: [
+      { materialId: MaterialId.FRUIT, quantity: 1 },
+      { materialId: MaterialId.GRAIN, quantity: 1 },
+    ],
+    outputMaterialId: MaterialId.PRESERVED_FOOD,
+    outputQty: 2,
+    requiresPot: true,
+    requiresPreservationKnowledge: true,
+    description: 'Cultured in ceramic jars to preserve autumn harvests deep into winter.',
+  },
+  {
+    id: 'baked_hearth_flatbread',
+    name: 'Hearth-Baked Grain & Egg Loaf',
+    method: 'baking',
+    ingredients: [
+      { materialId: MaterialId.GRAIN, quantity: 1 },
+      { materialId: MaterialId.EGGS, quantity: 1 },
+    ],
+    outputMaterialId: MaterialId.COOKED_MEAL,
+    outputQty: 2,
+    description: 'Baked on hot hearth stones into a calorie-rich staple bread.',
+  },
+  {
+    id: 'roasted_fish',
+    name: 'Ember-Roasted Catch',
+    method: 'roasting',
+    ingredients: [{ materialId: MaterialId.RAW_FISH, quantity: 1 }],
+    outputMaterialId: MaterialId.COOKED_FISH,
+    outputQty: 1,
+    description: 'Fresh fish skewered and roasted cleanly over glowing coals.',
+  },
+  {
+    id: 'roasted_meat',
+    name: 'Hearth-Roasted Meat',
+    method: 'roasting',
+    ingredients: [{ materialId: MaterialId.RAW_MEAT, quantity: 1 }],
+    outputMaterialId: MaterialId.COOKED_MEAT,
+    outputQty: 1,
+    description: 'Spit-roasted meat yielding superior calories and extended shelf life.',
+  },
+  {
+    id: 'vegetable_hearth_roast',
+    name: 'Roasted Root & Vegetable Medley',
+    method: 'roasting',
+    ingredients: [{ materialId: MaterialId.VEGETABLES, quantity: 1 }],
+    outputMaterialId: MaterialId.COOKED_MEAL,
+    outputQty: 1,
+    description: 'Char-roasted garden vegetables softening fibers for richer nutrition.',
+  },
+  {
+    id: 'legume_roast',
+    name: 'Toasted Legume Cakes',
+    method: 'baking',
+    ingredients: [{ materialId: MaterialId.LEGUMES, quantity: 1 }],
+    outputMaterialId: MaterialId.COOKED_MEAL,
+    outputQty: 1,
+    description: 'Toasted beans and lentils ground and pressed on heated hearth stones.',
+  },
+  {
+    id: 'grain_gruel',
+    name: 'Toasted Hearth Grain',
+    method: 'baking',
+    ingredients: [{ materialId: MaterialId.GRAIN, quantity: 1 }],
+    outputMaterialId: MaterialId.COOKED_MEAL,
+    outputQty: 1,
+    description: 'Simple parched cereal grain cooked over embers.',
+  },
+];
+
+export interface DiscoveredRecipe {
+  recipeId: string;
+  name: string;
+  method: CookingMethod;
+  clanId: string;
+  discovererId: string | null;
+  discovererName: string;
+  discoveredDay: number;
+  timesCooked: number;
+  ingredientsSummary: string;
+}
 
 export interface ActiveFire {
   id: string;
@@ -55,12 +193,14 @@ export interface FireStats {
   blocksBurned: number;
   fuelUnitsBurned: number;
   mealsCooked: number;
+  recipesDiscovered?: number;
   ashProduced: number;
   burnIncidents: number;
 }
 
 export interface SerializedFireState {
   fires: ActiveFire[];
+  discoveredRecipes?: DiscoveredRecipe[];
   stats: FireStats;
   nextFireSeq: number;
   lastWildfireCheckDay: number;
@@ -78,6 +218,7 @@ const FUEL_PRIORITY: MaterialId[] = [
 
 export class FireSystem {
   public fires: ActiveFire[] = [];
+  public discoveredRecipes: DiscoveredRecipe[] = [];
   public stats: FireStats = {
     wildfiresIgnited: 0,
     hearthsBuilt: 0,
@@ -85,6 +226,7 @@ export class FireSystem {
     blocksBurned: 0,
     fuelUnitsBurned: 0,
     mealsCooked: 0,
+    recipesDiscovered: 0,
     ashProduced: 0,
     burnIncidents: 0,
   };
@@ -106,6 +248,10 @@ export class FireSystem {
 
   public get hearths(): ActiveFire[] {
     return this.fires.filter((f) => f.kind === 'hearth');
+  }
+
+  public getClanRecipes(clanId: string): DiscoveredRecipe[] {
+    return this.discoveredRecipes.filter((r) => r.clanId === clanId);
   }
 
   /**
@@ -139,7 +285,6 @@ export class FireSystem {
     removeItemFromInventory(sourceInv, MaterialId.RAW_STONE, 2);
     removeItemFromInventory(sourceInv, fuelMat, 1);
 
-    // Place visible HEARTH_STONE block in world
     world.setVoxel(ix, iy, iz, MaterialId.HEARTH_STONE, true, 0);
 
     const hearth: ActiveFire = {
@@ -227,7 +372,6 @@ export class FireSystem {
     return fire;
   }
 
-  /** Extinguishes a specific fire cleanly (e.g., firefighting with water or rain). */
   public extinguishFire(fireId: string): boolean {
     const idx = this.fires.findIndex((f) => f.id === fireId);
     if (idx < 0) return false;
@@ -242,7 +386,6 @@ export class FireSystem {
     return true;
   }
 
-  /** Refuels a controlled hearth by consuming 1 real fuel unit from inventory. */
   public refuelHearth(hearth: ActiveFire, sourceInv: Inventory): boolean {
     const fuelMat = FUEL_PRIORITY.find((m) => getItemCount(sourceInv, m) >= 1);
     if (!fuelMat) return false;
@@ -258,69 +401,101 @@ export class FireSystem {
   }
 
   /**
-   * Cooks real raw food over a lit hearth into COOKED_MEAT or COOKED_MEAL (conserving units).
+   * Cooks real raw food over a lit hearth using multi-method recipes (roasting, boiling, baking,
+   * smoking/drying, fermenting), discovering and recording clan recipes with real provenance.
    */
   public cookAtHearth(params: {
     hearth: ActiveFire;
     sourceInv: Inventory;
     day: number;
     tick: number;
+    cookAgent?: Inhabitant | null;
+    hasPottery?: boolean;
+    knowsPreservation?: boolean;
     history?: HistoryLog;
   }): MaterialId | null {
-    const { hearth, sourceInv, day, tick, history } = params;
+    const {
+      hearth,
+      sourceInv,
+      day,
+      tick,
+      cookAgent = null,
+      hasPottery = false,
+      knowsPreservation = false,
+      history,
+    } = params;
     if (hearth.fuelBurnSecRemaining <= 5) return null;
 
-    if (getItemCount(sourceInv, MaterialId.RAW_MEAT) >= 1) {
-      removeItemFromInventory(sourceInv, MaterialId.RAW_MEAT, 1);
-      addItemToInventory(sourceInv, MaterialId.COOKED_MEAT, 1, 1.0);
-      hearth.mealsCookedHere++;
-      this.stats.mealsCooked++;
-      if (this.stats.mealsCooked === 1) {
-        history?.record({
-          tick,
-          day,
-          category: 'fire',
-          title: 'First Hearth-Cooked Meal',
-          description: 'Food was safely roasted over a controlled hearth, increasing nutrition and shelf life.',
-          clanId: hearth.clanId ?? undefined,
-          location: { x: hearth.x, y: hearth.y, z: hearth.z },
-          landmark: true,
-        });
-      }
-      return MaterialId.COOKED_MEAT;
-    }
+    const potAvailable = hasPottery || getItemCount(sourceInv, MaterialId.POTTERY_VESSEL) >= 1;
 
-    if (
-      getItemCount(sourceInv, MaterialId.VEGETABLES) >= 1 ||
-      getItemCount(sourceInv, MaterialId.GRAIN) >= 1
-    ) {
-      const mat =
-        getItemCount(sourceInv, MaterialId.VEGETABLES) >= 1
-          ? MaterialId.VEGETABLES
-          : MaterialId.GRAIN;
-      removeItemFromInventory(sourceInv, mat, 1);
-      addItemToInventory(sourceInv, MaterialId.COOKED_MEAL, 1, 1.0);
+    for (const recipe of COOKING_RECIPES) {
+      if (recipe.requiresPot && !potAvailable) continue;
+      if (recipe.requiresPreservationKnowledge && !knowsPreservation) continue;
+      const canMake = recipe.ingredients.every((ing) => getItemCount(sourceInv, ing.materialId) >= ing.quantity);
+      if (!canMake) continue;
+
+      // Consume real ingredients & hearth burn time
+      for (const ing of recipe.ingredients) {
+        removeItemFromInventory(sourceInv, ing.materialId, ing.quantity);
+      }
+      hearth.fuelBurnSecRemaining = Math.max(0, hearth.fuelBurnSecRemaining - 6);
+      addItemToInventory(sourceInv, recipe.outputMaterialId, recipe.outputQty, 1.0);
       hearth.mealsCookedHere++;
       this.stats.mealsCooked++;
+
+      // Record or increment discovered recipe for this clan
+      if (hearth.clanId) {
+        let rec = this.discoveredRecipes.find(
+          (r) => r.clanId === hearth.clanId && r.recipeId === recipe.id
+        );
+        if (!rec) {
+          rec = {
+            recipeId: recipe.id,
+            name: recipe.name,
+            method: recipe.method,
+            clanId: hearth.clanId,
+            discovererId: cookAgent?.id ?? null,
+            discovererName: cookAgent?.name ?? 'Clan Hearth Cook',
+            discoveredDay: day,
+            timesCooked: 1,
+            ingredientsSummary: recipe.ingredients.map((i) => `${i.quantity}x ${MaterialId[i.materialId]}`).join(' + '),
+          };
+          this.discoveredRecipes.push(rec);
+          this.stats.recipesDiscovered = (this.stats.recipesDiscovered ?? 0) + 1;
+          history?.record({
+            tick,
+            day,
+            category: 'fire',
+            title: `Culinary Recipe Discovered: ${recipe.name}`,
+            description: `${rec.discovererName} pioneered ${recipe.name} (${recipe.method}) over a controlled hearth.`,
+            involvedAgentIds: cookAgent ? [cookAgent.id] : [],
+            clanId: hearth.clanId,
+            location: { x: hearth.x, y: hearth.y, z: hearth.z },
+            landmark: this.discoveredRecipes.length <= 4,
+          });
+        } else {
+          rec.timesCooked++;
+        }
+      }
+
       if (this.stats.mealsCooked === 1) {
         history?.record({
           tick,
           day,
           category: 'fire',
           title: 'First Hearth-Cooked Meal',
-          description: 'Harvested crops were cooked over a controlled hearth into a nourishing warm meal.',
+          description: `Prepared ${recipe.name} over a controlled hearth, increasing nutrition and shelf life.`,
           clanId: hearth.clanId ?? undefined,
           location: { x: hearth.x, y: hearth.y, z: hearth.z },
           landmark: true,
         });
       }
-      return MaterialId.COOKED_MEAL;
+      return recipe.outputMaterialId;
     }
 
     return null;
   }
 
-  /** Returns true if position (x, z) receives warmth from any active lit hearth within 14m. */
   public isWarmAt(x: number, z: number): boolean {
     for (const f of this.fires) {
       if (f.kind === 'hearth' && f.fuelBurnSecRemaining > 0) {
@@ -340,13 +515,25 @@ export class FireSystem {
     stockpiles: Stockpile[];
     inhabitants: Inhabitant[];
     knowledge: KnowledgeSystem;
+    crafting?: CraftingAndToolsSystem;
     history?: HistoryLog;
   }): void {
-    const { dtSimSec, dayCount, tick, world, clans, households, stockpiles, inhabitants, knowledge, history } = params;
+    const {
+      dtSimSec,
+      dayCount,
+      tick,
+      world,
+      clans,
+      households,
+      stockpiles,
+      inhabitants,
+      knowledge,
+      crafting,
+      history,
+    } = params;
     if (dtSimSec <= 0) return;
     const season = dayToSeason(dayCount);
 
-    // 1. Burn fuel, radiate warmth, handle wildfire spread/consumption, and hazard checks
     for (let i = this.fires.length - 1; i >= 0; i--) {
       const f = this.fires[i];
       if (f.fuelBurnSecRemaining > 0) {
@@ -355,7 +542,6 @@ export class FireSystem {
 
       if (f.kind === 'hearth') {
         const sp = stockpiles.find((s) => s.clanId === f.clanId);
-        // Refuel hearth autonomously from clan stockpile when low
         if (f.fuelBurnSecRemaining < 35 && sp) {
           const refueled = this.refuelHearth(f, sp.inventory);
           if (refueled && f.totalFuelUnitsBurned % 4 === 0) {
@@ -363,17 +549,31 @@ export class FireSystem {
             this.stats.ashProduced++;
           }
         }
-        // Autonomous hearth cooking when clan knows hearth_cooking and has raw ingredients
         if (f.fuelBurnSecRemaining > 15 && f.clanId && knowledge.hasClan(f.clanId, 'hearth_cooking') && sp) {
-          if (this.rand() < 0.12) {
-            this.cookAtHearth({ hearth: f, sourceInv: sp.inventory, day: dayCount, tick, history });
+          if (this.rand() < 0.16) {
+            const cook = inhabitants.find(
+              (a) => a.alive && a.clanId === f.clanId && (a.lifeStage === 'adult' || a.lifeStage === 'adolescent')
+            );
+            const hasPot = Boolean(
+              crafting?.getClanTools(f.clanId, false).some((t) => t.type === 'clay_pot')
+            );
+            const knowsPres = knowledge.hasClan(f.clanId, 'food_preservation');
+            this.cookAtHearth({
+              hearth: f,
+              sourceInv: sp.inventory,
+              day: dayCount,
+              tick,
+              cookAgent: cook ?? null,
+              hasPottery: hasPot,
+              knowsPreservation: knowsPres,
+              history,
+            });
           }
         }
         if (f.fuelBurnSecRemaining <= 0) {
           f.smokeLevel = 0;
         }
       } else {
-        // Wildfire behavior: localized spread strictly to adjacent flammable voxels (never stone/water/soil)
         const adjacentWater =
           world.getVoxel(f.x + 1, f.y, f.z) === MaterialId.WATER ||
           world.getVoxel(f.x - 1, f.y, f.z) === MaterialId.WATER ||
@@ -386,7 +586,6 @@ export class FireSystem {
           continue;
         }
 
-        // Bounded spread check (only in dry non-winter seasons)
         if (season !== 'Winter' && this.fires.length < MAX_ACTIVE_FIRES && this.rand() < 0.04) {
           const offsets: Array<[number, number, number]> = [
             [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0],
@@ -400,7 +599,6 @@ export class FireSystem {
           }
         }
 
-        // Burn / smoke hazard if inhabitant stands right inside wildfire
         for (const a of inhabitants) {
           if (!a.alive) continue;
           const d = Math.hypot(a.x - (f.x + 0.5), a.z - (f.z + 0.5));
@@ -408,12 +606,10 @@ export class FireSystem {
             a.health = Math.max(5, a.health - 2.5);
             this.stats.burnIncidents++;
           } else if (d < 12 && !knowledge.hasIndividual(a.id, 'ember_preservation')) {
-            // Observing natural fire grants insight into ember preservation!
             knowledge.addInsight(a.id, 'ember_preservation', 0.14);
           }
         }
 
-        // When wildfire burns out, clear the burned flammable block
         if (f.fuelBurnSecRemaining <= 0) {
           if (isFlammableVoxelMaterial(world.getVoxel(f.x, f.y, f.z))) {
             world.setVoxel(f.x, f.y, f.z, MaterialId.AIR, true, 0);
@@ -424,7 +620,7 @@ export class FireSystem {
       }
     }
 
-    // 2. Autonomous hearth construction once a clan discovers fire_making and has stone + fuel
+    // Autonomous hearth construction once a clan discovers fire_making and has stone + fuel
     for (const clan of clans) {
       if (!knowledge.hasClan(clan.id, 'fire_making')) continue;
       if (this.fires.some((f) => f.kind === 'hearth' && f.clanId === clan.id)) continue;
@@ -448,7 +644,7 @@ export class FireSystem {
       });
     }
 
-    // 3. Occasional Summer dry-lightning wildfire spark away from camp centers (bounded, deterministic)
+    // Occasional Summer dry-lightning wildfire spark away from camp centers
     if (season === 'Summer' && dayCount > this.lastWildfireCheckDay) {
       this.lastWildfireCheckDay = dayCount;
       if (this.fires.filter((f) => f.kind === 'wildfire').length === 0 && this.rand() < 0.22 && clans.length > 0) {
@@ -473,8 +669,10 @@ export class FireSystem {
       activeHearths: hearths.filter((h) => h.fuelBurnSecRemaining > 0).length,
       totalHearths: hearths.length,
       activeWildfires: wildfires.length,
+      totalRecipesDiscovered: this.discoveredRecipes.length,
       byClan: clans.map((c) => {
         const h = hearths.find((x) => x.clanId === c.id);
+        const rec = this.getClanRecipes(c.id);
         return {
           clanId: c.id,
           clanName: c.name,
@@ -482,6 +680,7 @@ export class FireSystem {
           lit: Boolean(h && h.fuelBurnSecRemaining > 0),
           fuelSecRemaining: h ? Math.round(h.fuelBurnSecRemaining) : 0,
           mealsCooked: h?.mealsCookedHere ?? 0,
+          recipes: rec.map((r) => `${r.name} (${r.method})`),
         };
       }),
       stats: { ...this.stats },
@@ -491,6 +690,7 @@ export class FireSystem {
   public exportState(): SerializedFireState {
     return {
       fires: JSON.parse(JSON.stringify(this.fires)),
+      discoveredRecipes: JSON.parse(JSON.stringify(this.discoveredRecipes)),
       stats: JSON.parse(JSON.stringify(this.stats)),
       nextFireSeq: this.nextFireSeq,
       lastWildfireCheckDay: this.lastWildfireCheckDay,
@@ -501,11 +701,15 @@ export class FireSystem {
   public importState(data?: SerializedFireState | null): void {
     if (!data) {
       this.fires = [];
+      this.discoveredRecipes = [];
       this.nextFireSeq = 1;
       this.lastWildfireCheckDay = 0;
       return;
     }
     this.fires = Array.isArray(data.fires) ? JSON.parse(JSON.stringify(data.fires)) : [];
+    this.discoveredRecipes = Array.isArray(data.discoveredRecipes)
+      ? JSON.parse(JSON.stringify(data.discoveredRecipes))
+      : [];
     this.stats = data.stats
       ? JSON.parse(JSON.stringify(data.stats))
       : {
@@ -515,6 +719,7 @@ export class FireSystem {
           blocksBurned: 0,
           fuelUnitsBurned: 0,
           mealsCooked: 0,
+          recipesDiscovered: 0,
           ashProduced: 0,
           burnIncidents: 0,
         };

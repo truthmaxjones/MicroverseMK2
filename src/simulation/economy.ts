@@ -50,6 +50,15 @@ export const TRADABLE_MATERIALS: MaterialId[] = [
   MaterialId.COPPER_ORE,
   MaterialId.COAL,
   MaterialId.QUARTZ,
+  MaterialId.RAW_FISH,
+  MaterialId.COOKED_FISH,
+  MaterialId.PRESERVED_FOOD,
+  MaterialId.HERBS,
+  MaterialId.LEGUMES,
+  MaterialId.PLANT_FIBER,
+  MaterialId.CORDAGE,
+  MaterialId.POTTERY_VESSEL,
+  MaterialId.CLOTH,
 ];
 
 /**
@@ -244,6 +253,18 @@ export class EconomySystem {
     agent.wallet = Number((agent.wallet + minted).toFixed(2));
     this.totalCurrencySupply = Number((this.totalCurrencySupply + minted).toFixed(2));
     return minted;
+  }
+
+  /**
+   * Transparently grants reconciled treasury funds (e.g. from an approved Wish Council stipend),
+   * updating both the household treasury and the authoritative totalCurrencySupply so auditMoneySupply stays exact.
+   */
+  public grantTreasuryFunds(household: Household, amount: number): number {
+    if (!Number.isFinite(amount) || amount <= 0) return 0;
+    const grant = Number(amount.toFixed(2));
+    household.treasury = Number((household.treasury + grant).toFixed(2));
+    this.totalCurrencySupply = Number((this.totalCurrencySupply + grant).toFixed(2));
+    return grant;
   }
 
   public recordGathered(materialId: MaterialId, qty: number): void {

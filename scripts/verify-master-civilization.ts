@@ -198,7 +198,7 @@ console.log('=== MICROVERSE MK2 MASTER CIVILIZATION VERIFICATION SUITE ===\n');
     rAcc.ok &&
     rDec.ok &&
     rIgn.ok &&
-    wAccept.status === 'accepted' &&
+    ['accepted', 'executing', 'completed', 'partially_completed'].includes(wAccept.status) &&
     wDecline.status === 'declined' &&
     wIgnore.status === 'ignored' &&
     e.wishes.getPendingCount() === 15;
@@ -784,7 +784,7 @@ console.log('=== MICROVERSE MK2 MASTER CIVILIZATION VERIFICATION SUITE ===\n');
   const baseEngine = new SimulationEngine('MIGRATE-BASE-01');
   baseEngine.setSimulationQuality('eco');
   const baseV6 = baseEngine.exportSaveData('base', 'Base');
-  const versionsToTest = [1, 2, 3, 4, 5] as const;
+  const versionsToTest = [1, 2, 3, 4, 5, 6] as const;
   let allMigratedCleanly = true;
   const details: string[] = [];
 
@@ -792,9 +792,15 @@ console.log('=== MICROVERSE MK2 MASTER CIVILIZATION VERIFICATION SUITE ===\n');
     const legacy: any = JSON.parse(JSON.stringify(baseV6));
     legacy.schemaVersion = v;
     legacy.dayCount = 10; // past week 1
-    legacy.simSpeed = v === 5 ? 3 : v === 4 ? 256 : v === 3 ? 0.5 : 8; // test v5 + deprecated legacy speeds
-    delete legacy.scheduler;
-    delete legacy.timeFlow;
+    legacy.simSpeed = v >= 5 ? 3 : v === 4 ? 256 : v === 3 ? 0.5 : 8; // test v5/v6 + deprecated legacy speeds
+    if (v <= 6) {
+      delete legacy.crafting;
+      delete legacy.culture;
+    }
+    if (v <= 5) {
+      delete legacy.scheduler;
+      delete legacy.timeFlow;
+    }
     if (v <= 4) {
       delete legacy.elapsedSimHours;
       delete legacy.completedWeeks;
@@ -815,20 +821,20 @@ console.log('=== MICROVERSE MK2 MASTER CIVILIZATION VERIFICATION SUITE ===\n');
     const reExport = loader.exportSaveData(`mig_v${v}`, `Migrated v${v}`);
     const speedClamped = loader.simSpeed >= 1 && loader.simSpeed <= 5;
     const noDuplicateSpam =
-      v === 5
+      v >= 5
         ? loader.wishes.councils.length === (legacy.wishes?.councils?.length ?? 0)
         : loader.wishes.councils.length === 0 && loader.wishes.lastGeneratedWeek === loader.completedWeeks;
     const popPreserved = loader.inhabitants.length === legacy.inhabitants.length;
-    const upgradedToV6 = reExport.schemaVersion === SAVE_SCHEMA_VERSION && SAVE_SCHEMA_VERSION === 6;
+    const upgradedToV7 = reExport.schemaVersion === SAVE_SCHEMA_VERSION && SAVE_SCHEMA_VERSION === 7;
     const goalsHydrated = loader.inhabitants.every((a) => Boolean(a.longTermGoal));
-    const ok = speedClamped && noDuplicateSpam && popPreserved && upgradedToV6 && goalsHydrated;
+    const ok = speedClamped && noDuplicateSpam && popPreserved && upgradedToV7 && goalsHydrated;
     if (!ok) allMigratedCleanly = false;
     details.push(`v${v}->v${reExport.schemaVersion}(spd=${loader.simSpeed},pop=${loader.inhabitants.length})`);
   }
 
   record(
     12,
-    'Save Schema v6 Migration (v1, v2, v3, v4, v5 -> v6)',
+    'Save Schema v7 Migration (v1, v2, v3, v4, v5, v6 -> v7)',
     allMigratedCleanly,
     details.join(' | ')
   );

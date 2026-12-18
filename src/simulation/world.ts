@@ -467,6 +467,18 @@ export class VoxelWorld {
     return this.getSurfaceY(wx, wz);
   }
 
+  /** Returns the Y coordinate of the top WATER voxel at (wx, wz), or null if no water column exists. */
+  public findWaterSurfaceY(wx: number, wz: number): number | null {
+    const ix = Math.floor(wx);
+    const iz = Math.floor(wz);
+    for (let y = CHUNK_HEIGHT - 1; y >= 1; y--) {
+      const mat = this.getVoxel(ix, y, iz);
+      if (mat === MaterialId.WATER) return y;
+      if (isSolidMaterial(mat) && mat !== MaterialId.LEAVES) return null;
+    }
+    return null;
+  }
+
   /**
    * Returns true if (wx, wy, wz) is a WOOD voxel belonging to a living ground-rooted tree trunk.
    * Used to prevent inhabitants from climbing onto or standing atop tree stumps/trunks.

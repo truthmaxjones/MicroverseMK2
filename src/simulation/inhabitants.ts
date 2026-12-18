@@ -77,6 +77,8 @@ export type AgentGoalType =
   | 'COOK_FOOD'
   | 'TEND_FARM'
   | 'TEND_ANIMALS'
+  | 'CRAFT_TOOL'
+  | 'FISH_WATER'
   | 'EXPERIMENT'
   | 'TEACH'
   | 'EXPLORE_TERRAIN'
@@ -104,6 +106,8 @@ export type AgentActionType =
   | 'TEND_HEARTH_ACTION'
   | 'FARM_WORK'
   | 'ANIMAL_CARE'
+  | 'CRAFT'
+  | 'FISH'
   | 'STUDY_EXPERIMENT'
   | 'TEACH_PEER'
   | 'PICKUP';
@@ -203,6 +207,12 @@ export interface AgentPersonality {
   sociability: number; // 0..1
   caution: number; // 0..1
   boldness: number; // 0..1
+  inventiveness?: number; // 0..1
+  ambition?: number; // 0..1
+  generosity?: number; // 0..1
+  patience?: number; // 0..1
+  artisticInterest?: number; // 0..1
+  riskTolerance?: number; // 0..1
 }
 
 export interface AgentSkills {
@@ -340,6 +350,8 @@ export interface Inhabitant {
   nextDecisionTick: number;
   animPhase: number;
   heldMaterialId: MaterialId | null;
+  /** Currently equipped physical ToolObject ID from CraftingAndToolsSystem (rendered in hand & provides real task multipliers) */
+  equippedToolId?: string | null;
 
   /** Thermal comfort 0..100 (warmth from hearths, enclosed homes, clothing) */
   warmth?: number;
@@ -1073,7 +1085,15 @@ export function createSixClanFounders(
         workOutputMultiplier: computeWorkMultiplier(tpl.strength, 100, 92, 0.85),
       },
       appearance: { ...tpl.appearance },
-      personality: { ...tpl.personality },
+      personality: {
+        ...tpl.personality,
+        inventiveness: Number(Math.min(0.95, Math.max(0.25, tpl.personality.curiosity * 0.72 + tpl.personality.boldness * 0.28)).toFixed(2)),
+        ambition: Number(Math.min(0.95, Math.max(0.25, tpl.personality.diligence * 0.65 + tpl.personality.boldness * 0.35)).toFixed(2)),
+        generosity: Number(Math.min(0.95, Math.max(0.25, tpl.personality.sociability * 0.75 + (1 - tpl.personality.caution) * 0.15 + 0.1)).toFixed(2)),
+        patience: Number(Math.min(0.95, Math.max(0.25, tpl.personality.caution * 0.6 + tpl.personality.diligence * 0.4)).toFixed(2)),
+        artisticInterest: Number(Math.min(0.95, Math.max(0.2, tpl.personality.curiosity * 0.55 + tpl.personality.sociability * 0.35 + (globalIdx % 3) * 0.05)).toFixed(2)),
+        riskTolerance: Number(Math.min(0.95, Math.max(0.15, tpl.personality.boldness * 0.7 + (1 - tpl.personality.caution) * 0.3)).toFixed(2)),
+      },
       skills: {
         foraging: 1.0 + (tpl.personality.curiosity > 0.8 ? 0.25 : 0),
         woodcutting: 1.0 + (tpl.strength > 50 ? 0.25 : 0),
@@ -1100,6 +1120,7 @@ export function createSixClanFounders(
       nextDecisionTick: globalIdx * 2,
       animPhase: globalIdx * 0.7,
       heldMaterialId: null,
+      equippedToolId: null,
       memory: {
         foodSites: [],
         waterSites: [],
@@ -1226,6 +1247,16 @@ export function hydrateInhabitantOp2(raw: any, currentDay = 1): Inhabitant {
       forestry: raw.skills?.forestry ?? 1.0,
       trading: raw.skills?.trading ?? 1.0,
     },
+    personality: {
+      ...personality,
+      inventiveness: personality.inventiveness ?? Number((personality.curiosity * 0.7 + personality.boldness * 0.3).toFixed(2)),
+      ambition: personality.ambition ?? Number((personality.diligence * 0.65 + personality.boldness * 0.35).toFixed(2)),
+      generosity: personality.generosity ?? Number((personality.sociability * 0.75 + 0.15).toFixed(2)),
+      patience: personality.patience ?? Number((personality.caution * 0.6 + personality.diligence * 0.4).toFixed(2)),
+      artisticInterest: personality.artisticInterest ?? Number((personality.curiosity * 0.55 + personality.sociability * 0.35).toFixed(2)),
+      riskTolerance: personality.riskTolerance ?? Number((personality.boldness * 0.7 + (1 - personality.caution) * 0.3).toFixed(2)),
+    },
+    equippedToolId: raw.equippedToolId ?? null,
     warmth: typeof raw.warmth === 'number' ? raw.warmth : 78,
     activityStatus: raw.activityStatus ?? 'idle',
     blockerReason: raw.blockerReason ?? null,
@@ -1435,6 +1466,8 @@ const GOAL_LABELS: Record<AgentGoalType, string> = {
   COOK_FOOD: 'Cooking Over Hearth',
   TEND_FARM: 'Tending Crop Plots',
   TEND_ANIMALS: 'Tending & Taming Animals',
+  CRAFT_TOOL: 'Crafting Physical Tools',
+  FISH_WATER: 'Fishing Local Waters',
   EXPERIMENT: 'Conducting Practical Experiment',
   TEACH: 'Teaching Clan Member',
   EXPLORE_TERRAIN: 'Exploring Surroundings',
@@ -1463,6 +1496,8 @@ const ACTION_LABELS: Record<AgentActionType, string> = {
   TEND_HEARTH_ACTION: 'Building / Fueling Hearth',
   FARM_WORK: 'Working Cultivated Plot',
   ANIMAL_CARE: 'Feeding / Taming Animal',
+  CRAFT: 'Crafting Tool or Goods',
+  FISH: 'Catching Fish',
   STUDY_EXPERIMENT: 'Testing Hypothesis',
   TEACH_PEER: 'Teaching Technique',
   PICKUP: 'Picking Up Item',
@@ -1593,6 +1628,7 @@ export function computeClanActivitySummary(
       case 'GATHER_FOOD':
       case 'GATHER_WOOD':
       case 'GATHER_STONE':
+      case 'FISH_WATER':
       case 'SATISFY_HUNGER':
       case 'SATISFY_THIRST':
         summary.gathering++;
@@ -1604,6 +1640,7 @@ export function computeClanActivitySummary(
       case 'BUILD_SHELTER':
       case 'BUILD_HOME':
       case 'BUILD_MARKET':
+      case 'CRAFT_TOOL':
         summary.constructing++;
         break;
       case 'PLANT_SEED':

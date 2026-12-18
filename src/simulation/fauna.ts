@@ -16,7 +16,25 @@ import { addItemToInventory, getItemCount, removeItemFromInventory, type Stockpi
 import type { Clan, Household } from './society';
 import type { HistoryLog } from './history';
 import type { KnowledgeSystem } from './knowledge';
+import type { VoxelWorld } from './world';
 import { createPRNG, hashSeedString } from './noise';
+
+export type FishSpeciesId = 'river_trout' | 'coastal_perch' | 'valley_carp';
+
+export interface FishShoal {
+  id: string;
+  species: FishSpeciesId;
+  name: string;
+  regionIndex: number;
+  x: number;
+  y: number;
+  z: number;
+  population: number;
+  carryingCapacity: number;
+  health: number; // 0..100
+  lastSpawnDay: number;
+  totalCaught: number;
+}
 
 export type AnimalSpeciesId =
   | 'deer'
@@ -297,15 +315,18 @@ export interface FaunaStats {
   deathsNatural: number;
   deathsPredation: number;
   harvestedCount: number;
+  fishCaughtCount?: number;
   domesticationsCompleted: number;
   productsProduced: Record<number, number>;
 }
 
 export interface SerializedFaunaState {
   animals: AnimalEntity[];
+  fishShoals?: FishShoal[];
   clanDomesticationProgress: Record<string, Record<string, number>>; // clanId -> domesticSpecies -> 0..1
   stats: FaunaStats;
   nextAnimalSeq: number;
+  nextShoalSeq?: number;
   rngState: number;
 }
 
@@ -314,6 +335,7 @@ const MAX_LIVESTOCK_PER_CLAN = 18;
 
 export class FaunaSystem {
   public animals: AnimalEntity[] = [];
+  public fishShoals: FishShoal[] = [];
   /** Gradual clan familiarity/domestication progress (0..1) per target domestic species */
   public clanDomesticationProgress: Map<string, Map<AnimalSpeciesId, number>> = new Map();
   public stats: FaunaStats = {
@@ -322,11 +344,13 @@ export class FaunaSystem {
     deathsNatural: 0,
     deathsPredation: 0,
     harvestedCount: 0,
+    fishCaughtCount: 0,
     domesticationsCompleted: 0,
     productsProduced: {},
   };
 
   private nextAnimalSeq = 1;
+  private nextShoalSeq = 1;
   private rngState: number;
   private prng: () => number;
 
@@ -385,6 +409,162 @@ export class FaunaSystem {
         }
       }
     }
+  }
+
+  /**
+   * Seeds real aquatic fish shoals in WATER voxels near each founding region.
+   * Scans real world water blocks so fish actually live in water, never on dry land.
+   */
+  public initializeAquaticEcosystem(
+    regions: Array<{ x: number; z: number; name: string; biome?: string }>,
+    world?: VoxelWorld | null
+  ): void {
+    this.fishShoals = [];
+    const speciesList: Array<{ id: FishSpeciesId; name: string }> = [
+      { id: 'river_trout', name: 'River Trout' },
+      { id: 'coastal_perch', name: 'Coastal Perch' },
+      { id: 'valley_carp', name: 'Valley Carp' },
+    ];
+
+    for (let rIdx = 0; rIdx < regions.length; rIdx++) {
+      const reg = regions[rIdx];
+      let waterPt: { x: number; y: number; z: number } | null = null;
+      if (world) {
+        for (let r = 4; r <= 34 && !waterPt; r += 3) {
+          for (let a = 0; a < 16 && !waterPt; a++) {
+            const ang = (a / 16) * Math.PI * 2;
+            const wx = Math.round(reg.x + Math.cos(ang) * r);
+            const wz = Math.round(reg.z + Math.sin(ang) * r);
+            const wy = world.findWaterSurfaceY(wx, wz);
+            if (wy !== null) {
+              waterPt = { x: wx, y: wy, z: wz };
+            }
+          }
+        }
+      }
+      // Fallback water basin location if region has no nearby shallow water scanned yet
+      if (!waterPt) {
+        waterPt = { x: Math.round(reg.x + 12), y: 15, z: Math.round(reg.z + 10) };
+      }
+
+      const sp = speciesList[rIdx % speciesList.length];
+      this.fishShoals.push({
+        id: `shoal_${this.nextShoalSeq++}`,
+        species: sp.id,
+        name: sp.name,
+        regionIndex: rIdx,
+        x: waterPt.x,
+        y: waterPt.y,
+        z: waterPt.z,
+        population: 14,
+        carryingCapacity: 24,
+        health: 94,
+        lastSpawnDay: 1,
+        totalCaught: 0,
+      });
+    }
+  }
+
+  public getShoalsNear(x: number, z: number, radius = 42): FishShoal[] {
+    return this.fishShoals.filter((s) => s.population > 0 && Math.hypot(s.x - x, s.z - z) <= radius);
+  }
+
+  /**
+   * Conserved fish harvest from a real FishShoal into inventory (depletes real shoal count).
+   */
+  public catchFish(
+    shoalId: string,
+    targetInventory: Stockpile['inventory'] | Household['inventory'],
+    maxCatch = 1
+  ): number {
+    const shoal = this.fishShoals.find((s) => s.id === shoalId);
+    if (!shoal || shoal.population <= 2) return 0; // Sustainable floor keeps breeding stock when possible
+    const qty = Math.min(maxCatch, shoal.population - 2);
+    if (qty <= 0) return 0;
+    const added = addItemToInventory(targetInventory, MaterialId.RAW_FISH, qty, 1.0);
+    shoal.population -= added;
+    shoal.totalCaught += added;
+    this.stats.fishCaughtCount = (this.stats.fishCaughtCount ?? 0) + added;
+    this.recordProduct(MaterialId.RAW_FISH, added);
+    return added;
+  }
+
+  /**
+   * Causal Wish intervention: restocks fish shoal nearest to clan (up to carrying capacity).
+   */
+  public stockFishShoalNear(clan: Clan, addCount: number): { ok: boolean; shoalName: string; added: number } {
+    let best: FishShoal | null = null;
+    let bestDist = Infinity;
+    for (const s of this.fishShoals) {
+      const d = Math.hypot(s.x - clan.territoryCenter.x, s.z - clan.territoryCenter.z);
+      if (d < bestDist) {
+        bestDist = d;
+        best = s;
+      }
+    }
+    if (!best) return { ok: false, shoalName: 'none', added: 0 };
+    const before = best.population;
+    best.carryingCapacity = Math.max(best.carryingCapacity, 28);
+    best.population = Math.min(best.carryingCapacity, best.population + addCount);
+    return { ok: best.population > before, shoalName: best.name, added: best.population - before };
+  }
+
+  /**
+   * Causal Wish intervention: introduces a healthy breeding pair of domesticated livestock to a clan.
+   */
+  public introduceBreedingPair(params: {
+    clan: Clan;
+    household: Household | null;
+    regionIndex: number;
+    species: AnimalSpeciesId;
+    day: number;
+    tick: number;
+    history?: HistoryLog;
+  }): { ok: boolean; added: number; message: string } {
+    const { clan, household, regionIndex, species, day, tick, history } = params;
+    const def = ANIMAL_SPECIES[species];
+    if (!def || !def.domesticated) {
+      return { ok: false, added: 0, message: `${species} is not a domesticated species.` };
+    }
+    const current = this.animals.filter((a) => a.alive && a.domesticated && a.clanId === clan.id).length;
+    if (current + 2 > MAX_LIVESTOCK_PER_CLAN) {
+      return { ok: false, added: 0, message: `${clan.name} livestock enclosure is at capacity.` };
+    }
+    for (const sex of ['female', 'male'] as const) {
+      this.animals.push({
+        id: `anim_${this.nextAnimalSeq++}`,
+        species,
+        domesticated: true,
+        sex,
+        ageDays: def.maturityDays + 2,
+        alive: true,
+        health: 95,
+        hunger: 18,
+        thirst: 14,
+        vigor: Number((0.94 + this.rand() * 0.14).toFixed(2)),
+        clanId: clan.id,
+        householdId: household?.id ?? null,
+        regionIndex,
+        x: Number((clan.territoryCenter.x + (sex === 'female' ? 3 : -3)).toFixed(1)),
+        z: Number((clan.territoryCenter.z + 3).toFixed(1)),
+        pregnantDueDay: null,
+        lastReproDay: day,
+        lastProductDay: day,
+        lastManureDay: day,
+      });
+    }
+    this.stats.domesticationsCompleted++;
+    history?.record({
+      tick,
+      day,
+      category: 'fauna',
+      title: `${clan.name} Received Breeding Pair of ${def.name}`,
+      description: `A healthy male and female pair of ${def.name.toLowerCase()} joined ${clan.name}'s camp via Wish Council intervention.`,
+      clanId: clan.id,
+      householdId: household?.id,
+      location: { x: Math.round(clan.territoryCenter.x), y: 18, z: Math.round(clan.territoryCenter.z) },
+    });
+    return { ok: true, added: 2, message: `Introduced 2 ${def.name} to ${clan.name}.` };
   }
 
   /**
@@ -746,6 +926,26 @@ export class FaunaSystem {
         history,
       });
     }
+
+    // Aquatic fish shoal reproduction & sustainable autonomous fishing when clan knows fishing_lore
+    for (const shoal of this.fishShoals) {
+      if (shoal.population >= 2 && shoal.population < shoal.carryingCapacity && dayFloat - shoal.lastSpawnDay >= 4.0) {
+        const growth = Math.max(1, Math.round(shoal.population * 0.18));
+        shoal.population = Math.min(shoal.carryingCapacity, shoal.population + growth);
+        shoal.lastSpawnDay = dayFloat;
+      }
+    }
+
+    for (const clan of clans) {
+      if (!knowledge.hasClan(clan.id, 'fishing_lore')) continue;
+      const sp = stockpiles.find((s) => s.clanId === clan.id);
+      if (!sp) continue;
+      const nearbyShoals = this.getShoalsNear(clan.territoryCenter.x, clan.territoryCenter.z, 45);
+      if (nearbyShoals.length === 0) continue;
+      if (this.rand() < Math.min(0.45, dtDays * 0.7)) {
+        this.catchFish(nearbyShoals[0].id, sp.inventory, 2);
+      }
+    }
   }
 
   public getSummary(clans: Clan[]) {
@@ -758,6 +958,8 @@ export class FaunaSystem {
     return {
       totalWild: wild.length,
       totalLivestock: livestock.length,
+      totalFish: this.fishShoals.reduce((s, f) => s + f.population, 0),
+      fishShoalsCount: this.fishShoals.length,
       avgLivestockHealth:
         livestock.length > 0
           ? Number((livestock.reduce((s, a) => s + a.health, 0) / livestock.length).toFixed(1))
@@ -784,23 +986,33 @@ export class FaunaSystem {
     }
     return {
       animals: JSON.parse(JSON.stringify(this.animals)),
+      fishShoals: JSON.parse(JSON.stringify(this.fishShoals)),
       clanDomesticationProgress: domObj,
       stats: JSON.parse(JSON.stringify(this.stats)),
       nextAnimalSeq: this.nextAnimalSeq,
+      nextShoalSeq: this.nextShoalSeq,
       rngState: this.rngState,
     };
   }
 
   public importState(
     data?: SerializedFaunaState | null,
-    fallbackRegions?: Array<{ x: number; z: number; name: string; biome?: string }>
+    fallbackRegions?: Array<{ x: number; z: number; name: string; biome?: string }>,
+    world?: VoxelWorld | null
   ): void {
     this.clanDomesticationProgress.clear();
     if (!data) {
-      if (fallbackRegions) this.initializeWildEcosystem(fallbackRegions);
+      if (fallbackRegions) {
+        this.initializeWildEcosystem(fallbackRegions);
+        this.initializeAquaticEcosystem(fallbackRegions, world);
+      }
       return;
     }
     this.animals = Array.isArray(data.animals) ? JSON.parse(JSON.stringify(data.animals)) : [];
+    this.fishShoals = Array.isArray(data.fishShoals) ? JSON.parse(JSON.stringify(data.fishShoals)) : [];
+    if (this.fishShoals.length === 0 && fallbackRegions) {
+      this.initializeAquaticEcosystem(fallbackRegions, world);
+    }
     for (const [cid, rec] of Object.entries(data.clanDomesticationProgress ?? {})) {
       const m = new Map<AnimalSpeciesId, number>();
       for (const [sp, v] of Object.entries(rec)) m.set(sp as AnimalSpeciesId, Number(v));
@@ -814,10 +1026,12 @@ export class FaunaSystem {
           deathsNatural: 0,
           deathsPredation: 0,
           harvestedCount: 0,
+          fishCaughtCount: 0,
           domesticationsCompleted: 0,
           productsProduced: {},
         };
     this.nextAnimalSeq = Number(data.nextAnimalSeq ?? this.animals.length + 1);
+    this.nextShoalSeq = Number(data.nextShoalSeq ?? this.fishShoals.length + 1);
     this.rngState = Number(data.rngState ?? this.rngState);
     this.prng = createPRNG(this.rngState);
   }

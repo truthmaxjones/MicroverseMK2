@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { Inhabitant } from '../simulation/inhabitants';
+import type { ToolObject } from '../simulation/crafting';
 import { getMaterial } from '../simulation/materials';
 
 export interface InhabitantMeshRig {
@@ -12,6 +13,10 @@ export interface InhabitantMeshRig {
   rightLegPivot: THREE.Group;
   heldProp: THREE.Mesh;
   heldMat: THREE.MeshStandardMaterial;
+  heldToolGroup: THREE.Group;
+  toolHandleMesh: THREE.Mesh;
+  toolHeadMesh: THREE.Mesh;
+  toolHeadMat: THREE.MeshStandardMaterial;
   hairMat: THREE.MeshStandardMaterial;
   selectionRing: THREE.Mesh;
   hitProxy: THREE.Mesh;
@@ -230,6 +235,30 @@ export function createInhabitantRig(agent: Inhabitant, shadowsEnabled: boolean):
   heldProp.castShadow = shadowsEnabled;
   rightArmPivot.add(heldProp);
 
+  // Equipped physical tool rig (axe, hoe, spear, pot, fishing net, basket) attached to right hand
+  const heldToolGroup = new THREE.Group();
+  heldToolGroup.position.set(0.02, -0.52, 0.14);
+  heldToolGroup.visible = false;
+  const toolHandleGeo = trackGeo(new THREE.BoxGeometry(0.055, 0.52, 0.055));
+  const toolHandleMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: '#7a5430', roughness: 0.85, metalness: 0.05 })
+  );
+  const toolHandleMesh = new THREE.Mesh(toolHandleGeo, toolHandleMat);
+  toolHandleMesh.position.set(0, -0.05, 0.14);
+  toolHandleMesh.rotation.x = Math.PI * 0.42;
+  toolHandleMesh.castShadow = shadowsEnabled;
+  heldToolGroup.add(toolHandleMesh);
+
+  const toolHeadGeo = trackGeo(new THREE.BoxGeometry(0.16, 0.14, 0.12));
+  const toolHeadMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: '#9ca3af', roughness: 0.55, metalness: 0.25 })
+  );
+  const toolHeadMesh = new THREE.Mesh(toolHeadGeo, toolHeadMat);
+  toolHeadMesh.position.set(0, 0.02, 0.36);
+  toolHeadMesh.castShadow = shadowsEnabled;
+  heldToolGroup.add(toolHeadMesh);
+  rightArmPivot.add(heldToolGroup);
+
   // Head + Hair + Eyes
   const headGroup = new THREE.Group();
   headGroup.position.set(0, 1.3, 0);
@@ -299,6 +328,10 @@ export function createInhabitantRig(agent: Inhabitant, shadowsEnabled: boolean):
     rightLegPivot,
     heldProp,
     heldMat,
+    heldToolGroup,
+    toolHandleMesh,
+    toolHeadMesh,
+    toolHeadMat,
     hairMat,
     selectionRing,
     hitProxy,
@@ -316,7 +349,8 @@ export function updateInhabitantRig(
   rig: InhabitantMeshRig,
   agent: Inhabitant,
   isSelected: boolean,
-  dt: number
+  dt: number,
+  equippedTool?: ToolObject
 ): void {
   // Smoothly interpolate visual position to keep motion silky at any simulation speed
   const lerpAlpha = 1 - Math.exp(-16 * Math.min(0.1, dt));
@@ -357,12 +391,38 @@ export function updateInhabitantRig(
 
   rig.selectionRing.visible = isSelected;
 
-  // Held resource prop visibility & color
-  if (agent.heldMaterialId !== null) {
-    rig.heldProp.visible = true;
-    rig.heldMat.color.set(getMaterial(agent.heldMaterialId).visual.hex);
-  } else {
+  // Held physical tool OR resource prop visibility & styling
+  const hasTool = Boolean(equippedTool && !equippedTool.broken);
+  if (hasTool && equippedTool) {
+    rig.heldToolGroup.visible = true;
     rig.heldProp.visible = false;
+    const t = equippedTool.type;
+    if (t === 'clay_pot' || t === 'woven_basket') {
+      rig.toolHandleMesh.visible = false;
+      rig.toolHeadMesh.scale.set(1.35, 1.35, 1.35);
+      rig.toolHeadMesh.position.set(0, -0.06, 0.16);
+      rig.toolHeadMat.color.set(t === 'clay_pot' ? '#b86a43' : '#c2a66b');
+    } else if (t === 'wooden_spear' || t === 'fishing_net') {
+      rig.toolHandleMesh.visible = true;
+      rig.toolHandleMesh.scale.set(0.85, 1.65, 0.85);
+      rig.toolHeadMesh.scale.set(0.6, 0.6, 1.45);
+      rig.toolHeadMesh.position.set(0, 0.08, 0.56);
+      rig.toolHeadMat.color.set(t === 'fishing_net' ? '#a6946b' : '#b7b9bd');
+    } else {
+      rig.toolHandleMesh.visible = true;
+      rig.toolHandleMesh.scale.set(1, 1, 1);
+      rig.toolHeadMesh.scale.set(t === 'stone_hoe' ? 1.35 : 0.9, 1.0, 1.15);
+      rig.toolHeadMesh.position.set(0, 0.03, 0.36);
+      rig.toolHeadMat.color.set(t === 'copper_axe' ? '#c87d4b' : '#8f969e');
+    }
+  } else {
+    rig.heldToolGroup.visible = false;
+    if (agent.heldMaterialId !== null) {
+      rig.heldProp.visible = true;
+      rig.heldMat.color.set(getMaterial(agent.heldMaterialId).visual.hex);
+    } else {
+      rig.heldProp.visible = false;
+    }
   }
 
   // Procedural posture & limb animation
@@ -376,7 +436,7 @@ export function updateInhabitantRig(
       rig.leftLegPivot.rotation.x = swing;
       rig.rightLegPivot.rotation.x = -swing;
       rig.leftArmPivot.rotation.x = -swing * 0.78;
-      rig.rightArmPivot.rotation.x = agent.heldMaterialId ? -0.65 : swing * 0.78;
+      rig.rightArmPivot.rotation.x = agent.heldMaterialId || hasTool ? -0.58 : swing * 0.78;
       rig.bodyGroup.position.y = Math.abs(Math.sin(p)) * 0.06;
       rig.headGroup.rotation.y = Math.sin(p * 0.5) * 0.08;
       break;
@@ -389,6 +449,7 @@ export function updateInhabitantRig(
     case 'PLANT':
     case 'FARM_WORK':
     case 'TEND_HEARTH_ACTION':
+    case 'CRAFT':
     case 'COOK': {
       const chop = Math.sin(p * 2.4) * 0.85 - 0.55;
       rig.rightArmPivot.rotation.x = chop;
@@ -397,6 +458,16 @@ export function updateInhabitantRig(
       rig.rightLegPivot.rotation.x = 0.15;
       rig.bodyGroup.rotation.x = 0.14;
       rig.headGroup.rotation.y = 0;
+      break;
+    }
+    case 'FISH': {
+      const cast = -0.95 + Math.sin(p * 1.4) * 0.28;
+      rig.rightArmPivot.rotation.x = cast;
+      rig.leftArmPivot.rotation.x = -0.42;
+      rig.leftLegPivot.rotation.x = -0.08;
+      rig.rightLegPivot.rotation.x = 0.08;
+      rig.bodyGroup.rotation.x = 0.12;
+      rig.headGroup.rotation.x = 0.16;
       break;
     }
     case 'COLLECT_BUNDLE':

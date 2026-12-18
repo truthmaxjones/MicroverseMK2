@@ -1,5 +1,5 @@
 /**
- * Layered Knowledge, Experimentation, Teaching & Discovery System (Part J).
+ * Layered Knowledge, Compositional Invention, Experimentation & Teaching System (Phase E + Part J).
  *
  * Knowledge ownership is explicitly tracked across 5 layers:
  *   1. Individual (personal mastery & experimental insights)
@@ -8,15 +8,19 @@
  *   4. Clan (institutionalized clan lore)
  *   5. Inter-Clan / Humanity (exchanged after First Contact & trade)
  *
- * Knowledge never teleports instantaneously to all humans; individuals discover via
- * observation, practice, or structured experimentation (which may succeed, partially
- * illuminate, or fail) and transmit knowledge to others through teaching.
+ * Compositional Invention Engine:
+ * - Inhabitants combine 2+ known capabilities (e.g., fiber_cordage + fishing_lore -> Knotted Fishing Net;
+ *   pottery_shaping + fire_making -> Kiln-Fired Pottery; charcoal_burning + stone_knapping -> Copper Smelting)
+ *   to propose candidate inventions, build & test prototypes, experience informative failures,
+ *   and replicate successful prototypes until they mature into verified/adopted clan technologies.
+ * - Knowledge never teleports instantaneously across humanity.
  */
 
 import { MaterialId } from './materials';
 import type { Inhabitant } from './inhabitants';
 import type { Clan, Household } from './society';
 import type { HistoryLog } from './history';
+import type { ToolTypeId } from './crafting';
 import { createPRNG, hashSeedString } from './noise';
 
 export type KnowledgeId =
@@ -38,7 +42,17 @@ export type KnowledgeId =
   | 'charcoal_burning'
   | 'record_keeping'
   | 'masonry_sanitation'
-  | 'luxury_architecture';
+  | 'luxury_architecture'
+  // Expanded Phase D & E knowledge domains (appended — all 19 originals preserved)
+  | 'fiber_cordage'
+  | 'pottery_shaping'
+  | 'fishing_lore'
+  | 'kiln_firing'
+  | 'herbal_medicine'
+  | 'wheel_transport'
+  | 'metallurgy_smelting'
+  | 'boatbuilding'
+  | 'astronomy_calendar';
 
 export type KnowledgeDomain =
   | 'survival'
@@ -46,6 +60,7 @@ export type KnowledgeDomain =
   | 'agriculture'
   | 'husbandry'
   | 'construction'
+  | 'craft'
   | 'society';
 
 export interface KnowledgeDef {
@@ -81,7 +96,40 @@ export const KNOWLEDGE_CATALOG: Record<KnowledgeId, KnowledgeDef> = {
     difficulty: 0.22,
     questionPrompt: 'How can raw stone be fractured into reliable cutting and splitting edges?',
     description: 'Shaping fractured stone into wedges, scrapers, and durable hand tools.',
-    applications: ['Faster timber splitting', 'Masonry shaping', 'Spark production'],
+    applications: ['Hafted Stone Axes & Knives', 'Masonry shaping', 'Spark production'],
+  },
+  fiber_cordage: {
+    id: 'fiber_cordage',
+    name: 'Plant Fiber & Cordage Twisting',
+    domain: 'craft',
+    prerequisites: ['foraging_lore'],
+    requiredMaterials: [MaterialId.PLANT_FIBER],
+    difficulty: 0.24,
+    questionPrompt: 'Can twisted plant stalks and river reeds form strong bindings and carrying baskets?',
+    description: 'Stripping and twisting tough plant stalks into cordage, lashings, and woven baskets.',
+    applications: ['Twisted Cordage', 'Woven Baskets', 'Hafted tool bindings'],
+  },
+  fishing_lore: {
+    id: 'fishing_lore',
+    name: 'River & Coastal Fishing Lore',
+    domain: 'survival',
+    prerequisites: ['animal_observation'],
+    requiredMaterials: [MaterialId.WOOD],
+    difficulty: 0.26,
+    questionPrompt: 'When and where do river fish shoals gather along shallow banks?',
+    description: 'Reading river currents, shoal migrations, and sustainable spear or net fishing.',
+    applications: ['Sustainable river fishing', 'Fresh Fish protein supply'],
+  },
+  pottery_shaping: {
+    id: 'pottery_shaping',
+    name: 'Clay Coiling & Vessel Shaping',
+    domain: 'craft',
+    prerequisites: ['foraging_lore'],
+    requiredMaterials: [MaterialId.CLAY],
+    difficulty: 0.30,
+    questionPrompt: 'Can wet riverbank clay be coiled into watertight vessels that harden in fire?',
+    description: 'Shaping alluvial clay into pots, jars, and bowls for cooking and dry storage.',
+    applications: ['Fired Cooking Pots', 'Boiling & stew recipes', 'Dry grain jars'],
   },
   timber_framing: {
     id: 'timber_framing',
@@ -90,9 +138,9 @@ export const KNOWLEDGE_CATALOG: Record<KnowledgeId, KnowledgeDef> = {
     prerequisites: ['stone_knapping'],
     requiredMaterials: [MaterialId.WOOD],
     difficulty: 0.30,
-    questionPrompt: 'How can felled logs be joined into sturdy weatherproof rooms?',
-    description: 'Notched log walls, load-bearing beams, and partitioned family rooms.',
-    applications: ['Permanent cottages', 'Multi-room family homes', 'Animal enclosures'],
+    questionPrompt: 'How can felled logs be joined into sturdy weatherproof rooms and workbenches?',
+    description: 'Notched log walls, load-bearing beams, workbenches, and partitioned family rooms.',
+    applications: ['Permanent cottages', 'Timber Workbenches', 'Animal enclosures'],
   },
   ember_preservation: {
     id: 'ember_preservation',
@@ -123,9 +171,9 @@ export const KNOWLEDGE_CATALOG: Record<KnowledgeId, KnowledgeDef> = {
     prerequisites: ['fire_making'],
     requiredMaterials: [MaterialId.FIREWOOD],
     difficulty: 0.32,
-    questionPrompt: 'Does roasting meat, grain, and roots over coals make food safer and richer?',
-    description: 'Using controlled hearth heat to cook raw meat, vegetables, and grain.',
-    applications: ['Cooked Meat & Cooked Meals', 'Reduced food spoilage', 'Higher family health'],
+    questionPrompt: 'Does roasting and boiling meat, fish, grain, and roots make food safer and richer?',
+    description: 'Using controlled hearth heat to roast, bake, and boil nourishing family meals.',
+    applications: ['Multi-method culinary recipes', 'Reduced food spoilage', 'Higher family health'],
   },
   fire_safety: {
     id: 'fire_safety',
@@ -136,7 +184,7 @@ export const KNOWLEDGE_CATALOG: Record<KnowledgeId, KnowledgeDef> = {
     difficulty: 0.42,
     questionPrompt: 'How can hearths be ringed and cleared so embers never burn wooden homes?',
     description: 'Stone hearth containment, ash clearance, and water/earth firebreaks.',
-    applications: ['Safe indoor/camp hearths', 'Active fire extinguishing'],
+    applications: ['Safe camp hearths', 'Active fire extinguishing'],
   },
   seed_cultivation: {
     id: 'seed_cultivation',
@@ -146,8 +194,19 @@ export const KNOWLEDGE_CATALOG: Record<KnowledgeId, KnowledgeDef> = {
     requiredMaterials: [MaterialId.SEEDS],
     difficulty: 0.30,
     questionPrompt: 'If wild seeds are planted in loosened moist soil, will they yield steady harvests?',
-    description: 'Deliberate tilling, sowing, weeding, and seed saving for reliable crops.',
-    applications: ['Vegetable & Grain farm plots', 'Predictable clan food security'],
+    description: 'Deliberate tilling, sowing, weeding, and selective seed saving for reliable crops.',
+    applications: ['Vegetable, Grain & Legume plots', 'Stone Tilling Hoes', 'Predictable food security'],
+  },
+  herbal_medicine: {
+    id: 'herbal_medicine',
+    name: 'Culinary & Medicinal Herbalism',
+    domain: 'agriculture',
+    prerequisites: ['foraging_lore', 'seed_cultivation'],
+    requiredMaterials: [MaterialId.HERBS],
+    difficulty: 0.38,
+    questionPrompt: 'Which aromatic leaves and infusions soothe illness and season hearth stews?',
+    description: 'Cultivating culinary and restorative herbs for broths, seasoning, and household care.',
+    applications: ['Herb beds', 'Herbed Fish Stew', 'Faster health recovery'],
   },
   composting: {
     id: 'composting',
@@ -189,9 +248,9 @@ export const KNOWLEDGE_CATALOG: Record<KnowledgeId, KnowledgeDef> = {
     prerequisites: [],
     requiredMaterials: [],
     difficulty: 0.20,
-    questionPrompt: 'Where do local birds, grazers, and predators feed, nest, and migrate?',
+    questionPrompt: 'Where do local birds, grazers, fish, and predators feed, nest, and migrate?',
     description: 'Understanding local wild animal behavior, danger cues, and grazing grounds.',
-    applications: ['Safer foraging', 'Candidate species recognition'],
+    applications: ['Safer foraging', 'Stone-Tipped Spears', 'Candidate species recognition'],
   },
   animal_domestication: {
     id: 'animal_domestication',
@@ -202,7 +261,7 @@ export const KNOWLEDGE_CATALOG: Record<KnowledgeId, KnowledgeDef> = {
     difficulty: 0.46,
     questionPrompt: 'Can calm wild fowl or grazers be fed, sheltered, and bred alongside camp?',
     description: 'Selective feeding, enclosure building, and multi-generation livestock care.',
-    applications: ['Domesticated poultry & herds', 'Eggs, milk, manure, and meat'],
+    applications: ['Domesticated poultry & herds', 'Eggs, milk, wool, manure, and meat'],
   },
   wool_weaving: {
     id: 'wool_weaving',
@@ -212,19 +271,19 @@ export const KNOWLEDGE_CATALOG: Record<KnowledgeId, KnowledgeDef> = {
     requiredMaterials: [MaterialId.WOOL],
     difficulty: 0.50,
     questionPrompt: 'Can sheared sheep wool be spun into warm insulating cloth and bedding?',
-    description: 'Shearing livestock without harm and weaving fibers for winter warmth.',
-    applications: ['Warm household furnishings', 'High-value wool trade'],
+    description: 'Shearing livestock without harm and weaving fibers into durable cloth.',
+    applications: ['Woven Cloth textiles', 'Warm household furnishings', 'High-value wool trade'],
   },
   food_preservation: {
     id: 'food_preservation',
-    name: 'Smoking & Dry Food Storage',
+    name: 'Smoking, Drying & Fermentation',
     domain: 'fire',
     prerequisites: ['hearth_cooking'],
     requiredMaterials: [MaterialId.FIREWOOD],
     difficulty: 0.46,
-    questionPrompt: 'Does slow drying and smoking food extend winter survival stores?',
-    description: 'Preserving meat, grain, and fruit in dry storage pantries.',
-    applications: ['50% slower pantry spoilage', 'Winter famine prevention'],
+    questionPrompt: 'Does slow drying, smoking, and fermenting extend winter survival stores?',
+    description: 'Preserving meat, fish, grain, and fruit on drying racks and in clay vessels.',
+    applications: ['Drying Racks', 'Smoked & Preserved Rations', '50% slower pantry spoilage'],
   },
   charcoal_burning: {
     id: 'charcoal_burning',
@@ -235,7 +294,62 @@ export const KNOWLEDGE_CATALOG: Record<KnowledgeId, KnowledgeDef> = {
     difficulty: 0.58,
     questionPrompt: 'Does slow low-oxygen wood charring create a hotter, cleaner fuel?',
     description: 'Controlled pyrolysis of hardwood logs into energy-dense charcoal.',
-    applications: ['High-heat hearth & kiln fuel', 'Foundation for pottery/metallurgy'],
+    applications: ['High-heat hearth & kiln fuel', 'Foundation for kilns & metallurgy'],
+  },
+  kiln_firing: {
+    id: 'kiln_firing',
+    name: 'Enclosed Clay & Stone Kilns',
+    domain: 'craft',
+    prerequisites: ['pottery_shaping', 'charcoal_burning'],
+    requiredMaterials: [MaterialId.CLAY, MaterialId.RAW_STONE, MaterialId.CHARCOAL],
+    difficulty: 0.62,
+    questionPrompt: 'Can an enclosed dome kiln trap charcoal heat to fire stronger ceramics and smelt ore?',
+    description: 'Building clay-lined kilns that concentrate thermal energy far beyond open hearths.',
+    applications: ['Physical Kiln Workstations', 'High-strength ceramic vessels', 'Prerequisite for smelting'],
+  },
+  wheel_transport: {
+    id: 'wheel_transport',
+    name: 'Axle & Wheeled Hand Carts',
+    domain: 'craft',
+    prerequisites: ['timber_framing', 'fiber_cordage'],
+    requiredMaterials: [MaterialId.WOOD, MaterialId.CORDAGE],
+    difficulty: 0.60,
+    questionPrompt: 'Can solid timber discs mounted on greased axles roll heavy stone and grain loads?',
+    description: 'Combining rotary timber wheels and axles to multiply camp haulage capacity.',
+    applications: ['Two-Wheel Hand Carts', 'Faster construction & inter-clan trade'],
+  },
+  boatbuilding: {
+    id: 'boatbuilding',
+    name: 'River Raft & Boatbuilding',
+    domain: 'craft',
+    prerequisites: ['timber_framing', 'fiber_cordage', 'fishing_lore'],
+    requiredMaterials: [MaterialId.WOOD, MaterialId.CORDAGE],
+    difficulty: 0.64,
+    questionPrompt: 'Can lashed timber hulls cross wide rivers to reach distant fish shoals and trade partners?',
+    description: 'Constructing buoyant lashed rafts and dugout boats for river exploration and fishing.',
+    applications: ['Deep-water fishing access', 'Inter-clan river contact'],
+  },
+  metallurgy_smelting: {
+    id: 'metallurgy_smelting',
+    name: 'Copper Ore Smelting & Casting',
+    domain: 'craft',
+    prerequisites: ['kiln_firing', 'stone_knapping'],
+    requiredMaterials: [MaterialId.COPPER_ORE, MaterialId.CHARCOAL],
+    difficulty: 0.74,
+    questionPrompt: 'Can green-veined copper ore be melted in a charcoal kiln and cast into durable axe heads?',
+    description: 'Reducing copper ore with high-heat charcoal kilns to cast metal tools.',
+    applications: ['Cast Copper Axes', 'Superior durability & timber output'],
+  },
+  astronomy_calendar: {
+    id: 'astronomy_calendar',
+    name: 'Seasonal Solar & Lunar Calendar',
+    domain: 'society',
+    prerequisites: ['record_keeping'],
+    requiredMaterials: [MaterialId.RAW_STONE],
+    difficulty: 0.68,
+    questionPrompt: 'Can tracking sunrise arcs and lunar phases predict frost and planting windows accurately?',
+    description: 'Aligning standing markers with solar/lunar cycles to schedule sowing and harvests.',
+    applications: ['Lower frost crop loss', 'Coordinated clan festivals'],
   },
   record_keeping: {
     id: 'record_keeping',
@@ -274,6 +388,129 @@ export const KNOWLEDGE_CATALOG: Record<KnowledgeId, KnowledgeDef> = {
 
 export const ALL_KNOWLEDGE_IDS = Object.keys(KNOWLEDGE_CATALOG) as KnowledgeId[];
 
+/**
+ * Compositional Invention Blueprints:
+ * Combining 2+ known capabilities yields testable candidate inventions & prototypes!
+ */
+export interface CompositionalBlueprint {
+  id: string;
+  name: string;
+  componentKnowledgeIds: KnowledgeId[];
+  requiredMaterials: MaterialId[];
+  unlocksKnowledgeId?: KnowledgeId;
+  unlocksToolType?: ToolTypeId;
+  trialsNeededToVerify: number;
+  difficulty: number;
+  hypothesis: string;
+  description: string;
+}
+
+export const COMPOSITIONAL_BLUEPRINTS: CompositionalBlueprint[] = [
+  {
+    id: 'comp_fishing_net',
+    name: 'Weighted Cordage Fishing Net',
+    componentKnowledgeIds: ['fiber_cordage', 'fishing_lore'],
+    requiredMaterials: [MaterialId.CORDAGE, MaterialId.RAW_STONE],
+    unlocksToolType: 'fishing_net',
+    trialsNeededToVerify: 2,
+    difficulty: 0.34,
+    hypothesis: 'Knotting twisted plant cordage into a stone-weighted mesh should haul multiple river fish at once.',
+    description: 'Combines fiber cordage and river fish tracking into a reusable knotted net.',
+  },
+  {
+    id: 'comp_fired_cooking_pot',
+    name: 'Hearth-Fired Ceramic Cooking Pot',
+    componentKnowledgeIds: ['pottery_shaping', 'fire_making'],
+    requiredMaterials: [MaterialId.CLAY, MaterialId.FIREWOOD],
+    unlocksToolType: 'clay_pot',
+    trialsNeededToVerify: 2,
+    difficulty: 0.36,
+    hypothesis: 'Slowly firing coiled clay beside hearth coals can produce a heat-proof vessel for boiling stews.',
+    description: 'Combines clay coiling with controlled fire to unlock boiled stews and broths.',
+  },
+  {
+    id: 'comp_dome_kiln',
+    name: 'Charcoal-Drafted Dome Kiln',
+    componentKnowledgeIds: ['pottery_shaping', 'charcoal_burning'],
+    requiredMaterials: [MaterialId.CLAY, MaterialId.RAW_STONE, MaterialId.CHARCOAL],
+    unlocksKnowledgeId: 'kiln_firing',
+    trialsNeededToVerify: 2,
+    difficulty: 0.54,
+    hypothesis: 'Enclosing a charcoal fire inside a clay-and-stone dome should reach temperatures high enough for hard ceramics and smelting.',
+    description: 'Combines clay masonry with charcoal pyrolysis to invent enclosed kiln firing.',
+  },
+  {
+    id: 'comp_wheeled_cart',
+    name: 'Axled Two-Wheel Hand Cart',
+    componentKnowledgeIds: ['timber_framing', 'fiber_cordage'],
+    requiredMaterials: [MaterialId.WOOD, MaterialId.CORDAGE],
+    unlocksKnowledgeId: 'wheel_transport',
+    unlocksToolType: 'wooden_cart',
+    trialsNeededToVerify: 2,
+    difficulty: 0.52,
+    hypothesis: 'Lashing a framed timber bed onto a spinning wooden axle could double hauling loads.',
+    description: 'Combines joinery and cordage lashing to invent wheeled transport.',
+  },
+  {
+    id: 'comp_copper_smelting',
+    name: 'Kiln-Smelted Copper Axe Head',
+    componentKnowledgeIds: ['kiln_firing', 'stone_knapping'],
+    requiredMaterials: [MaterialId.COPPER_ORE, MaterialId.CHARCOAL],
+    unlocksKnowledgeId: 'metallurgy_smelting',
+    unlocksToolType: 'copper_axe',
+    trialsNeededToVerify: 3,
+    difficulty: 0.66,
+    hypothesis: 'Heating crushed green copper ore in a charcoal kiln could release molten metal for casting axe blades.',
+    description: 'Combines kiln thermal control with stone tool geometry to pioneer copper metallurgy.',
+  },
+  {
+    id: 'comp_river_raft',
+    name: 'Lashed Timber Fishing Raft',
+    componentKnowledgeIds: ['timber_framing', 'fiber_cordage', 'fishing_lore'],
+    requiredMaterials: [MaterialId.WOOD, MaterialId.CORDAGE],
+    unlocksKnowledgeId: 'boatbuilding',
+    trialsNeededToVerify: 2,
+    difficulty: 0.56,
+    hypothesis: 'Binding buoyant logs with cordage lets fishers cross deep water and explore neighboring river valleys.',
+    description: 'Combines carpentry, cordage, and aquatic lore into early watercraft.',
+  },
+  {
+    id: 'comp_herbal_broth',
+    name: 'Ceramic Herbal Restoration Broth',
+    componentKnowledgeIds: ['hearth_cooking', 'herbal_medicine', 'pottery_shaping'],
+    requiredMaterials: [MaterialId.HERBS, MaterialId.POTTERY_VESSEL],
+    trialsNeededToVerify: 2,
+    difficulty: 0.40,
+    hypothesis: 'Simmering aromatic garden herbs in ceramic pots yields restorative broths that speed recovery.',
+    description: 'Combines culinary fire, herbal cultivation, and pottery into medicinal cooking.',
+  },
+];
+
+export type PrototypeStatus = 'candidate' | 'prototype' | 'verified' | 'adopted';
+
+export interface InventionPrototype {
+  id: string;
+  blueprintId: string;
+  name: string;
+  componentKnowledgeIds: KnowledgeId[];
+  hypothesis: string;
+  description: string;
+  discovererId: string;
+  discovererName: string;
+  clanId: string;
+  status: PrototypeStatus;
+  trialsCount: number;
+  successCount: number;
+  failuresCount: number;
+  trialsNeededToVerify: number;
+  unlocksKnowledgeId?: KnowledgeId;
+  unlocksToolType?: ToolTypeId;
+  createdDay: number;
+  verifiedDay: number | null;
+  adopterClanIds: string[];
+  location: { x: number; y: number; z: number };
+}
+
 export interface ExperimentRecord {
   id: string;
   day: number;
@@ -282,6 +519,8 @@ export interface ExperimentRecord {
   agentName: string;
   clanId: string | null;
   targetKnowledgeId: KnowledgeId;
+  /** Optional compositional prototype ID when testing a multi-concept invention */
+  prototypeId?: string;
   question: string;
   materialsUsed: MaterialId[];
   outcome: 'discovered' | 'partial_insight' | 'failed';
@@ -312,35 +551,33 @@ export interface SerializedKnowledgeState {
   community: Record<string, KnowledgeId[]>;
   clan: Record<string, KnowledgeId[]>;
   interClanShared: KnowledgeId[];
-  insightProgress: Record<string, Record<string, number>>; // agentId -> knowledgeId -> 0..1
+  insightProgress: Record<string, Record<string, number>>;
   experiments: ExperimentRecord[];
   dossiers: DiscoveryDossier[];
+  prototypes?: InventionPrototype[];
   teachCountByAgent: Record<string, number>;
   discoveryCountByAgent: Record<string, number>;
   nextExpSeq: number;
+  nextProtoSeq?: number;
   rngState: number;
 }
 
 export class KnowledgeSystem {
-  /** Layer 1: Personal mastery per inhabitant */
   public individual: Map<string, Set<KnowledgeId>> = new Map();
-  /** Layer 2: Household-held shared knowledge */
   public household: Map<string, Set<KnowledgeId>> = new Map();
-  /** Layer 3: Community/settlement knowledge (keyed by clan settlement id) */
   public community: Map<string, Set<KnowledgeId>> = new Map();
-  /** Layer 4: Institutional clan knowledge */
   public clan: Map<string, Set<KnowledgeId>> = new Map();
-  /** Layer 5: Inter-clan exchanged humanity knowledge */
   public interClanShared: Set<KnowledgeId> = new Set();
 
-  /** Partial insight 0..1 gained from observations and failed experiments */
   public insightProgress: Map<string, Map<KnowledgeId, number>> = new Map();
   public experiments: ExperimentRecord[] = [];
   public dossiers: DiscoveryDossier[] = [];
+  public prototypes: InventionPrototype[] = [];
   public teachCountByAgent: Map<string, number> = new Map();
   public discoveryCountByAgent: Map<string, number> = new Map();
 
   private nextExpSeq = 1;
+  private nextProtoSeq = 1;
   private rngState: number;
   private prng: () => number;
 
@@ -354,16 +591,10 @@ export class KnowledgeSystem {
     return this.prng();
   }
 
-  /**
-   * Seeds realistic diverse starting intuition for the 12 founders:
-   * Notice NO founder starts with fire_making, hearth_cooking, domestication, or advanced masonry!
-   * Different individuals start with modest foraging, tracking, or basic stone intuition.
-   */
   public initializeFounders(inhabitants: Inhabitant[]): void {
     for (let i = 0; i < inhabitants.length; i++) {
       const a = inhabitants[i];
       if (!a.alive) continue;
-      // Basic universal foraging intuition; half also know simple wildlife tracking or basic stone intuition
       this.grantIndividual(a.id, 'foraging_lore', a.householdId, a.clanId);
       if (i % 2 === 0) {
         this.grantIndividual(a.id, 'animal_observation', a.householdId, a.clanId);
@@ -372,6 +603,9 @@ export class KnowledgeSystem {
       }
       if (a.personality.curiosity > 0.65) {
         this.addInsight(a.id, 'ember_preservation', 0.25);
+      }
+      if (i % 3 === 0) {
+        this.addInsight(a.id, 'fiber_cordage', 0.28);
       }
     }
   }
@@ -459,7 +693,6 @@ export class KnowledgeSystem {
     set.add(id);
     this.insightProgress.get(agentId)?.delete(id);
 
-    // Promote into household layer if household exists
     if (householdId) {
       let hhSet = this.household.get(householdId);
       if (!hhSet) {
@@ -468,7 +701,6 @@ export class KnowledgeSystem {
       }
       hhSet.add(id);
     }
-    // Promote into community layer once >= 1 adult holds it in a small founding clan
     if (clanId) {
       let commSet = this.community.get(clanId);
       if (!commSet) {
@@ -476,7 +708,6 @@ export class KnowledgeSystem {
         this.community.set(clanId, commSet);
       }
       if (commSet.has(id)) {
-        // Already in community — second learner institutionalizes it into clan layer
         let clanSet = this.clan.get(clanId);
         if (!clanSet) {
           clanSet = new Set();
@@ -490,7 +721,6 @@ export class KnowledgeSystem {
     return true;
   }
 
-  /** Returns all causally eligible next discoveries for an inhabitant given their prerequisites. */
   public getEligibleExperiments(agent: Inhabitant): KnowledgeDef[] {
     const known = this.individual.get(agent.id) ?? new Set<KnowledgeId>();
     const eligible: KnowledgeDef[] = [];
@@ -506,10 +736,156 @@ export class KnowledgeSystem {
   }
 
   /**
-   * Executes a grounded experiment by an individual.
-   * Outcomes can be: 'discovered', 'partial_insight', or 'failed'.
-   * Failed experiments still yield modest insight (preventing infinite blind loops) without guaranteeing success.
+   * Finds compositional blueprints whose 2+ component concepts are known by the agent/clan
+   * and have not yet been adopted by that clan.
    */
+  public getEligibleCompositionalBlueprints(agent: Inhabitant): CompositionalBlueprint[] {
+    if (!agent.clanId) return [];
+    const out: CompositionalBlueprint[] = [];
+    for (const bp of COMPOSITIONAL_BLUEPRINTS) {
+      const alreadyAdopted = this.prototypes.some(
+        (p) => p.blueprintId === bp.id && p.clanId === agent.clanId && p.status === 'adopted'
+      );
+      if (alreadyAdopted) continue;
+      const allComponentsKnown = bp.componentKnowledgeIds.every(
+        (cid) => this.hasIndividual(agent.id, cid) || this.hasClan(agent.clanId, cid)
+      );
+      if (allComponentsKnown) out.push(bp);
+    }
+    return out;
+  }
+
+  /**
+   * Executes a compositional invention trial combining 2+ known capabilities into a candidate prototype.
+   * Can fail informatively, build a prototype, replicate/verify it, and finally adopt it into clan knowledge.
+   */
+  public runCompositionalTrial(params: {
+    agent: Inhabitant;
+    blueprintId: string;
+    availableMaterials: Set<MaterialId>;
+    day: number;
+    tick: number;
+    history?: HistoryLog;
+  }): { prototype: InventionPrototype; record: ExperimentRecord } | null {
+    const { agent, blueprintId, availableMaterials, day, tick, history } = params;
+    if (!agent.clanId) return null;
+    const bp = COMPOSITIONAL_BLUEPRINTS.find((b) => b.id === blueprintId);
+    if (!bp) return null;
+
+    let proto = this.prototypes.find((p) => p.blueprintId === bp.id && p.clanId === agent.clanId);
+    if (!proto) {
+      proto = {
+        id: `proto_${this.nextProtoSeq++}`,
+        blueprintId: bp.id,
+        name: bp.name,
+        componentKnowledgeIds: [...bp.componentKnowledgeIds],
+        hypothesis: bp.hypothesis,
+        description: bp.description,
+        discovererId: agent.id,
+        discovererName: agent.name,
+        clanId: agent.clanId,
+        status: 'candidate',
+        trialsCount: 0,
+        successCount: 0,
+        failuresCount: 0,
+        trialsNeededToVerify: bp.trialsNeededToVerify,
+        unlocksKnowledgeId: bp.unlocksKnowledgeId,
+        unlocksToolType: bp.unlocksToolType,
+        createdDay: day,
+        verifiedDay: null,
+        adopterClanIds: [],
+        location: { x: Math.round(agent.x), y: Math.round(agent.y), z: Math.round(agent.z) },
+      };
+      this.prototypes.push(proto);
+    }
+
+    proto.trialsCount++;
+    const hasMats = bp.requiredMaterials.some((m) => availableMaterials.has(m));
+    const inventiveness = agent.personality.inventiveness ?? agent.personality.curiosity;
+    const patience = agent.personality.patience ?? agent.personality.diligence;
+    const successChance = Math.min(
+      0.88,
+      Math.max(
+        0.18,
+        0.34 +
+          inventiveness * 0.25 +
+          patience * 0.12 +
+          proto.failuresCount * 0.1 +
+          (hasMats ? 0.14 : -0.14) -
+          bp.difficulty * 0.3
+      )
+    );
+
+    const roll = this.rand();
+    let outcome: ExperimentRecord['outcome'] = 'failed';
+    let summary = '';
+
+    if (roll < successChance) {
+      proto.successCount++;
+      outcome = proto.successCount >= proto.trialsNeededToVerify ? 'discovered' : 'partial_insight';
+      if (proto.successCount >= proto.trialsNeededToVerify) {
+        proto.status = 'adopted';
+        proto.verifiedDay = day;
+        if (!proto.adopterClanIds.includes(agent.clanId)) proto.adopterClanIds.push(agent.clanId);
+        if (bp.unlocksKnowledgeId) {
+          this.grantIndividual(agent.id, bp.unlocksKnowledgeId, agent.householdId, agent.clanId);
+          // Second grant institutionalizes verified invention into clan layer
+          let clanSet = this.clan.get(agent.clanId);
+          if (!clanSet) {
+            clanSet = new Set();
+            this.clan.set(agent.clanId, clanSet);
+          }
+          clanSet.add(bp.unlocksKnowledgeId);
+        }
+        this.discoveryCountByAgent.set(agent.id, (this.discoveryCountByAgent.get(agent.id) ?? 0) + 1);
+        summary = `${agent.name} verified & adopted compositional invention "${bp.name}" (combining ${bp.componentKnowledgeIds.join(' + ')}) after ${proto.trialsCount} trial(s).`;
+
+        history?.recordDiscovery({
+          tick,
+          day,
+          key: `comp_${bp.id}_${agent.clanId}`,
+          name: bp.name,
+          category: 'invention',
+          inventorId: agent.id,
+          inventorName: agent.name,
+          householdId: agent.householdId ?? undefined,
+          clanId: agent.clanId,
+          materialsUsed: bp.requiredMaterials,
+          applications: [bp.description],
+          description: `${bp.hypothesis} (${bp.componentKnowledgeIds.join(' + ')})`,
+          impact: bp.description,
+          location: { ...proto.location },
+        });
+      } else {
+        proto.status = 'prototype';
+        summary = `${agent.name} built a working prototype of "${bp.name}" (${proto.successCount}/${proto.trialsNeededToVerify} replications needed to verify).`;
+      }
+    } else {
+      proto.failuresCount++;
+      outcome = 'failed';
+      summary = `${agent.name}'s prototype trial for "${bp.name}" failed (${proto.failuresCount} failure(s)), yielding structural lessons for the next attempt.`;
+    }
+
+    const rec: ExperimentRecord = {
+      id: `exp_${this.nextExpSeq++}`,
+      day,
+      tick,
+      agentId: agent.id,
+      agentName: agent.name,
+      clanId: agent.clanId,
+      targetKnowledgeId: bp.unlocksKnowledgeId ?? bp.componentKnowledgeIds[0],
+      prototypeId: proto.id,
+      question: bp.hypothesis,
+      materialsUsed: [...bp.requiredMaterials],
+      outcome,
+      insightGain: outcome === 'discovered' ? 1 : outcome === 'partial_insight' ? 0.5 : 0.15,
+      summary,
+    };
+    this.experiments.unshift(rec);
+    if (this.experiments.length > 180) this.experiments.pop();
+    return { prototype: proto, record: rec };
+  }
+
   public runExperiment(params: {
     agent: Inhabitant;
     targetId: KnowledgeId;
@@ -524,6 +900,7 @@ export class KnowledgeSystem {
       def.requiredMaterials.length === 0 ||
       def.requiredMaterials.some((m) => availableMaterials.has(m));
     const currentInsight = this.getInsight(agent.id, targetId);
+    const inventiveness = agent.personality.inventiveness ?? agent.personality.curiosity;
 
     const skillFactor =
       (agent.skills.foraging +
@@ -535,8 +912,9 @@ export class KnowledgeSystem {
       0.92,
       Math.max(
         0.12,
-        0.28 +
-          agent.personality.curiosity * 0.25 +
+        0.26 +
+          agent.personality.curiosity * 0.18 +
+          inventiveness * 0.12 +
           currentInsight * 0.55 +
           skillFactor * 0.2 +
           (hasMats ? 0.14 : -0.18) -
@@ -556,7 +934,6 @@ export class KnowledgeSystem {
       this.discoveryCountByAgent.set(agent.id, (this.discoveryCountByAgent.get(agent.id) ?? 0) + 1);
       summary = `${agent.name} succeeded in testing "${def.name}" and mastered its practical principles.`;
 
-      // Record dossier & Chronicle discovery if first-of-kind or first in clan
       const existingDossier = this.dossiers.find((d) => d.knowledgeId === targetId);
       if (!existingDossier) {
         this.dossiers.push({
@@ -622,14 +999,10 @@ export class KnowledgeSystem {
       summary,
     };
     this.experiments.unshift(rec);
-    if (this.experiments.length > 160) this.experiments.pop();
+    if (this.experiments.length > 180) this.experiments.pop();
     return rec;
   }
 
-  /**
-   * Transmits one piece of knowledge from a knowledgeable teacher to a learner
-   * (family member, child, or clan peer). Updates household, community, clan, and inter-clan layers honestly.
-   */
   public teachKnowledge(params: {
     teacher: Inhabitant;
     learner: Inhabitant;
@@ -645,7 +1018,6 @@ export class KnowledgeSystem {
     const learnerSet = this.individual.get(learner.id) ?? new Set<KnowledgeId>();
     let target: KnowledgeId | null = params.knowledgeId ?? null;
     if (!target || !teacherSet.has(target) || learnerSet.has(target)) {
-      // Pick first knowledge teacher holds that learner lacks
       for (const k of teacherSet) {
         if (!learnerSet.has(k)) {
           target = k;
@@ -685,7 +1057,6 @@ export class KnowledgeSystem {
     return { taught: true, knowledgeId: target, promotedLayer };
   }
 
-  /** Exchanges clan knowledge organically between two clans that have established friendly contact. */
   public stepInterClanExchange(clans: Clan[], inhabitants: Inhabitant[]): void {
     for (const c of clans) {
       for (const otherId of c.discoveredClanIds ?? []) {
@@ -729,6 +1100,9 @@ export class KnowledgeSystem {
     return {
       totalDossiers: this.dossiers.length,
       totalExperiments: this.experiments.length,
+      totalPrototypes: this.prototypes.length,
+      adoptedInventions: this.prototypes.filter((p) => p.status === 'adopted' || p.status === 'verified').length,
+      failedExperiments: this.experiments.filter((e) => e.outcome === 'failed').length,
       interClanSharedCount: this.interClanShared.size,
       topTeacher: topTeacherId ? { id: topTeacherId, name: byId(topTeacherId)!, count: topTeachCount } : null,
       topDiscoverer: topDiscovererId
@@ -762,9 +1136,11 @@ export class KnowledgeSystem {
       insightProgress: insightObj,
       experiments: JSON.parse(JSON.stringify(this.experiments)),
       dossiers: JSON.parse(JSON.stringify(this.dossiers)),
+      prototypes: JSON.parse(JSON.stringify(this.prototypes)),
       teachCountByAgent: Object.fromEntries(this.teachCountByAgent.entries()),
       discoveryCountByAgent: Object.fromEntries(this.discoveryCountByAgent.entries()),
       nextExpSeq: this.nextExpSeq,
+      nextProtoSeq: this.nextProtoSeq,
       rngState: this.rngState,
     };
   }
@@ -782,7 +1158,9 @@ export class KnowledgeSystem {
     if (!data) {
       this.experiments = [];
       this.dossiers = [];
+      this.prototypes = [];
       this.nextExpSeq = 1;
+      this.nextProtoSeq = 1;
       if (fallbackInhabitants) this.initializeFounders(fallbackInhabitants);
       return;
     }
@@ -805,9 +1183,11 @@ export class KnowledgeSystem {
     }
     this.experiments = Array.isArray(data.experiments) ? JSON.parse(JSON.stringify(data.experiments)) : [];
     this.dossiers = Array.isArray(data.dossiers) ? JSON.parse(JSON.stringify(data.dossiers)) : [];
+    this.prototypes = Array.isArray(data.prototypes) ? JSON.parse(JSON.stringify(data.prototypes)) : [];
     for (const [k, v] of Object.entries(data.teachCountByAgent ?? {})) this.teachCountByAgent.set(k, Number(v));
     for (const [k, v] of Object.entries(data.discoveryCountByAgent ?? {})) this.discoveryCountByAgent.set(k, Number(v));
     this.nextExpSeq = Number(data.nextExpSeq ?? 1);
+    this.nextProtoSeq = Number(data.nextProtoSeq ?? this.prototypes.length + 1);
     this.rngState = Number(data.rngState ?? this.rngState);
     this.prng = createPRNG(this.rngState);
   }

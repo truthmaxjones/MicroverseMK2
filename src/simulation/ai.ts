@@ -46,8 +46,9 @@ import type { HistoryLog, SeasonName } from './history';
 import type { KnowledgeSystem } from './knowledge';
 import type { FireSystem } from './fire';
 import type { FaunaSystem } from './fauna';
-import type { AgricultureSystem } from './agriculture';
+import type { AgricultureSystem, CropFamilyId } from './agriculture';
 import type { WishCouncilSystem } from './wishes';
+import { type CraftingAndToolsSystem, TOOL_RECIPES, ALL_TOOL_TYPES } from './crafting';
 import type { EventDrivenScheduler } from './scheduler';
 import type { HierarchicalSpatialIndex } from './spatialIndex';
 import type { SharedSimulationCache } from './simulationCache';
@@ -80,6 +81,7 @@ export interface AIContext {
   fauna?: FaunaSystem;
   agriculture?: AgricultureSystem;
   wishes?: WishCouncilSystem;
+  crafting?: CraftingAndToolsSystem;
   scheduler?: EventDrivenScheduler;
   spatialIndex?: HierarchicalSpatialIndex;
   cache?: SharedSimulationCache;
@@ -876,9 +878,12 @@ export function selectGoalAndPlan(agent: Inhabitant, ctx: AIContext): void {
       if (!litHearth) return 0;
       const hasRaw =
         getItemCount(stockpile.inventory, MaterialId.RAW_MEAT) > 0 ||
+        getItemCount(stockpile.inventory, MaterialId.RAW_FISH) > 0 ||
         getItemCount(stockpile.inventory, MaterialId.VEGETABLES) > 0 ||
+        getItemCount(stockpile.inventory, MaterialId.LEGUMES) > 0 ||
         getItemCount(stockpile.inventory, MaterialId.GRAIN) > 0 ||
-        getItemCount(agent.inventory, MaterialId.RAW_MEAT) > 0;
+        getItemCount(agent.inventory, MaterialId.RAW_MEAT) > 0 ||
+        getItemCount(agent.inventory, MaterialId.RAW_FISH) > 0;
       return hasRaw ? 44 + agent.personality.diligence * 12 : 0;
     })(),
     TEND_FARM: (() => {
@@ -890,7 +895,7 @@ export function selectGoalAndPlan(agent: Inhabitant, ctx: AIContext): void {
         (p) => p.clanId === clanId && (p.stage === 'mature' || p.moisture < 0.45)
       );
       if (readyPlot) return 46 + agent.personality.diligence * 10;
-      if (stockSeeds >= 2 && ctx.season !== 'Winter' && ctx.agriculture.plots.filter((p) => p.clanId === clanId).length < 4) {
+      if (stockSeeds >= 2 && ctx.season !== 'Winter' && ctx.agriculture.plots.filter((p) => p.clanId === clanId).length < 5) {
         return 36 + (ctx.season === 'Spring' ? 14 : 0);
       }
       return 0;
@@ -915,14 +920,38 @@ export function selectGoalAndPlan(agent: Inhabitant, ctx: AIContext): void {
       }
       return 0;
     })(),
+    CRAFT_TOOL: (() => {
+      if (isChild || !ctx.crafting || !ctx.knowledge || !stockpile) return 0;
+      const clanId = agent.clanId ?? 'clan_1';
+      const activeTools = ctx.crafting.getClanTools(clanId, false);
+      const brokenTools = ctx.crafting.getClanTools(clanId, true).filter((t) => t.broken);
+      if (brokenTools.length > 0) return 42 + agent.personality.diligence * 10;
+      if (!ctx.crafting.hasWorkstation(clanId, 'workbench') && stockWood >= 4 && stockStone >= 2) {
+        return 40 + agent.personality.diligence * 10;
+      }
+      if (activeTools.length < 4 && (stockWood >= 2 || stockStone >= 2)) {
+        return 38 + (agent.personality.inventiveness ?? agent.personality.curiosity) * 14;
+      }
+      return 0;
+    })(),
+    FISH_WATER: (() => {
+      if (isChild || !ctx.fauna || !stockpile) return 0;
+      const nearbyShoals = ctx.fauna.getShoalsNear(agent.x, agent.z, 34).filter((s) => s.population > 3);
+      if (nearbyShoals.length === 0) return 0;
+      const knowsFishing = ctx.knowledge ? ctx.knowledge.clanKnows(agent.clanId ?? 'clan_1', 'fishing_lore') : false;
+      const foodPressure = stockFood + hhFood < 10 ? 16 : 0;
+      return 24 + foodPressure + (knowsFishing ? 12 : 0) + (agent.personality.patience ?? agent.personality.caution) * 10;
+    })(),
     EXPERIMENT: (() => {
       if (isChild || !ctx.knowledge || !stockpile) return 0;
       if (agent.hunger > 55 || agent.hydration < 45 || agent.energy < 40) return 0;
       const lastExp = agent.decisions.find((d) => d.goal === 'EXPERIMENT');
-      if (lastExp && tick - lastExp.tick < 620) return 0;
+      if (lastExp && tick - lastExp.tick < 560) return 0;
+      const compBlueprints = ctx.knowledge.getEligibleCompositionalBlueprints(agent);
       const topic = ctx.knowledge.pickExperimentTopic(agent.id, agent.clanId);
-      if (!topic) return 0;
-      return 18 + agent.personality.curiosity * 18 + (stockFood >= 6 && stockWood >= 12 ? 8 : 0);
+      if (!topic && compBlueprints.length === 0) return 0;
+      const invTrait = agent.personality.inventiveness ?? agent.personality.curiosity;
+      return 18 + agent.personality.curiosity * 14 + invTrait * 10 + (compBlueprints.length > 0 ? 8 : 0) + (stockFood >= 6 && stockWood >= 12 ? 8 : 0);
     })(),
     TEACH: (() => {
       if (isChild || !ctx.knowledge) return 0;
@@ -1655,11 +1684,63 @@ function buildPlanForGoal(
     };
   }
 
-  if (goal === 'EXPERIMENT' && stockpile && ctx.knowledge) {
-    const topic = ctx.knowledge.pickExperimentTopic(agent.id, agent.clanId);
-    if (!topic) return null;
+  if (goal === 'CRAFT_TOOL' && stockpile && ctx.crafting) {
+    const ws = ctx.crafting.getClanWorkstations(agent.clanId ?? 'clan_1')[0];
+    const craftSpot = ws ? { x: ws.x, y: ws.y, z: ws.z } : stockpile.position;
     return {
-      reason: `Experimenting to understand ${topic.name}`,
+      reason: ws
+        ? `Crafting & maintaining physical clan tools at ${ws.name}`
+        : `Building workbench and crafting physical tools near stockpile`,
+      steps: [
+        { type: 'MOVE', targetPos: craftSpot },
+        { type: 'CRAFT', targetPos: craftSpot, durationSec: 2.0 },
+      ],
+    };
+  }
+
+  if (goal === 'FISH_WATER' && ctx.fauna) {
+    const shoals = ctx.fauna.getShoalsNear(agent.x, agent.z, 34).filter((s) => s.population > 3);
+    const shoal = shoals[0];
+    if (!shoal) return null;
+    // Find closest standable shore bank adjacent to the shoal
+    let bankPos: Vec3i | null = null;
+    let bestD = Infinity;
+    for (let r = 1; r <= 5 && !bankPos; r++) {
+      for (let ox = -r; ox <= r; ox++) {
+        for (let oz = -r; oz <= r; oz++) {
+          if (Math.abs(ox) !== r && Math.abs(oz) !== r) continue;
+          const bx = Math.round(shoal.x) + ox;
+          const bz = Math.round(shoal.z) + oz;
+          const by = world.getSafeGroundY(bx, bz);
+          if (world.isSafeGroundStandable(bx, by, bz)) {
+            const d = Math.hypot(bx - agent.x, bz - agent.z);
+            if (d < bestD) {
+              bestD = d;
+              bankPos = { x: bx, y: by, z: bz };
+            }
+          }
+        }
+      }
+    }
+    if (!bankPos) return null;
+    return {
+      reason: `Fishing ${shoal.species.replace('_', ' ')} at ${shoal.name}`,
+      steps: [
+        { type: 'MOVE', targetPos: bankPos },
+        { type: 'FISH', targetPos: bankPos, targetAgentId: shoal.id, targetMaterialId: MaterialId.RAW_FISH, durationSec: 2.2 },
+      ],
+    };
+  }
+
+  if (goal === 'EXPERIMENT' && stockpile && ctx.knowledge) {
+    const compBlueprints = ctx.knowledge.getEligibleCompositionalBlueprints(agent);
+    const topic = ctx.knowledge.pickExperimentTopic(agent.id, agent.clanId);
+    if (!topic && compBlueprints.length === 0) return null;
+    const label = compBlueprints.length > 0 ? compBlueprints[0].name : topic!.name;
+    return {
+      reason: compBlueprints.length > 0
+        ? `Testing compositional prototype: ${label}`
+        : `Experimenting to understand ${label}`,
       steps: [
         { type: 'MOVE', targetPos: stockpile.position },
         { type: 'STUDY_EXPERIMENT', targetPos: stockpile.position, durationSec: 2.2 },
@@ -1832,6 +1913,12 @@ export function stepInhabitantSimulation(agent: Inhabitant, ctx: AIContext, dt: 
       break;
     case 'ANIMAL_CARE':
       executeAnimalCareStep(agent, step, ctx, dt);
+      break;
+    case 'CRAFT':
+      executeCraftStep(agent, step, ctx, dt);
+      break;
+    case 'FISH':
+      executeFishStep(agent, step, ctx, dt);
       break;
     case 'STUDY_EXPERIMENT':
       executeExperimentStep(agent, step, ctx, dt);
@@ -2138,12 +2225,16 @@ function executeFellTreeStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx
   agent.yaw = Math.atan2(tree.base.x + 0.5 - agent.x, tree.base.z + 0.5 - agent.z);
   agent.heldMaterialId = MaterialId.WOOD;
 
+  // Equip best available physical woodcutting tool (Stone Axe / Copper Axe) for real speed & durability
+  ctx.crafting?.equipBestToolForTask(agent, 'woodcutting');
+  const toolMult = ctx.crafting ? ctx.crafting.getToolEfficiencyMultiplier(agent, 'woodcutting') : 1.0;
+
   const duration =
     (step.durationSec ?? 2.1) /
-    (agent.body.workOutputMultiplier * (0.7 + agent.skills.woodcutting * 0.3));
+    (agent.body.workOutputMultiplier * (0.7 + agent.skills.woodcutting * 0.3) * toolMult);
   step.progressSec = (step.progressSec ?? 0) + dt;
 
-  if (step.progressSec >= Math.max(0.65, duration)) {
+  if (step.progressSec >= Math.max(0.55, duration)) {
     const result = world.beginControlledTreeFelling(
       tree.base.x,
       tree.base.y,
@@ -2155,6 +2246,7 @@ function executeFellTreeStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx
     );
 
     if (result) {
+      ctx.crafting?.applyToolWear(agent, 1);
       ctx.ecology?.onBlockHarvested(tree.base.x, tree.base.y, tree.base.z);
       ctx.ecology?.recordTreeHarvested(result.totals);
       agent.skills.woodcutting = Number(Math.min(5, agent.skills.woodcutting + 0.06).toFixed(3));
@@ -2877,14 +2969,25 @@ function executeCookStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx: AI
   const clanId = agent.clanId ?? 'clan_1';
   const hearth = ctx.fire.hearths.find((h) => h.clanId === clanId && h.fuelBurnSecRemaining > 10);
   if (hearth) {
+    ctx.crafting?.equipBestToolForTask(agent, 'cooking');
     const sourceInv = stockpile ? stockpile.inventory : agent.inventory;
+    const hasPottery =
+      Boolean(ctx.crafting?.getClanTools(clanId, false).some((t) => t.type === 'clay_pot')) ||
+      getItemCount(sourceInv, MaterialId.POTTERY_VESSEL) >= 1;
+    const knowsPreservation = ctx.knowledge ? ctx.knowledge.clanKnows(clanId, 'food_preservation') : false;
     const cookedMat = ctx.fire.cookAtHearth({
       hearth,
       sourceInv,
       day: ctx.dayCount ?? 1,
       tick: ctx.tick,
+      cookAgent: agent,
+      hasPottery,
+      knowsPreservation,
       history: ctx.history,
     });
+    if (cookedMat !== null) {
+      ctx.crafting?.applyToolWear(agent, 1);
+    }
     markLastDecisionOutcome(agent, cookedMat !== null ? 'success' : 'failed');
   } else {
     markLastDecisionOutcome(agent, 'failed');
@@ -2899,7 +3002,9 @@ function executeFarmWorkStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx
   }
   agent.vx = 0;
   agent.vz = 0;
-  step.progressSec = (step.progressSec ?? 0) + dt;
+  ctx.crafting?.equipBestToolForTask(agent, 'farming');
+  const toolMult = ctx.crafting ? ctx.crafting.getToolEfficiencyMultiplier(agent, 'farming') : 1.0;
+  step.progressSec = (step.progressSec ?? 0) + dt * toolMult;
   if (step.progressSec < (step.durationSec ?? 1.8)) return;
 
   const stockpile = getPrimaryStockpile(ctx, agent);
@@ -2918,17 +3023,30 @@ function executeFarmWorkStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx
         ctx.history
       );
       if (res && res.foodAdded > 0) {
-        const outMat = existingPlot.crop === 'grain' ? MaterialId.GRAIN : MaterialId.VEGETABLES;
+        const outMat =
+          existingPlot.crop === 'grain'
+            ? MaterialId.GRAIN
+            : existingPlot.crop === 'legumes'
+            ? MaterialId.LEGUMES
+            : existingPlot.crop === 'herbs'
+            ? MaterialId.HERBS
+            : existingPlot.crop === 'orchard'
+            ? MaterialId.FRUIT
+            : MaterialId.VEGETABLES;
         ctx.economy?.recordGathered(outMat, res.foodAdded);
+        ctx.crafting?.applyToolWear(agent, 1);
       }
       markLastDecisionOutcome(agent, res && res.foodAdded > 0 ? 'success' : 'failed');
     } else {
       existingPlot.moisture = Math.min(1, existingPlot.moisture + 0.38);
       if (stockpile) ctx.agriculture.fertilizePlot(existingPlot.id, stockpile.inventory);
+      ctx.crafting?.applyToolWear(agent, 1);
       markLastDecisionOutcome(agent, 'success');
     }
   } else if (stockpile && clan) {
-    const crop = (ctx.tick % 3 === 0 ? 'grain' : 'vegetables') as 'vegetables' | 'grain';
+    const cropPool: CropFamilyId[] = ['vegetables', 'grain', 'legumes', 'herbs', 'orchard'];
+    const existingCount = ctx.agriculture.plots.filter((p) => p.clanId === clanId).length;
+    const crop = cropPool[(existingCount + ctx.tick) % cropPool.length];
     const planted = ctx.agriculture.plantPlot({
       clan,
       householdId: agent.householdId,
@@ -2941,6 +3059,7 @@ function executeFarmWorkStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx
       tick: ctx.tick,
       history: ctx.history,
     });
+    if (planted) ctx.crafting?.applyToolWear(agent, 1);
     markLastDecisionOutcome(agent, planted ? 'success' : 'failed');
   }
   agent.plan.shift();
@@ -3003,6 +3122,120 @@ function executeAnimalCareStep(agent: Inhabitant, step: Inhabitant['plan'][0], c
   agent.plan.shift();
 }
 
+function executeCraftStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx: AIContext, dt: number): void {
+  if (!ctx.crafting || !ctx.knowledge || !ctx.society) {
+    agent.plan.shift();
+    return;
+  }
+  agent.vx = 0;
+  agent.vz = 0;
+  step.progressSec = (step.progressSec ?? 0) + dt;
+  if (step.progressSec < (step.durationSec ?? 2.0)) return;
+
+  const clan = ctx.society.getClan(agent.clanId);
+  const stockpile = getPrimaryStockpile(ctx, agent);
+  if (!clan || !stockpile) {
+    markLastDecisionOutcome(agent, 'failed');
+    agent.plan.shift();
+    return;
+  }
+
+  // 1. Repair broken clan tool if possible
+  const broken = ctx.crafting.getClanTools(clan.id, true).find((t) => t.broken);
+  if (broken && ctx.crafting.repairTool(broken.id, stockpile.inventory)) {
+    agent.skills.building = Number(Math.min(5, agent.skills.building + 0.04).toFixed(3));
+    markLastDecisionOutcome(agent, 'success');
+    agent.plan.shift();
+    return;
+  }
+
+  // 2. Build workbench if missing
+  if (!ctx.crafting.hasWorkstation(clan.id, 'workbench')) {
+    const wx = stockpile.position.x + 2;
+    const wz = stockpile.position.z - 2;
+    const wy = ctx.world.getSafeGroundY(wx, wz);
+    const built = ctx.crafting.buildWorkstation({
+      clan,
+      householdId: agent.householdId,
+      kind: 'workbench',
+      x: wx,
+      y: wy,
+      z: wz,
+      sourceInv: stockpile.inventory,
+      builderId: agent.id,
+      day: ctx.dayCount ?? 1,
+      tick: ctx.tick,
+      history: ctx.history,
+    });
+    if (built) {
+      agent.skills.building = Number(Math.min(5, agent.skills.building + 0.06).toFixed(3));
+      markLastDecisionOutcome(agent, 'success');
+      agent.plan.shift();
+      return;
+    }
+  }
+
+  // 3. Craft highest-need physical tool for which clan knows prerequisites & has real materials
+  let crafted = null;
+  for (const tType of ALL_TOOL_TYPES) {
+    const recipe = TOOL_RECIPES[tType];
+    const alreadyCount = ctx.crafting.getClanTools(clan.id, false).filter((t) => t.type === tType).length;
+    if (alreadyCount >= 2) continue;
+    const hasMats = recipe.ingredients.every((ing) => getItemCount(stockpile.inventory, ing.materialId) >= ing.quantity);
+    if (!hasMats) continue;
+    crafted = ctx.crafting.craftTool({
+      type: tType,
+      clan,
+      crafter: agent,
+      sourceInv: stockpile.inventory,
+      knowledge: ctx.knowledge,
+      day: ctx.dayCount ?? 1,
+      tick: ctx.tick,
+      history: ctx.history,
+    });
+    if (crafted) break;
+  }
+  if (crafted) {
+    agent.equippedToolId = crafted.id;
+    crafted.ownerAgentId = agent.id;
+    agent.skills.building = Number(Math.min(5, agent.skills.building + 0.05).toFixed(3));
+    markLastDecisionOutcome(agent, 'success');
+  } else {
+    markLastDecisionOutcome(agent, 'failed');
+  }
+  agent.plan.shift();
+}
+
+function executeFishStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx: AIContext, dt: number): void {
+  if (!ctx.fauna) {
+    agent.plan.shift();
+    return;
+  }
+  agent.vx = 0;
+  agent.vz = 0;
+  ctx.crafting?.equipBestToolForTask(agent, 'fishing');
+  const toolMult = ctx.crafting ? ctx.crafting.getToolEfficiencyMultiplier(agent, 'fishing') : 1.0;
+  step.progressSec = (step.progressSec ?? 0) + dt * toolMult;
+  if (step.progressSec < (step.durationSec ?? 2.2)) return;
+
+  const shoalId = step.targetAgentId ?? ctx.fauna.getShoalsNear(agent.x, agent.z, 12)[0]?.id;
+  if (shoalId) {
+    const maxCatch = toolMult >= 1.5 ? 2 : 1;
+    const caught = ctx.fauna.catchFish(shoalId, agent.inventory, maxCatch);
+    if (caught > 0) {
+      ctx.economy?.recordGathered(MaterialId.RAW_FISH, caught);
+      ctx.crafting?.applyToolWear(agent, 1);
+      agent.skills.foraging = Number(Math.min(5, agent.skills.foraging + 0.04).toFixed(3));
+      markLastDecisionOutcome(agent, 'success');
+    } else {
+      markLastDecisionOutcome(agent, 'failed');
+    }
+  } else {
+    markLastDecisionOutcome(agent, 'failed');
+  }
+  agent.plan.shift();
+}
+
 function executeExperimentStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx: AIContext, dt: number): void {
   if (!ctx.knowledge || !ctx.history) {
     agent.plan.shift();
@@ -3013,14 +3246,34 @@ function executeExperimentStep(agent: Inhabitant, step: Inhabitant['plan'][0], c
   step.progressSec = (step.progressSec ?? 0) + dt;
   if (step.progressSec < (step.durationSec ?? 2.2)) return;
 
-  const topic = ctx.knowledge.pickExperimentTopic(agent.id, agent.clanId);
   const stockpile = getPrimaryStockpile(ctx, agent);
-  if (topic) {
-    const avail = new Set<MaterialId>();
-    for (const item of agent.inventory.items) if (item.quantity > 0) avail.add(item.materialId);
-    if (stockpile) {
-      for (const item of stockpile.inventory.items) if (item.quantity > 0) avail.add(item.materialId);
+  const avail = new Set<MaterialId>();
+  for (const item of agent.inventory.items) if (item.quantity > 0) avail.add(item.materialId);
+  if (stockpile) {
+    for (const item of stockpile.inventory.items) if (item.quantity > 0) avail.add(item.materialId);
+  }
+
+  // Prioritize compositional multi-concept inventions when clan holds all component knowledge
+  const compBlueprints = ctx.knowledge.getEligibleCompositionalBlueprints(agent);
+  if (compBlueprints.length > 0 && (ctx.tick % 2 === 0 || !ctx.knowledge.pickExperimentTopic(agent.id, agent.clanId))) {
+    const bp = compBlueprints[ctx.tick % compBlueprints.length];
+    const res = ctx.knowledge.runCompositionalTrial({
+      agent,
+      blueprintId: bp.id,
+      availableMaterials: avail,
+      day: ctx.dayCount ?? 1,
+      tick: ctx.tick,
+      history: ctx.history,
+    });
+    if (res) {
+      markLastDecisionOutcome(agent, res.record.outcome === 'failed' ? 'failed' : 'success');
+      agent.plan.shift();
+      return;
     }
+  }
+
+  const topic = ctx.knowledge.pickExperimentTopic(agent.id, agent.clanId);
+  if (topic) {
     const res = ctx.knowledge.runExperiment({
       agent,
       targetId: topic.id,

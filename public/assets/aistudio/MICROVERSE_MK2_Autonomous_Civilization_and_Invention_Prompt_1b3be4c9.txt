@@ -1,0 +1,424 @@
+MICROVERSE MK2
+AUTONOMOUS CIVILIZATION, FARMING, COOKING, EXPERIMENTATION & INVENTION
+MASTER IMPLEMENTATION PROMPT
+Repository: truthmaxjones/MicroverseMK2
+
+ROLE
+You are the senior simulation architect and implementation engineer working inside the existing MICROVERSE MK2 repository. Your task is to audit, repair, and expand the existing simulation so that the civilization becomes visibly self-sufficient, inventive, culturally diverse, and genuinely autonomous.
+
+This is an implementation assignment, not a request for a mockup or a design-only response. Inspect the actual repository and current runtime before changing code. Preserve working systems, reuse existing architecture where sound, and make carefully scoped changes. Do not blindly rebuild the project or replace functioning systems with placeholders.
+
+THE PLAYER EXPERIENCE WE ARE BUILDING TOWARD
+The most compelling part of the simulation so far has been watching the original inhabitants build homes, form families, and have children. Expand that same feeling of watching a living world unfold. The next major experience should be seeing people independently:
+- grow and harvest food, cultivate different crops, tend orchards and gardens;
+- raise, breed, care for, and use domesticated animals responsibly;
+- fish and gather from aquatic ecosystems when those systems are available;
+- prepare ingredients, cook meals, preserve food, develop recipes, and share meals;
+- make and improve tools, equipment, containers, clothing, furniture, machines, and buildings;
+- experiment with materials, methods, combinations, and processes;
+- discover ideas, test hypotheses, learn from failures, and pass knowledge between people and generations;
+- combine previously learned knowledge and technologies to create genuinely new capabilities;
+- develop distinct clan cultures, specialties, traditions, economies, and ambitions;
+- make requests through the Wish Council and react meaningfully when the player accepts, declines, or ignores them.
+
+The world must not simply display labels saying that an invention or technology exists. The underlying knowledge, materials, objects, work processes, animations/actions, and consequences must be represented in the simulation. If a person invents a fishing net, the net should exist as a physical object, be stored or equipped, and be used to fish. If a clan learns pottery, inhabitants should experiment with clay, shape vessels, fire them when they have the required process and facilities, and use the resulting containers. A research label alone is not implementation.
+
+CORE DESIGN PRINCIPLES
+1. Autonomous inhabitants: the player observes and influences opportunities; inhabitants make their own decisions.
+2. Causal simulation: every important outcome has a traceable cause, requirements, resources, actions, and consequences.
+3. Emergence over scripted progression: provide systems and rules that allow discoveries to emerge; do not hardcode a single predetermined civilization path.
+4. Physicality: important tools, products, structures, crops, animals, and inventions should exist as inspectable world objects or clearly represented entities.
+5. Knowledge is not the same as possession: knowing how to make something does not mean owning the materials, tools, workshop, or finished object.
+6. Knowledge is not the same as technology: a technology is a repeatable capability supported by knowledge, processes, tools, infrastructure, and resources.
+7. Failure is informative: experiments can fail, partially succeed, damage materials, or produce unexpected results. Failures should update knowledge and memory where appropriate.
+8. Distinct societies: geography, climate, resources, personalities, relationships, history, and discoveries should lead clans down different paths.
+9. Persistent world: meaningful people, objects, knowledge, events, wishes, and consequences survive save/load.
+10. Performance with integrity: simplify distant simulation intelligently, but do not freeze, erase, or arbitrarily discard the lives and outcomes of distant populations.
+
+PLAYER ROLE AND EXISTING WORLD
+Preserve the established observer/limited-benefactor role:
+- The player can observe, inspect, follow, and zoom between individuals, families, clans, settlements, regions, Earth, and Moon.
+- The player does not directly build, terraform, edit entities, assign jobs, alter inventories, or command armies.
+- The player's primary direct influence is through the Wish Council: accept, decline, or ignore requests.
+- Accepted wishes create opportunities or interventions; they do not guarantee that inhabitants will succeed automatically.
+- Preserve the established world concept: full connected Earth and Moon at true 1:1000 scale, geographically authentic starting world, six separated founding clans, twelve original founders (one male and one female per clan), and organic discovery/contact.
+- Preserve the agreed simulation clock and controls: Pause and 1× through 5×. At 1×, one simulated week takes five real minutes; at 5×, one simulated week takes one real minute. A completed simulation week triggers the clan wish cycle: three wishes per clan, eighteen total across six clans.
+- Preserve existing save compatibility, family trees, homes, construction, population, economy, history, and functioning features. Do not regress the systems that made the world enjoyable.
+
+PART 1 — RESTORE AND EXPAND THE WISH COUNCIL
+The Wish Council is a core player-facing system and must be permanently accessible.
+
+UI requirements:
+- Restore the Wish Council entry if it is currently missing or hidden. Treat missing access or invisible wishes as a regression.
+- Place a clearly visible Wish Council control in the main interface, accessible without digging through menus.
+- Show a live pending-wish count/badge.
+- Design a clean, attractive, intuitive, mobile-friendly interface that works in landscape and on narrow screens.
+- Display each wish with clan, requester or relevant leader, request text, category, reason, location, creation time/age, urgency or priority, requirements, and current status.
+- Clearly distinguish Pending, Accepted, Declined, Ignored, Executing, Completed, Partially Completed, and Failed.
+- Provide individual Accept, Decline, and Ignore actions.
+- Provide an Accept All Pending Wishes action. It must process every currently pending wish individually, write a separate decision record for each, queue each intervention, and show a confirmation summary. It must not falsely mark all wishes as completed or guarantee success. Consider a confirmation step for extraordinary or major world-changing requests.
+- A Decline All Pending action may be provided as a companion convenience, also with a clear confirmation.
+- Do not remove unanswered wishes. Do not silently auto-decide them. Ignore must remain distinct from Decline.
+- Keep the simulation running while the player reviews the council unless the player has explicitly paused it.
+- Persist wishes, decisions, queue state, timestamps, intervention outcomes, and completion/failure reasons. Prevent duplicate wish generation or duplicate intervention execution during save/load, catch-up, or repeated UI actions.
+
+Wish generation:
+Generate exactly three meaningful wishes for each of the six clans per completed simulation week, according to the existing agreed schedule. That is eighteen wishes per completed week, not eighteen per real-time minute and not a fresh batch on every render.
+Each wish must be grounded in the requesting clan's real state:
+- population, age distribution, births, deaths, household needs, and family plans;
+- food reserves, nutrition, crop yields, livestock, fishing and gathering opportunities;
+- current tools, materials, production, buildings, storage, and available labor;
+- knowledge, skills, experiments, discoveries, and technological limits;
+- local climate, geography, hazards, wildlife, and natural resources;
+- clan and individual personalities, values, traditions, ambitions, relationships, and recent events;
+- diplomacy, trade, threats, competition, and contact with other clans.
+
+Avoid duplicate, meaningless, impossible, or context-free wishes. Do not request a resource already abundant without a clear reason such as a planned project, quality requirement, reserve target, or trade objective. Do not restrict wishes to survival basics. Ambitious, creative, unusual, and long-term wishes are encouraged when they are plausible for the clan's knowledge and circumstances. Early societies should not request advanced electronics unless there is a credible discovery chain, unusual artifact, or explicit extraordinary intervention that explains the request.
+
+Wish categories should be extensible and include:
+- tools and equipment: axes, knives, baskets, nets, bows, carts, farming tools, boats, instruments, protective equipment;
+- knowledge and skills: pottery, weaving, animal husbandry, medicine, astronomy, navigation, mathematics, metallurgy, architecture, agriculture, preservation, mechanics;
+- materials and resources: timber, stone, clay, fibers, reeds, seeds, ores, minerals, fuel, water, construction supplies, rare materials;
+- food and living systems: new crops, fruit trees, breeding pairs, livestock, bees, fish, aquatic plants, useful wildlife;
+- environmental opportunities: rain, fertile soil, freshwater access, warmth, snow, restored habitat, localized resource deposits;
+- civilization and infrastructure: land for expansion, workshops, schools, roads, bridges, markets, storage, protection, wells, irrigation;
+- culture and creativity: art materials, instruments, festivals, monuments, clothing styles, storytelling traditions, competitions;
+- exploration and discovery: an unexplored region, unusual fossil, rare mineral, scientific experiment, archaeological discovery, new habitat;
+- extraordinary opportunities: unfamiliar artifacts, a mysterious machine, a crashed spacecraft discovery, rare technology, disaster assistance, inter-clan aid, or a major challenge.
+
+PART 2 — WISHES MUST CAUSE REAL, INSPECTABLE WORLD EFFECTS
+Acceptance must create a concrete intervention or opportunity, not just change text in a wish record.
+
+Examples:
+- Timber request: deliver or make available the specified quantity at a defined location; update stockpiles and source ledger.
+- Tool request: create a real tool object with material, quality, durability, ownership or storage location, and use affordances. If the wish is for inhabitants to make it, queue a project requiring materials, skill, labor, and a suitable workstation.
+- Knowledge request: create a credible learning opportunity, source, mentor, artifact, or experiment. The clan must still practice and learn; acceptance does not instantly grant mastery unless the wish explicitly says so.
+- Animal request: introduce appropriate animals at a viable location, with species, sex/age where relevant, health, behavior, ecological effects, and persistence. Do not spawn animals into unsuitable environments.
+- Fish request: implement or use actual aquatic fauna and habitat systems; fish should be visible or inspectable and participate in the food web.
+- Rain request: create weather/cloud/precipitation effects and update soil moisture, water bodies, runoff, and relevant crop/ecosystem outcomes.
+- Fertile soil request: change defined soil properties over a specific area and record the source and ecological consequences.
+- Money request: update the appropriate treasury or household balance and record the transfer in an auditable ledger. Do not create unexplained duplicate wealth.
+- Invention request: create an experiment or prototype with physical representation, prerequisites, discovery record, and follow-on uses.
+- Building request: normally create a construction project requiring resources and labor. Only grant a finished building if the wish explicitly asks for a completed structure.
+- New crop request: introduce viable seeds or plants with growing requirements, seasonality, harvest products, and propagation rules.
+- Inter-clan aid: record who supplied what, where it went, transport requirements, relationship consequences, and whether delivery succeeded.
+
+For every accepted wish:
+1. Validate it against world rules and the request's intended scope.
+2. Resolve its target location and beneficiaries.
+3. Create a unique intervention record with a stable ID.
+4. Queue execution through the simulation scheduler.
+5. Apply the effect once, with resource conservation and relevant physical/world updates.
+6. Record success, partial success, delay, or failure and explain why.
+7. Add the outcome to the Chronicle and the clan's history.
+8. Make the result inspectable from the wish, intervention, clan dashboard, and world where appropriate.
+
+A wish can be accepted but delayed, partially fulfilled, or fail because of changed circumstances. This is desirable when causally justified. Never silently discard accepted interventions.
+
+PART 3 — FARMING, FOOD, COOKING, AND FOOD CULTURE
+Make food production and preparation a visible, satisfying autonomous life cycle.
+
+Farming:
+- Inhabitants independently identify suitable land and decide whether to gather, garden, farm, establish orchards, or pursue other food strategies.
+- Use soil type, fertility, moisture, slope, sunlight, climate, season, water access, local ecology, and seed availability to determine crop suitability.
+- Support multiple distinct crop types, not only generic crop categories. Include sensible families such as grains, legumes, roots/tubers, leafy vegetables, fruiting vegetables, herbs, and fruit trees, with room for future expansion.
+- Represent fields, garden plots, orchards, planted rows or patches, growth stages, weeds/pests where supported, irrigation, harvest, and fallow/soil recovery where appropriate.
+- Crops require real seeds or planting material, labor, suitable conditions, and time. Harvest quantity and quality should depend on conditions and care.
+- Support seed saving, selective breeding, crop adaptation, and exchange of seeds between households/clans.
+- Farming should emerge from local needs and knowledge, not be forced on every clan. A coastal clan may fish; a forest clan may forage and cultivate clearings; a fertile river clan may become an agricultural specialist.
+- Show inhabitants performing relevant actions: preparing soil, sowing, watering, tending, harvesting, carrying produce, storing food, and sharing or trading it.
+
+Food systems:
+- Expand food variety coherently with ingredients, edible states, nutrition, spoilage, storage, seasonality, and preparation methods.
+- Distinguish raw ingredients from prepared meals and preserved products.
+- Track nutritional value and food safety at a useful simulation level; avoid turning the system into unnecessary micromanagement.
+- Include diverse sources: crops, fruits, nuts, roots, seeds, eggs, milk, meat, fish, shellfish, honey, edible plants, and future species as supported by ecology.
+- Support food storage, containers, granaries, cellars or cool storage where appropriate, drying, smoking, salting, fermentation, and other preservation methods as knowledge develops.
+- Food should move through gathering/harvest, carrying, storage, preparation, cooking, serving, consumption, sharing, trade, spoilage, or waste.
+- Maintain resource accounting: consumed food leaves inventory; harvested food comes from crops/animals/ecosystems; prepared meals consume their ingredients.
+
+Cooking:
+- Introduce physical cooking locations and equipment such as hearths, fires, cooking stones, pots, ovens, drying racks, smoke racks, and later specialized facilities.
+- Inhabitants should select ingredients based on availability, knowledge, preferences, household needs, and culture.
+- Recipes should emerge from known techniques and ingredient combinations. Begin with simple preparations and expand through experimentation.
+- Support boiling, roasting, baking, grilling, drying, smoking, fermenting, and other methods as capabilities and equipment become available.
+- Cooking requires ingredients, fuel or energy, time, tools/vessels when needed, and a suitable location.
+- Prepared food should have observable differences and mechanical value: improved nutrition, safety, storage life, taste/preference, or social value.
+- Show people preparing, tending, serving, eating, and sharing meals. Do not merely add invisible cooked-food counters.
+- Create recipe records with ingredients, process, heat/time requirements, result, quality, discoverer, and cultural origin.
+- Allow household and clan food traditions to emerge. Different clans may favor different ingredients and preparations due to ecology, history, and preference.
+
+PART 4 — PHYSICAL TOOLS, CRAFTING, MATERIALS, AND PRODUCTION
+Build a coherent material-to-object production chain.
+
+Materials:
+- Audit the current material registry and expand it without creating duplicate or semantically overlapping IDs.
+- Add meaningful natural materials where needed: distinct wood types, bark, reeds, fibers, resins, stone types, clay, sand, salt, ores, minerals, freshwater, seawater, ice, fuels, and organic by-products.
+- Add processed materials where justified: planks, beams, charcoal, bricks, pottery, glass, rope, cloth, leather, paper, metal ingots, alloys, components, medicines, preserved foods, and construction parts.
+- Each material should have a source, physical or abstract representation appropriate to scale, properties, processing requirements, storage behavior, and valid uses.
+- Do not add hundreds of empty material names without working source and use systems. Implement coherent families in stages.
+
+Physical objects and tools:
+- Create actual object instances for important tools, equipment, containers, furniture, clothing, instruments, and machines.
+- Objects should support stable identity, type, materials, quality, durability, wear, ownership or storage location, and relevant capabilities.
+- Support crafting requirements: knowledge, materials, tools, skill, time, workstation, and energy/fuel where relevant.
+- Include tool/equipment slots or an equivalent system so inhabitants can equip and use tools.
+- Tool quality and condition should affect work speed, quality, safety, or success.
+- Tools can wear out, break, be repaired, reused, traded, inherited, or stored.
+- Ensure tools are visible in the world, in hands, at workstations, in household storage, or in stockpiles as appropriate.
+- Add task/action integration so a tool is actually used for its intended work. A person should use an axe to fell or shape timber, a hoe to prepare soil, a net to fish, and a pot to cook or store when the capability exists.
+- Do not claim physical tool support if the current renderer only displays generic inventory counts. Integrate world rendering and interaction/inspection.
+
+Production chains:
+- Support harvesting raw materials, processing them, crafting intermediate components, and assembling finished objects.
+- Example chain: tree → logs → planks/beams → carpentry components → house/furniture/boat.
+- Example chain: clay → shaped wet vessel → drying → firing with fuel and suitable kiln/hearth → pottery vessel.
+- Example chain: plant fibers/reeds → processed fibers → cordage/rope → net or woven item.
+- Example chain: ore → extraction → smelting/refining with fuel and furnace → metal → tools or components, only after the relevant knowledge and infrastructure exist.
+- Every production step consumes inputs and produces outputs. Prevent duplication and impossible recipes.
+- Workstations and infrastructure should be built, maintained, upgraded, and physically represented where appropriate.
+
+PART 5 — EXPERIMENTATION, LEARNING, INVENTION, AND COMBINED TECHNOLOGIES
+This is a major priority. The civilization should invent through autonomous experimentation rather than selecting from a fixed unlock menu.
+
+Knowledge model:
+- Represent knowledge as concepts, techniques, observations, procedures, recipes, designs, and practical skills as appropriate.
+- Track who knows what, their proficiency/confidence, how they learned it, who taught them, and whether they can teach others.
+- Distinguish individual knowledge, household knowledge, clan knowledge, written/recorded knowledge when available, and knowledge that is lost or rediscovered.
+- Knowledge transfer can occur through demonstration, teaching, imitation, collaboration, conversation, apprenticeship, shared work, artifacts, records, and trade.
+- Children should learn from caregivers, peers, specialists, and the wider clan over time.
+- Knowledge should not automatically spread to every inhabitant or every clan. Distance, language, trust, social ties, access, and teaching opportunities should matter.
+- Preserve knowledge provenance: discoverer, contributors, location, date, method, materials, and evidence.
+
+Experimentation:
+- Give curious, inventive, observant, ambitious, and risk-tolerant individuals stronger tendencies to experiment, while cautious or resource-constrained people may prefer proven methods.
+- Individuals should notice problems and opportunities: inefficient work, recurring shortages, unusual materials, failed crops, animal behavior, weather patterns, construction weaknesses, and useful combinations.
+- They form simple hypotheses or goals, select available materials/tools, attempt experiments, observe results, and update memory/knowledge.
+- Experiments consume real time and resources and can fail. Failure may waste materials, cause damage, or reveal useful information.
+- Avoid random nonsense. Candidate experiments must be constrained by observed phenomena, available materials, existing knowledge, skill, tools, and plausible causal relationships.
+- Allow unexpected discoveries within the system's rules, not arbitrary magical unlocks.
+- Store experiment records including question/hypothesis, participants, materials, process, conditions, result, failure/success, and resulting knowledge.
+- Allow replication and verification. A single lucky outcome may produce a tentative discovery; repeated success can establish a reliable technique.
+- Reward collaboration when different people bring complementary skills or knowledge.
+
+Combining knowledge and technologies:
+- Implement a compositional discovery system in which existing knowledge and technologies can be combined to create new processes and inventions.
+- Do not rely only on a giant hardcoded linear tech tree. Use prerequisite graphs, capability tags, material properties, process compatibility, and experiment candidates.
+- Example combinations (illustrative, not a mandatory fixed sequence):
+  - farming + pottery + water knowledge → improved irrigation/storage systems;
+  - cordage + weaving + fishing knowledge → improved nets, traps, sails, or textile tools;
+  - animal husbandry + selective breeding + transport knowledge → improved draft animals and carts;
+  - carpentry + boatbuilding + navigation → more capable watercraft and exploration;
+  - fire control + ceramics + mineral knowledge → kilns, improved pottery, glass or early metallurgy when scientifically plausible;
+  - mathematics + astronomy + navigation → better calendars, surveying, navigation, and later scientific instruments;
+  - mechanical principles + metalworking + energy sources → machines and more advanced production;
+  - writing/record keeping + mathematics + trade → accounting, contracts, logistics, and institutions.
+- A combination is not automatically successful. It must be tested, require suitable prerequisites/materials/skills, and produce a result that can be used.
+- Track technology as a capability composed of knowledge, working procedures, tools, infrastructure, and social access. A clan may know a technique but lack the means to deploy it widely.
+- Support multiple invention paths and alternative solutions to the same problem.
+- Inventions can be improved, adapted, copied, lost, rediscovered, traded, stolen, or independently invented by different clans.
+- Create an inspectable Inventions & Discoveries journal with prototypes, mature inventions, contributors, prerequisites, applications, current adoption, and historical significance.
+- Never instantly grant advanced technology simply because a clan has accumulated generic research points. Require a believable chain of discoveries and working capability.
+
+PART 6 — PERSONALITIES, CULTURES, AND DISTINCT CLAN IDENTITIES
+Personalities must affect behavior, not just appear as decorative labels.
+
+Individual traits may include curiosity, inventiveness, caution, ambition, generosity, competitiveness, patience, sociability, artistic interest, adventurousness, family orientation, risk tolerance, and practical skill orientation. Traits should be nuanced, bounded, and able to change through life experience where appropriate.
+
+Personality effects:
+- Influence which problems people notice, which wishes they make, whether they experiment, how they share knowledge, how they respond to risk, what work they prefer, and how they cooperate or compete.
+- Relationships, trust, reputation, mentorship, conflict, family ties, and past experiences should shape collaboration.
+- Avoid deterministic stereotypes. Traits should influence probabilities and priorities, not force identical behavior.
+
+Clan cultures should emerge from local environment, founder personalities, shared experiences, successful practices, discoveries, trade, and historical events. Over generations, differences may appear in:
+- architecture and settlement layout;
+- clothing, materials, decoration, and craftsmanship;
+- food preferences, recipes, and meal customs;
+- farming, fishing, hunting, gathering, and animal relationships;
+- tools, inventions, production specialties, and technical traditions;
+- art, music, storytelling, celebrations, and monuments;
+- leadership, governance, social norms, and institutions;
+- trade practices, diplomacy, conflict resolution, and attitudes toward outsiders;
+- exploration, environmental stewardship, risk, and long-term ambitions.
+
+Cultures must be emergent and recorded as evolving practices, not assigned as fixed fantasy labels at game start. Individuals can disagree with, change, combine, or spread cultural practices.
+
+PART 7 — CLAN INTELLIGENCE DASHBOARD
+Create a useful, attractive, responsive dashboard for each clan, accessible from the main interface and from relevant world inspection views.
+
+Show at a glance:
+- population total, births, deaths, age cohorts, health, and population trend;
+- households, family trees, relationships, homes, rooms, occupancy, capacity, and construction projects;
+- food reserves, food variety, nutrition, crop fields, orchard status, harvest forecasts, cooking, preservation, livestock, fishing, and shortages;
+- economy, wealth, income, expenses, trade, debts, treasury, and resource ledgers;
+- timber, stone, clay, fibers, ores, fuel, tools, equipment, and stockpile levels;
+- agriculture, crop varieties, soil health, seed reserves, irrigation, and seasonal risks;
+- animals, species, population, breeding, welfare, and ecological effects;
+- knowledge, skills, experiments, inventions, technologies, prototypes, and discoveries;
+- production chains, workshops, crafting queues, construction, and infrastructure;
+- culture, traditions, clothing, architecture, food customs, and specialties;
+- diplomacy, trade partners, relationships, conflicts, and first-contact history;
+- wishes, pending requests, accepted interventions, completed outcomes, and failed requests;
+- Chronicle highlights and major historical events.
+
+The dashboard should explain current priorities in plain language based on actual simulation state. Examples:
+- “The clan is expanding its homes because three children were born and current sleeping capacity is insufficient.”
+- “The settlement is increasing grain production because stored food is projected to run low before the next harvest.”
+- “A craftsperson is experimenting with clay because the clan has food-storage losses and has observed that fired vessels retain their shape.”
+- “The clan has the knowledge to make nets but lacks cordage and a suitable workstation.”
+These explanations must be derived from current state and actual goals, not generic flavor text.
+
+Use charts or compact visual summaries where they improve comprehension, but keep the interface readable on mobile. Do not overload the main screen. Provide clear drill-down navigation and preserve access to the 3D world.
+
+PART 8 — VISIBLE WORLD AND ACTION FEEDBACK
+The player should be able to see the civilization doing things, not just read dashboard values.
+
+Audit and implement scene integration for:
+- people farming, planting, tending, harvesting, carrying produce, cooking, eating, crafting, teaching, experimenting, building, fishing, and caring for animals;
+- crops and trees at appropriate growth stages;
+- animals, livestock, and aquatic life where supported;
+- tools and equipment in use and at storage/workstations;
+- fires, hearths, smoke, ovens, kilns, workshops, fields, storage, and other facilities;
+- visible prototypes and finished inventions;
+- transport and delivery of accepted Wish Council interventions.
+
+Use clear, readable animations and action states that match actual simulation tasks. Avoid excessive visual complexity or expensive per-frame effects. If the simulation records an action, the renderer should show a corresponding action whenever the entity is within appropriate visual range and fidelity tier.
+
+Investigate existing animal systems carefully: if species are simulated but not rendered, integrate them into the scene rather than duplicating the fauna simulation. Add fish/aquatic systems if absent, with habitat, reproduction, movement, and ecological constraints. Do not spawn decorative animals disconnected from simulation.
+
+Provide inspection details for important entities: crop plot, animal, tool, meal, workstation, invention, building, and intervention.
+
+PART 9 — PERFORMANCE AND SIMULATION ARCHITECTURE
+Preserve and strengthen the agreed performance design:
+1. Event-driven simulation scheduler: systems and entities update when meaningful events, timers, thresholds, or dependencies require it, rather than running every entity through expensive logic every frame.
+2. Three simulation-detail tiers:
+   - Nearby: full individual and physical fidelity.
+   - Regional: batched or simplified simulation preserving needs, relationships, production, births/deaths, movement, and causal outcomes.
+   - Distant: statistical/event-based simulation that still preserves meaningful individual and clan outcomes.
+3. Hierarchical spatial partitioning for planetary, regional, and local entities.
+4. Persistent human goals and plans that survive ticks, save/load, and changes in simulation detail.
+5. Camera-independent outcomes: moving the camera must not change whether a crop grows, a person learns, a child is born, a tool wears out, or a distant clan invents something.
+6. Deterministic or reproducible event handling where feasible, stable IDs, seeded randomness, and auditable simulation logs.
+7. Budgeted work queues, caching, spatial queries, instancing, level of detail, and adaptive rendering.
+8. No arbitrary entity deletion, frozen distant populations, or discarded simulation time as a performance shortcut.
+9. Track time debt/backlog honestly. If the engine cannot process elapsed simulation time, preserve the debt or use a documented catch-up strategy; do not silently drop it.
+10. Measure performance with representative populations, entities, farms, animals, objects, and simultaneous projects. Report frame time, scheduler time, memory, queue depth, and simulation throughput.
+
+The farming, cooking, crafting, knowledge, and experimentation systems must use the same scheduler and simulation tiers. Do not create a separate always-on loop for every new feature.
+
+PART 10 — SAVE DATA, HISTORY, AND INTEGRITY
+- Persist all new data: wishes, decisions, interventions, crops, plots, seeds, harvests, food ingredients, meals, recipes, storage, animals, fish, tools, objects, equipment, workstations, projects, knowledge, experiments, inventions, technologies, culture, and dashboard-relevant statistics.
+- Use stable IDs and explicit schema migrations. Existing saves must load safely.
+- Never silently erase existing families, homes, clan histories, wishes, stockpiles, or discoveries.
+- Make migrations idempotent and test them against representative old save versions.
+- Persist in-progress projects, experiments, crop growth, cooking, and queued interventions.
+- Add Chronicle events for births, deaths, construction, harvests, cooking discoveries, experiments, inventions, teaching, technology transfer, trade, wish decisions, intervention outcomes, and cultural milestones.
+- Maintain source ledgers for granted resources, wealth transfers, deliveries, and other player interventions.
+- Enforce conservation: inputs are consumed, outputs created once, and transfers debit the source and credit the destination.
+- Add invariant checks for duplicate objects, negative stockpiles, impossible ownership, orphaned projects, repeated intervention execution, and broken references.
+
+PART 11 — TESTING AND ACCEPTANCE CRITERIA
+Do not declare this work complete because the UI renders or because data structures exist. Test actual simulation behavior and verify visible integration.
+
+Wish Council:
+- Council is visible and reachable from the main interface on desktop and mobile layouts.
+- Pending count matches actual pending wishes.
+- Exactly three wishes are generated per clan per completed simulation week, eighteen total for six clans.
+- Save/load does not duplicate wishes or decisions.
+- Accept, Decline, Ignore, Accept All, and optional Decline All behave distinctly and are persisted.
+- Accept All creates one intervention per accepted wish and queues them safely.
+- Every intervention produces a visible/inspectable outcome or a specific, persisted failure reason.
+
+Farming and food:
+- A clan with suitable land, seeds, knowledge, and labor can independently start a farm.
+- Crops progress through growth stages and produce harvests according to conditions.
+- Harvesting consumes crop yield and adds real food to storage.
+- Food is carried, stored, prepared, cooked, served, and consumed.
+- Cooking consumes ingredients and fuel and creates a meal with defined properties.
+- Food spoilage/preservation behaves consistently.
+- Clan strategies differ when environments and resources differ.
+
+Animals and fishing:
+- Existing animal species are rendered and connected to their simulation records.
+- Livestock require care, food, water, suitable habitat, and breeding conditions.
+- Fish/aquatic fauna exist only if the relevant system is implemented; verify habitat, population, capture, and food accounting.
+- No decorative or duplicated fauna entities.
+
+Tools and production:
+- A person can gather materials and craft a tool using valid prerequisites.
+- The finished tool is a physical object with ownership/storage, quality, durability, and use.
+- A tool improves or enables its intended task and wears appropriately.
+- Production chains consume inputs and create outputs without duplication.
+- Tools and products persist across save/load.
+
+Learning and invention:
+- An individual can observe a problem, form an experiment, use available resources, and record a result.
+- Failed experiments have meaningful consequences and can still produce learning.
+- Successful experiments produce a usable prototype or technique.
+- Knowledge can transfer through teaching, imitation, collaboration, records, or trade under valid conditions.
+- Combining two or more known capabilities can create a candidate invention that must be tested.
+- Different clans can develop different specialties and independently discover or adapt technologies.
+- No instant universal knowledge unlocks or unexplained advanced technology.
+
+Culture and dashboards:
+- Personality differences measurably influence decisions and experimentation without making behavior deterministic.
+- Cultural practices emerge from actual events and spread through social mechanisms.
+- Clan dashboard values match underlying simulation state.
+- Plain-language priority explanations are grounded in real data.
+
+Performance and persistence:
+- Camera position does not change distant simulation outcomes.
+- Nearby, regional, and distant tiers preserve causal continuity.
+- Long-running tests include multiple generations, not just a few in-game days.
+- Test save/load during active farming, cooking, experiments, construction, and pending interventions.
+- Run type checks, lint, unit/integration tests, and production build using the repository's actual scripts.
+- Run stress tests with increased population, many farms, animals, tools, objects, and concurrent experiments.
+- Record measured results and any limitations. Do not invent test outcomes.
+
+PART 12 — IMPLEMENTATION METHOD AND SCOPE CONTROL
+Begin with a repository audit:
+1. Inspect project structure, package scripts, current branch/commit, save schema, simulation engine, scheduler, AI goals, wishes, agriculture, food, crafting, knowledge, fauna, rendering, UI, and tests.
+2. Identify what already exists and works. Identify missing systems, incomplete integrations, regressions, and duplicated logic.
+3. Specifically verify why the Wish Council is currently not visible or why wishes cannot be accessed. Fix the root cause, not just a temporary overlay.
+4. Verify whether farming, cooking, physical tools, animal rendering, fish, experimentation, knowledge transfer, and invention systems are real, partial, or absent. Do not infer implementation from registry names.
+5. Establish a baseline: run the actual available tests and build. Report exact commands and results.
+
+Then implement in coherent phases, preserving a playable build after each phase:
+Phase A: Restore permanent Wish Council access, pending count, wish statuses, individual decisions, Accept All, persistence, and intervention queue.
+Phase B: Make accepted interventions causal, physical, inspectable, and recorded.
+Phase C: Complete visible farming, crop variety, harvest, food storage, cooking, recipes, and food culture.
+Phase D: Complete physical tool objects, crafting, equipment, production chains, workstations, and action/render integration.
+Phase E: Implement meaningful experimentation, knowledge transfer, compositional invention, and combined technologies.
+Phase F: Develop personality-driven behavior, emergent clan cultures, and the Clan Intelligence Dashboard.
+Phase G: Integrate animals/aquatic life, verify rendering and ecology, and complete persistence/performance stress tests.
+
+Adjust phase boundaries to the actual codebase when necessary, but do not skip the audit or combine every major feature into one risky rewrite. Prefer reusable, typed systems and small verifiable changes. Avoid hardcoded content lists where data-driven definitions are appropriate. Do not add a feature flag that permanently hides unfinished core systems without clearly explaining it.
+
+REQUIRED ENGINEERING REPORT
+At completion, provide:
+- the commit hash inspected and the files/modules changed;
+- the root cause of the missing Wish Council UI and how it was fixed;
+- a feature-by-feature status table: implemented, partially implemented, not implemented, and verified;
+- exact build/test commands run and their actual output/results;
+- tests added for wish generation, Accept All, interventions, farming, cooking, physical tools, experimentation, knowledge transfer, combined inventions, culture, persistence, and performance;
+- measured performance results and test population sizes;
+- known limitations and remaining work;
+- any migration or compatibility risks;
+- confirmation that existing homes, family systems, founders, clans, geography, clock, and prior saves remain intact.
+
+NON-NEGOTIABLE RULES
+- Do not replace functioning systems with mock data or UI-only counters.
+- Do not claim an animal, tool, crop, recipe, invention, or technology works unless its simulation behavior is implemented and tested.
+- Do not silently grant knowledge or resources to every inhabitant.
+- Do not make all clans follow the same development path.
+- Do not let accepted wishes disappear or execute twice.
+- Do not make camera distance determine world outcomes.
+- Do not sacrifice simulation correctness to improve a benchmark.
+- Do not break the established 12 founders / six clans, family trees, homes, construction, economy, Earth/Moon scale, simulation clock, or observer-only player role.
+- Do not push, merge, publish, or change repository permissions unless the user explicitly authorizes it.
+- If the full scope is too large for one implementation pass, complete the highest-priority phase safely, report what remains, and wait for the next instruction rather than pretending everything is finished.
+
+FINAL PRODUCT TEST
+The desired result is a world the player can simply watch for hours and continually discover new stories: a family expands its home after a new child is born; a nearby household begins cultivating a new crop; someone experiments with clay and eventually makes a useful pot; another person learns to weave fibers into cordage; a fisher combines cordage and fishing knowledge to invent a net; a cook discovers a new meal; a teacher passes a technique to a child; a clan develops a distinctive food tradition; a failed experiment inspires a better design; two clans exchange knowledge and create something neither could have made alone. The Wish Council lets the player encourage these stories without taking control away from the inhabitants.
+
+Build the underlying simulation so these events can genuinely happen, persist, be observed, and produce consequences.

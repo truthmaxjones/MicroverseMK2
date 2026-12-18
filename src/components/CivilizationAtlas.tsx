@@ -1188,6 +1188,133 @@ export const CivilizationAtlas: React.FC<Props> = ({
                 </div>
               </div>
 
+              {/* Compositional Invention Prototypes */}
+              <div className="p-3.5 rounded bg-white/[0.025] border border-white/8 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="font-semibold text-white">Compositional Invention Prototypes</h3>
+                  <span className="text-[11px] font-mono-num text-slate-400">
+                    {engine.knowledge.prototypes.length} total · {engine.knowledge.prototypes.filter((p) => p.status === 'adopted').length} adopted
+                  </span>
+                </div>
+                {engine.knowledge.prototypes.length === 0 ? (
+                  <p className="text-slate-400 text-[11px]">
+                    No compositional prototypes tested yet. When an inhabitant combines two or more mastered ideas, candidate prototypes emerge and must survive replication trials before clan adoption.
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                    {engine.knowledge.prototypes.slice(0, 12).map((proto) => {
+                      const clanName = data.clans.find((c) => c.id === proto.clanId)?.name ?? 'Independent';
+                      const statusTone =
+                        proto.status === 'adopted'
+                          ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/35'
+                          : proto.status === 'verified'
+                          ? 'bg-sky-500/20 text-sky-300 border-sky-400/35'
+                          : proto.status === 'prototype'
+                          ? 'bg-amber-500/20 text-amber-300 border-amber-400/35'
+                          : 'bg-white/8 text-slate-300 border-white/12';
+                      return (
+                        <div key={proto.id} className="p-3 rounded bg-white/[0.03] border border-white/10 space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold text-white truncate">{proto.name}</span>
+                            <span className={`px-1.5 py-0.5 rounded border text-[10px] font-mono-num uppercase ${statusTone}`}>
+                              {proto.status}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-slate-400">
+                            {proto.discovererName} ({clanName}) · Day {proto.createdDay}
+                          </div>
+                          <p className="text-[11px] text-slate-300 leading-snug">{proto.hypothesis}</p>
+                          <div className="flex flex-wrap gap-1 pt-0.5">
+                            {proto.componentKnowledgeIds.map((kid) => (
+                              <span key={kid} className="px-1.5 py-0.5 rounded bg-white/6 text-[10px] text-slate-200">
+                                {KNOWLEDGE_CATALOG[kid]?.name ?? kid}
+                              </span>
+                            ))}
+                          </div>
+                          <div className="flex items-center justify-between text-[11px] font-mono-num text-slate-400 pt-1 border-t border-white/8">
+                            <span>Trials {proto.trialsCount} · Pass {proto.successCount} · Fail {proto.failuresCount}</span>
+                            {proto.verifiedDay != null && <span className="text-emerald-300">Verified D{proto.verifiedDay}</span>}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Discovered Culinary Recipes */}
+              <div className="p-3.5 rounded bg-white/[0.025] border border-white/8 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="font-semibold text-white">Discovered Culinary Recipes</h3>
+                  <span className="text-[11px] font-mono-num text-slate-400">
+                    {engine.fire.discoveredRecipes.length} discovered · {data.fire.stats.mealsCooked} meals cooked
+                  </span>
+                </div>
+                {engine.fire.discoveredRecipes.length === 0 ? (
+                  <p className="text-slate-400 text-[11px]">
+                    No culinary recipes discovered yet. As clans master hearths, pottery vessels, and preservation, multi-method recipes (roasting, boiling, baking, smoking, fermenting) emerge from real ingredients.
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                    {engine.fire.discoveredRecipes.slice(0, 15).map((rec) => {
+                      const clanName = data.clans.find((c) => c.id === rec.clanId)?.name ?? 'Settlement';
+                      return (
+                        <div key={`${rec.clanId}_${rec.recipeId}`} className="p-2.5 rounded bg-white/[0.03] border border-white/10 space-y-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-medium text-white truncate">{rec.name}</span>
+                            <span className="px-1.5 py-0.5 rounded bg-amber-500/18 text-amber-200 text-[10px] capitalize">
+                              {rec.method.replace(/_/g, ' ')}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-slate-400">
+                            {clanName} · by {rec.discovererName} (D{rec.discoveredDay})
+                          </div>
+                          <div className="text-[11px] font-mono-num text-emerald-300">
+                            Cooked {rec.timesCooked}×
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Recent Experiment Trials (Including Informative Failures) */}
+              {engine.knowledge.experiments.length > 0 && (
+                <div className="p-3.5 rounded bg-white/[0.025] border border-white/8 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="font-semibold text-white">Recent Experiment Trials & Informative Failures</h3>
+                    <span className="text-[11px] font-mono-num text-slate-400">
+                      Showing latest {Math.min(10, engine.knowledge.experiments.length)} of {engine.knowledge.experiments.length}
+                    </span>
+                  </div>
+                  <div className="divide-y divide-white/8 border border-white/8 rounded">
+                    {engine.knowledge.experiments.slice(0, 10).map((exp) => {
+                      const badgeCls =
+                        exp.outcome === 'discovered'
+                          ? 'text-emerald-300'
+                          : exp.outcome === 'partial_insight'
+                          ? 'text-sky-300'
+                          : 'text-amber-300';
+                      return (
+                        <div key={exp.id} className="px-3 py-2 flex items-start justify-between gap-3 text-[11px]">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <span className="font-medium text-white">{exp.agentName}</span>
+                              <span className={`font-mono-num capitalize ${badgeCls}`}>
+                                {exp.outcome.replace(/_/g, ' ')} (+{Math.round(exp.insightGain * 100)}%)
+                              </span>
+                            </div>
+                            <p className="text-slate-300 leading-snug mt-0.5">{exp.summary}</p>
+                          </div>
+                          <span className="font-mono-num text-slate-400 shrink-0">D{exp.day}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               <p className="text-slate-400">
                 Only real, emergent discoveries achieved through inhabitant experimentation and actions are recorded here.
               </p>
@@ -1320,22 +1447,22 @@ export const CivilizationAtlas: React.FC<Props> = ({
                 </div>
               </div>
 
-              {/* Living World Subsystems: Wildlife/Livestock, Cultivated Agriculture & Controlled Fire */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              {/* Living World Subsystems: Wildlife/Aquatic, Agriculture, Fire/Cooking, Tools/Workstations */}
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
                 <div className="p-3.5 rounded bg-white/[0.025] border border-white/8 space-y-1.5">
-                  <h3 className="font-semibold text-white">Wildlife & Livestock</h3>
+                  <h3 className="font-semibold text-white">Wildlife, Livestock & Fish</h3>
                   <div className="font-mono-num text-[11px] text-slate-300 space-y-1">
                     <div className="flex justify-between">
-                      <span className="font-sans text-slate-400">Wild Animals</span>
-                      <span>{data.fauna.totalWild}</span>
+                      <span className="font-sans text-slate-400">Wild / Livestock</span>
+                      <span>{data.fauna.totalWild} / <span className="text-emerald-300">{data.fauna.totalLivestock}</span></span>
                     </div>
                     <div className="flex justify-between">
-                      <span className="font-sans text-slate-400">Domesticated Livestock</span>
-                      <span className="text-emerald-300">{data.fauna.totalLivestock}</span>
+                      <span className="font-sans text-slate-400">Fish (Shoals)</span>
+                      <span className="text-sky-300">{data.fauna.totalFish} ({data.fauna.fishShoalsCount})</span>
                     </div>
                     <div className="flex justify-between">
-                      <span className="font-sans text-slate-400">Domestications / Harvests</span>
-                      <span>{data.fauna.stats.domesticationsCompleted} / {data.fauna.stats.harvestedCount}</span>
+                      <span className="font-sans text-slate-400">Domest. / Fish Caught</span>
+                      <span>{data.fauna.stats.domesticationsCompleted} / {data.fauna.stats.fishCaughtCount ?? 0}</span>
                     </div>
                     <div className="flex justify-between">
                       <span className="font-sans text-slate-400">Births (Wild / Farm)</span>
@@ -1378,12 +1505,34 @@ export const CivilizationAtlas: React.FC<Props> = ({
                       <span>{data.fire.activeWildfires} / {data.fire.stats.wildfiresIgnited}</span>
                     </div>
                     <div className="flex justify-between">
-                      <span className="font-sans text-slate-400">Meals Cooked / Fuel Burned</span>
-                      <span className="text-emerald-300">{data.fire.stats.mealsCooked} / {data.fire.stats.fuelUnitsBurned}</span>
+                      <span className="font-sans text-slate-400">Meals / Recipes Disc.</span>
+                      <span className="text-emerald-300">{data.fire.stats.mealsCooked} / {engine.fire.discoveredRecipes.length}</span>
                     </div>
                     <div className="flex justify-between">
-                      <span className="font-sans text-slate-400">Ash Produced / Extinguished</span>
-                      <span>{data.fire.stats.ashProduced} / {data.fire.stats.firesExtinguished}</span>
+                      <span className="font-sans text-slate-400">Fuel Burned / Ash</span>
+                      <span>{data.fire.stats.fuelUnitsBurned} / {data.fire.stats.ashProduced}</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="p-3.5 rounded bg-white/[0.025] border border-white/8 space-y-1.5">
+                  <h3 className="font-semibold text-white">Physical Tools & Workshops</h3>
+                  <div className="font-mono-num text-[11px] text-slate-300 space-y-1">
+                    <div className="flex justify-between">
+                      <span className="font-sans text-slate-400">Active / Broken Tools</span>
+                      <span className="text-emerald-300">{data.crafting.totalActiveTools} / <span className="text-amber-300">{data.crafting.totalBrokenTools}</span></span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="font-sans text-slate-400">Workstations Built</span>
+                      <span className="text-sky-300">{data.crafting.totalWorkstations}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="font-sans text-slate-400">Crafted / Repaired</span>
+                      <span>{data.crafting.stats.toolsCrafted} / {data.crafting.stats.toolsRepaired}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="font-sans text-slate-400">Pottery / Cordage / Cloth</span>
+                      <span>{data.crafting.stats.potteryFired}/{data.crafting.stats.cordageTwisted}/{data.crafting.stats.clothWoven}</span>
                     </div>
                   </div>
                 </div>
@@ -1493,8 +1642,13 @@ export const CivilizationAtlas: React.FC<Props> = ({
                     const livingMem = engine.inhabitants.filter((a) => a.alive && a.clanId === c.id);
                     const otherClansCount = Math.max(0, data.clans.length - 1);
                     const discoveredCount = c.discoveredClanIds?.length ?? 0;
+                    const intel = data.clanIntelligence.find((ci) => ci.clanId === c.id);
+                    const activeTools = intel ? intel.tools.filter((t) => !t.broken) : [];
+                    const brokenTools = intel ? intel.tools.filter((t) => t.broken) : [];
+                    const clanPlotsCount = engine.agriculture.plots.filter((p) => p.clanId === c.id).length;
+                    const nearbyFishCount = intel ? intel.fishShoals.reduce((s, f) => s + f.population, 0) : 0;
                     return (
-                      <div key={c.id} className="p-3.5 rounded bg-white/[0.03] border border-white/10 space-y-2">
+                      <div key={c.id} className="p-3.5 rounded bg-white/[0.03] border border-white/10 space-y-2.5">
                         <div className="flex items-start justify-between gap-2">
                           <div className="flex items-center gap-2.5">
                             <ClanEmblemSvg emblem={c.emblem} primary={c.primaryHex} secondary={c.secondaryHex} />
@@ -1532,6 +1686,86 @@ export const CivilizationAtlas: React.FC<Props> = ({
                             Discovered: {discoveredCount}/{otherClansCount} · Aid: {c.carePackagesReceived}
                           </div>
                         </div>
+
+                        {/* Clan Intelligence: Current Priorities & Why */}
+                        {intel && intel.priorityExplanations.length > 0 && (
+                          <div className="pt-2 border-t border-white/8 space-y-1.5">
+                            <div className="text-[11px] font-medium text-slate-300">Current Priorities & Why</div>
+                            <div className="space-y-1">
+                              {intel.priorityExplanations.slice(0, 4).map((pe, idx) => {
+                                const tone =
+                                  pe.priority === 'critical'
+                                    ? 'bg-rose-500/20 text-rose-300 border-rose-400/35'
+                                    : pe.priority === 'high'
+                                    ? 'bg-amber-500/20 text-amber-200 border-amber-400/35'
+                                    : pe.priority === 'opportunity'
+                                    ? 'bg-sky-500/20 text-sky-200 border-sky-400/35'
+                                    : 'bg-white/6 text-slate-300 border-white/12';
+                                return (
+                                  <div key={`${c.id}_pe_${idx}`} className="p-2 rounded bg-white/[0.025] border border-white/8 text-[11px] space-y-0.5">
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span className="font-medium text-white">{pe.headline}</span>
+                                      <span className={`px-1.5 py-0.5 rounded border text-[10px] font-mono-num uppercase shrink-0 ${tone}`}>
+                                        {pe.priority}
+                                      </span>
+                                    </div>
+                                    <p className="text-slate-400 leading-snug">{pe.reason}</p>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Emergent Culture Profile */}
+                        {intel?.culture && (
+                          <div className="pt-2 border-t border-white/8 space-y-1 text-[11px]">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-medium text-slate-300">Emergent Culture</span>
+                              <span className="text-emerald-300 capitalize">Stance: {intel.culture.outsiderStance}</span>
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1 text-slate-300">
+                              <div><span className="text-slate-400">Craft:</span> {intel.culture.craftSpecialty}</div>
+                              <div><span className="text-slate-400">Cuisine:</span> {intel.culture.culinaryTradition}</div>
+                              <div><span className="text-slate-400">Architecture:</span> {intel.culture.architectureStyle}</div>
+                              <div><span className="text-slate-400">Values:</span> {intel.culture.dominantValues.join(', ')}</div>
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Physical Tools, Workstations, Farms, Fish & Recipes */}
+                        {intel && (
+                          <div className="pt-2 border-t border-white/8 grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[11px] font-mono-num">
+                            <div className="p-1.5 rounded bg-white/[0.025] border border-white/6">
+                              <div className="font-sans text-[10px] text-slate-400">Tools (Brk)</div>
+                              <div className="text-emerald-300">{activeTools.length} ({brokenTools.length})</div>
+                            </div>
+                            <div className="p-1.5 rounded bg-white/[0.025] border border-white/6">
+                              <div className="font-sans text-[10px] text-slate-400">Workstations</div>
+                              <div className="text-sky-300">{intel.workstations.length}</div>
+                            </div>
+                            <div className="p-1.5 rounded bg-white/[0.025] border border-white/6">
+                              <div className="font-sans text-[10px] text-slate-400">Plots / Fish</div>
+                              <div className="text-slate-200">{clanPlotsCount} / {nearbyFishCount}</div>
+                            </div>
+                            <div className="p-1.5 rounded bg-white/[0.025] border border-white/6">
+                              <div className="font-sans text-[10px] text-slate-400">Recipes / Proto</div>
+                              <div className="text-amber-200">{intel.recipes.length} / {intel.prototypes.length}</div>
+                            </div>
+                          </div>
+                        )}
+
+                        {intel && intel.recentInterventions.length > 0 && (
+                          <div className="pt-2 border-t border-white/8 text-[11px] space-y-0.5">
+                            <div className="text-slate-400">Recent Wish Interventions ({intel.recentInterventions.length})</div>
+                            {intel.recentInterventions.slice(0, 2).map((iv) => (
+                              <div key={iv.id} className="text-emerald-200/90 truncate">
+                                • {iv.resultSummary || iv.label}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
                         {(() => {
                           const act = data.clanActivitySummaries.find((s) => s.clanId === c.id);
                           if (!act) return null;
@@ -1597,7 +1831,7 @@ export const CivilizationAtlas: React.FC<Props> = ({
                   className="px-2.5 py-1.5 rounded bg-[#161c24] border border-white/12 text-xs text-slate-200"
                 >
                   <option value="all">All Categories</option>
-                  {(['cosmic', 'wish', 'birth', 'death', 'family', 'clan', 'housing', 'economy', 'invention', 'fire', 'fauna', 'agriculture', 'ecology', 'intervention', 'discovery'] as HistoryCategory[]).map((cat) => (
+                  {(['cosmic', 'wish', 'craft', 'birth', 'death', 'family', 'clan', 'housing', 'economy', 'invention', 'fire', 'fauna', 'agriculture', 'ecology', 'intervention', 'discovery'] as HistoryCategory[]).map((cat) => (
                     <option key={cat} value={cat}>{cat}</option>
                   ))}
                 </select>

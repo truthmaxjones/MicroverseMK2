@@ -11,6 +11,7 @@
     "lint": "tsc --noEmit",
     "test:forestry": "tsx scripts/verify-tree-harvesting.ts",
     "test:master": "tsx scripts/verify-master-civilization.ts",
+    "test:invention": "tsx scripts/verify-civilization-invention.ts",
     "test:perf": "tsx scripts/perf-laboratory.ts"
   },
   "dependencies": {

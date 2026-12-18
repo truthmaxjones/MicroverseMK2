@@ -19,6 +19,7 @@ export type HistoryCategory =
   | 'fire'
   | 'fauna'
   | 'agriculture'
+  | 'craft'
   | 'wish'
   | 'intervention';
 

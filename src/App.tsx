@@ -573,6 +573,18 @@ export default function App() {
     }
   };
 
+  const handleRespondAllWishes = (
+    decision: 'accepted' | 'declined',
+    includeExtraordinary: boolean,
+    weekFilter: number | 'all'
+  ) => {
+    const eng = engineRef.current;
+    if (!eng) return;
+    const res = eng.respondToAllPendingWishes(decision, includeExtraordinary, weekFilter);
+    setHudTick((n) => n + 1);
+    showToast(res.summary);
+  };
+
   const handleQuickSave = async () => {
     const eng = engineRef.current;
     if (!eng) return;
@@ -916,7 +928,7 @@ export default function App() {
                   }`}
                 >
                   <ScrollText className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Wishes</span>
+                  <span>Wishes</span>
                   {pendingWishes > 0 && (
                     <span className="px-1.5 py-0.5 rounded bg-amber-400 text-[#10151b] font-mono-num text-[10px] font-bold leading-none">
                       {pendingWishes}
@@ -1263,6 +1275,28 @@ export default function App() {
                   <BookOpen className="w-3.5 h-3.5" />
                   <span>Atlas</span>
                 </button>
+                {(() => {
+                  const pendingWishes = eng.wishes.getPendingCount();
+                  return (
+                    <button
+                      onClick={() => setWishCouncilOpen(true)}
+                      title={`Six-Clan Weekly Wish Council (${pendingWishes} pending)`}
+                      className={`px-2.5 py-1.5 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 border ${
+                        pendingWishes > 0
+                          ? 'bg-amber-500/22 hover:bg-amber-500/32 border-amber-400/45 text-amber-200'
+                          : 'bg-white/6 hover:bg-white/12 border-white/10 text-slate-200'
+                      }`}
+                    >
+                      <ScrollText className="w-3.5 h-3.5" />
+                      <span>Wishes</span>
+                      {pendingWishes > 0 && (
+                        <span className="px-1.5 py-0.5 rounded bg-amber-400 text-[#10151b] font-mono-num text-[10px] font-bold leading-none">
+                          {pendingWishes}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })()}
                 <button
                   onClick={() => openAtlas('genealogy')}
                   className="px-2.5 py-1.5 rounded-md bg-white/6 hover:bg-white/12 text-slate-200 text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
@@ -1283,11 +1317,11 @@ export default function App() {
                 </button>
                 <button
                   onClick={() => openAtlas('clans')}
-                  title="Send a benefactor care package to an emergent clan or settlement"
+                  title="Clan Intelligence Dashboard, emergent cultures, priorities, and Benefactor Care Packages"
                   className="px-2.5 py-1.5 rounded-md bg-amber-500/18 hover:bg-amber-500/28 border border-amber-400/30 text-amber-200 text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
                 >
                   <Gift className="w-3.5 h-3.5" />
-                  <span className="hidden lg:inline">Care Package</span>
+                  <span className="hidden lg:inline">Clan Intel</span>
                 </button>
               </div>
 
@@ -1437,12 +1471,14 @@ export default function App() {
         <WishCouncilModal
           isOpen={wishCouncilOpen}
           councils={eng.wishes.councils}
+          interventions={eng.wishes.interventions}
           clans={eng.society.clans}
           currentWeek={eng.getWeekNumber()}
           nextCouncilCountdownSec={eng.getRealSecondsUntilNextWeek()}
           paused={paused}
           simSpeed={simSpeed}
           onRespond={handleRespondToWish}
+          onRespondAll={handleRespondAllWishes}
           onFocusPoint={handleFocusPoint}
           onClose={() => setWishCouncilOpen(false)}
         />
