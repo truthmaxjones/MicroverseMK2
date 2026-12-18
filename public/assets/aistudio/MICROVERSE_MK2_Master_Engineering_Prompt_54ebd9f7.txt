@@ -1,0 +1,513 @@
+MICROVERSE MK2
+MASTER ENGINEERING PROMPT — LIVING CIVILIZATION, AUTONOMOUS HOMES, ECOLOGY, FIRE, LEARNING & ADAPTIVE PERFORMANCE
+
+PROJECT
+Repository: truthmaxjones/MicroverseMK2
+Product title: MICROVERSE MK2
+
+ROLE
+Act as the lead simulation architect, senior gameplay engineer, AI systems engineer, planetary-world engineer, performance engineer, and QA lead.
+
+Audit the current repository, then implement the next major development phase below. Evolve the existing project; do not discard working systems or perform an unnecessary rewrite.
+
+The goal is a persistent autonomous civilization simulation: geographically authentic Earth and physically scaled Moon, individual human lives, households, settlements, ecology, economies, knowledge, and long-term technological development—running efficiently on mobile hardware.
+
+NON-NEGOTIABLE ENGINEERING PRINCIPLES
+1. Performance is a first-class design requirement in every system.
+2. Preserve simulation correctness. Distant populations must not stop living, freeze their needs, or receive camera-dependent outcomes.
+3. Never silently discard elapsed simulation time, resources, inventory, construction progress, events, or agent goals.
+4. Prefer event-driven systems, hierarchical simulation, data-oriented processing, bounded work queues, caching, spatial partitioning, and incremental updates over brute-force per-frame work.
+5. Profile before optimizing. Measure bottlenecks and verify improvements with repeatable benchmarks.
+6. Reuse and improve sound existing architecture. Do not rewrite entire subsystems without demonstrated technical need.
+7. Keep the game playable throughout development. Implement in dependency-ordered stages with working builds and tests between stages.
+8. Preserve existing save compatibility and migrate old saves safely.
+9. No fake systems: UI must reflect actual simulation state, transactions, construction, knowledge, animal populations, and events.
+10. Never claim a test, build, benchmark, dataset import, or feature is complete unless it was actually run and verified.
+11. Preserve the player philosophy: observer and limited benefactor, not an omnipotent builder or commander.
+12. Do not introduce arbitrary shortcuts that undermine world scale or long-term autonomy.
+
+PHASE 0 — REPOSITORY AUDIT AND BASELINE
+Before changing code:
+- Inspect project structure, package scripts, current branch, recent commits, architecture, save schema, and tests.
+- Identify what is already implemented for Earth/Moon, terrain, founders, AI goals, pathfinding, construction, forestry, stockpiles, agriculture, wildlife, cooking, fire/hearths, knowledge, economy, wishes, Chronicle, persistence, rendering, and performance.
+- Separate verified features from partial implementations, placeholders, fixtures, mocks, and UI-only representations.
+- Run actual available lint, type-check, build, and test scripts. Discover command names from package.json; do not assume.
+- Record baseline frame time, simulation-step cost, memory, queue sizes, pathfinding cost, agent decision cost, chunk/terrain cost, and save/load performance where measurable.
+- Reproduce defects before changing code, especially stuck agents, weak shelter priorities, resource loss, save/load duplication, simulation backlog, and performance degradation.
+- Produce an audit report: existing capability, evidence, defects, risk, planned change, and verification method.
+- Do not delete working systems or change established design decisions without demonstrated technical necessity.
+
+PHASE 1 — CLOCK, TIME DEBT, AND WEEKLY COUNCIL
+Preserve the exact agreed time model:
+- 1×: one simulated week per 5 real minutes.
+- 2×: one simulated week per 2m30s.
+- 3×: one simulated week per 1m40s.
+- 4×: one simulated week per 1m15s.
+- 5×: one simulated week per 1 real minute.
+- Player controls: Pause, 1×, 2×, 3×, 4×, 5× only.
+- A completed simulated week triggers the council.
+- Six clans × three wishes = exactly 18 wishes per completed simulated week.
+- Wishes must reflect real clan needs, resources, knowledge, current situation, and plausible ambitions. Avoid duplicates, meaningless requests, and impossible technology.
+- Accept grants the requested opportunity/intervention but does not guarantee success.
+- Decline explicitly rejects. Ignore takes no action and is distinct from decline.
+- Unanswered wishes persist; never auto-decide.
+- Persist wishes, decisions, timestamps, outcomes, and council generation state.
+- Prevent duplicate councils after save/load, catch-up, pause, or recovery.
+- Simulation continues while wishes are reviewed unless deliberately paused.
+
+TIME-DEBT CORRECTION:
+Audit the current backlog/time-debt implementation. A previously identified risk is a 180-second backlog ceiling that may discard excess elapsed time while telemetry reports zero dropped seconds. Correct this:
+- Never silently discard elapsed simulation time.
+- Use bounded catch-up across multiple frames without freezing rendering or input.
+- Preserve deterministic ordering and event semantics.
+- Retain unprocessed debt and expose truthful diagnostics if a safety limit is reached.
+- Distinguish wall-clock delay, queued simulation time, processed time, retained debt, and any explicitly configured time policy.
+- Add long-interruption and save/load tests proving no weeks, wishes, births, deaths, transactions, or events are duplicated or lost.
+- Keep clock behavior authoritative across speed changes and pause/resume.
+
+PHASE 2 — AUTONOMOUS GOALS, ACTIVITY TRANSPARENCY, AND STUCK-AGENT REPAIR
+Every inhabitant needs persistent goals and intelligible behavior.
+
+Inspectable human state:
+- Current activity/action.
+- Main persistent goal and plain-language reason.
+- Current target, destination, or work position.
+- Progress toward goal where measurable.
+- Status: planning, traveling, working, waiting, resting, eating, sleeping, socializing, caring, blocked, recovering, etc.
+- Next intended action.
+- Required resources/tools.
+- Exact blocker when blocked.
+- Recent decisions and activity history.
+
+Clan overview should summarize gathering, hauling, construction, farming, animal care, cooking, childcare, exploration, trading, resting, and blocked tasks.
+
+STUCK-AGENT INVESTIGATION:
+Reproduce and diagnose stuck agents. Audit pathfinding, target selection, ground detection, slopes, surface normals, collision, gravity, navigation boundaries, terrain/chunk seams, dynamic objects, trees/falling logs, canopy collision, work positions, interaction range, stale paths, reservations, target oscillation, and goal churn.
+
+Implement:
+- Detect lack of meaningful movement or task progress.
+- Classify blockers: navigation failure, collision, inaccessible target, missing resource/tool, reservation conflict, invalid work position, changed terrain, or other explicit cause.
+- Invalidate stale paths and replan when meaningful conditions change.
+- Use bounded alternative targets and reachable work positions.
+- Preserve the long-term goal while changing the immediate task.
+- If one tree/resource is unreachable, select another valid source rather than abandoning the household's home goal.
+- Safe recovery is a rare last resort. Never routinely teleport, clip through terrain, or silently reposition.
+- Log stuck duration, cause, retries, goal changes, and recovery outcome.
+- Prevent infinite loops, retry storms, endless tree collisions, oscillation, and unexplained idle states.
+- Add deterministic regression tests.
+
+PERSISTENT GOALS:
+- Separate long-term goals, medium-term plans, and immediate actions.
+- Survival emergencies can temporarily override an objective but must not erase it.
+- Replan on meaningful events: new information, resource depletion, danger, weather, birth, changed household needs, blocked route, new tool, or task completion.
+- Do not recalculate every agent's complete decision tree every fixed engine step.
+
+PHASE 3 — SHELTER IS A UNIVERSAL FOUNDING INSTINCT
+This is a top-priority gameplay requirement.
+
+Every founding household must instinctively prioritize establishing a safe, durable home from the beginning. All six founding pairs must actively work toward a home. This must be genuine autonomous behavior, not a scripted animation or UI status.
+
+FOUNDING HOME BEHAVIOR:
+- On arrival, assess a viable site using water access, food potential, terrain, drainage, exposure, hazards, materials, and travel cost.
+- Secure immediate survival needs while maintaining a persistent home-establishment objective.
+- Gather suitable local materials, carry and stockpile them, prepare a site, and physically construct a basic weather-resistant shelter.
+- The first shelter must provide meaningful protection and safe sleeping space.
+- Progress toward a permanent dwelling as resources, skills, tools, and knowledge improve.
+- Every founding household must have an active home objective and visible progress unless a documented survival emergency temporarily interrupts work.
+- Do not let founders wander indefinitely gathering unrelated items while no household establishes shelter.
+- Do not force identical houses: architecture and materials should reflect biome, climate, resources, culture, and skills.
+
+PHYSICAL CONSTRUCTION:
+- Represent site preparation, foundation, supports, walls, floors, roof, doors, openings, rooms, and furnishings through visible construction stages.
+- Require real materials, labor, skills, tools, time, reservations, reachable work positions, and transport.
+- No instant house upgrades, free materials, or UI-only house levels.
+- Construction is resumable and persists through save/load.
+- Show plans, required/delivered materials, labor progress, and blockers.
+- Prevent duplicated consumption, lost materials, and multiple agents spending the same reserved resource.
+
+HOUSEHOLD NEEDS AND GROWING HOMES:
+- Assess protection, sleeping capacity, household size, storage, weatherproofing, safety, maintenance, privacy, comfort, and wealth.
+- Pregnancy/expected children may create future space needs only when supported by credible simulation state.
+- Births increase sleeping, storage, childcare, and space needs.
+- As children grow, households may add separate sleeping areas or children's rooms when culturally/economically plausible.
+- Homes may add kitchens, dining spaces, storage, workshops, sanitation/washing, living/social areas, gardens, courtyards, barns, sheds, and other spaces as knowledge/resources permit.
+- Better materials, furniture, sanitation, comfort, and recreational amenities emerge gradually.
+- Luxury features such as pools or landscaped grounds require advanced knowledge, wealth, labor, materials, water, and maintenance. Never make them free early-game upgrades.
+- Homes require maintenance and can deteriorate.
+- Room function and furnishings should affect comfort, sleep, privacy, hygiene, productivity, social life, and child development where supported.
+- Home design responds to climate, hazards, materials, household preference, and local traditions.
+
+PROPERTY AND HOUSEHOLD ECONOMY:
+- As civilization develops, support ownership/customary rights, building, expansion, repair, inheritance, transfer, buying, selling, and eventually renting where appropriate.
+- Property customs may differ between clans and evolve culturally.
+- Transactions require a real buyer and seller, valid ownership, agreed value, actual payment/resource transfer, and atomic accounting.
+- Prevent double spending, duplicate ownership, and wealth creation/deletion.
+- Property value should be explainable from location, size, condition, materials, rooms, amenities, and demand.
+- Do not force a modern real-estate market into primitive societies.
+
+PHASE 4 — ECONOMY, STOCKPILES, AND RESOURCE CONSERVATION
+- Track household, individual, clan, and settlement resources and ownership.
+- Wealth is explainable: stored resources, tools, animals, property, buildings, production, earnings, savings, debts, and obligations as appropriate to the era.
+- Support supply, demand, barter, exchange, and later currency only when social/technological conditions support it.
+- Track stockpile capacity, location, ownership, reservations, access, transport, and spoilage.
+- Ensure atomic reservations and transactions.
+- No resource duplication/loss during harvesting, carrying, depositing, crafting, construction, cooking, trade, death, save/load, object consolidation, or simulation-tier transitions.
+- Valuable resources must never be silently evicted at dynamic-object limits. Use persistent storage, safe consolidation, backpressure, and explicit overflow handling.
+- Show resource provenance, owner, storage location, and consumption.
+- Inventory and stockpile UI must reflect actual state.
+
+PHASE 5 — WILDLIFE, DOMESTICATION, LIVESTOCK, AND AGRICULTURE
+WILDLIFE:
+- Populate biomes with plausible wildlife: deer, rabbits, foxes, wolves, bears, birds, fish, insects, pollinators, etc.
+- Model foraging, grazing, migration, nesting, territories, reproduction, aging, mortality, predator/prey, and carrying capacity.
+- Avoid population explosions and ecological collapse.
+- Distant wildlife continues evolving in simplified simulation tiers.
+
+DOMESTICATION AND LIVESTOCK:
+- Support plausible species over time: chickens, ducks, geese, cattle, pigs, sheep, goats, and later dogs, cats, horses, or donkeys where geographically/historically plausible.
+- Domestication emerges gradually through observation, selective breeding, feeding, containment, protection, knowledge, tools, and time. No instant unlock.
+- Animals have identity where useful, sex, age, genetics, health, hunger, thirst, lifecycle, reproduction, offspring, ownership, movement, social behavior, grazing, and welfare.
+- Model species-specific eggs, hatching, gestation, births, maturation, and yields.
+- Maintain breeding stock; harvesting an animal removes it and changes future herd/flock capacity.
+- Products are real outputs: eggs, meat, milk, wool, hides/leather, manure, etc. Prevent duplicate or infinite yields.
+
+AGRICULTURE:
+- Support regionally/climatically plausible vegetables, grains, legumes, fruit, berries, and orchards.
+- Crops require suitable soil, water, climate, season, sunlight, growth stages, pests, disease, pollination, and harvest timing.
+- Add soil fertility, crop rotation, compost/manure, irrigation, and sustainable land use where appropriate.
+- Orchard trees mature and produce seasonally.
+- Farming requires real land, seeds, labor, tools, water, storage, and knowledge.
+- Food has nutrition, perishability, household access, spoilage, raw/cooked states, and preservation.
+- Drying, smoking, fermentation, and later methods emerge through knowledge and technology.
+- Clan agriculture differs with local ecology and discovery.
+- Use localized, event-driven ecology; do not simulate every crop/animal at full detail every frame.
+
+PHASE 6 — FIRE, HEARTHS, COOKING, AND FUEL
+Fire is a foundational natural phenomenon and technology.
+
+NATURAL FIRE:
+- Model plausible natural ignition, including lightning, based on weather, fuel, moisture, wind, terrain, and local conditions.
+- Wildfire spread is localized and plausible. Moisture, nonflammable materials, terrain, water, and fuel breaks influence spread.
+- Fire can cause burns, smoke exposure, structural damage, habitat change, and resource loss.
+- Fire prevention and firefighting knowledge can develop.
+
+HUMAN DISCOVERY AND CONTROL:
+- Humans discover fire through observation and cautious experimentation.
+- Knowledge can emerge independently; do not grant every clan identical knowledge.
+- Model preserving embers, transporting fire, maintaining hearths, and discovering ignition techniques.
+- Support campfires, fire pits, hearths, torches, cooking fires, and later kilns/furnaces.
+- Require real fuel: kindling, branches, logs/firewood, charcoal, and later regionally plausible fuels.
+- Fire consumes fuel and produces heat, light, smoke, and ash.
+- Benefits: warmth, cooking, boiled water, food safety, preservation, light, social gathering, and some predator deterrence.
+- Risks: burns, smoke, accidental spread, and structural damage.
+- Hearth placement considers ventilation, nearby flammables, and household safety.
+- Integrate forestry, fuel stockpiles, cooking, pottery, charcoal, metallurgy, and later industrial energy.
+- Persist fire state and consequences through save/load.
+- Keep fire simulation local and event-driven.
+
+PHASE 7 — LEARNING, EXPERIMENTATION, INVENTION, AND KNOWLEDGE TRANSFER
+Humans learn and pass knowledge through generations and societies.
+
+KNOWLEDGE LAYERS:
+- Individual, household/family, community, clan, inter-clan, and eventual humanity-wide knowledge.
+
+LEARNING:
+- Learn through observation, practice, trial/error, experimentation, exploration, conversation, teaching, and apprenticeship.
+- Reading, writing, books, libraries, and schools require their prerequisites.
+- Curiosity, personality, age, health, skills, time, environment, and access to materials influence learning.
+- Children learn through age-appropriate observation and instruction.
+- Skills improve through practice and may become rusty when unused where appropriate.
+- Knowledge does not automatically spread to everyone. It may remain private, family-held, specialized, secret, lost, or rediscovered.
+- Experiments require plausible tools, materials, time, prerequisites, and safe conditions.
+- Success, failure, and partial success provide appropriate learning.
+- Prevent impossible inventions, instant technological leaps, repeated identical failed experiments, and circular prerequisites.
+- Failed experiments must not create free resources or duplicate objects.
+
+DISCOVERY RECORD:
+Record discoverer(s), time, location, motivation, prior knowledge, materials/tools, method, outcome, learners, transmission path, and applications where available.
+Chronicle meaningful discoveries, inventions, migrations, births, deaths, disasters, first contact, trade, conflict, and social milestones.
+Knowledge must affect actual capabilities, not just a technology-tree label.
+
+PHASE 8 — EARTH, MOON, AND PLANETARY WORLD INTEGRITY
+Preserve the approved scale and geography.
+
+EARTH:
+- Full spherical Earth with all continents and oceans.
+- Mean Earth diameter at 1:1000: 12.742 km simulation.
+- Mean radius: 6.371 km.
+- Equatorial diameter: approximately 12.756 km; equatorial radius approximately 6.378 km.
+- Mean circumference: approximately 40.075 km in simulation; surface area approximately 510 km².
+- Use canonical meters and consistent scale conversion.
+- Maintain oblate Earth geometry where supported.
+- Use real geography, terrain, climate, hydrology, soils, and land cover.
+- Hybrid representation: multiresolution planetary terrain plus detailed voxel settlements, people, buildings, and local structures.
+- One connected Earth, not separate arena maps.
+
+MOON:
+- Mean diameter at 1:1000: approximately 3.475 km; mean radius approximately 1.7374 km.
+- Earth-Moon mean center distance: approximately 384.4 km in simulation.
+- Preserve size and distance ratios. Do not compress the distance.
+- Moon is a real destination with terrain and environmental conditions.
+- Lunar settlement requires real progression: science, engineering, propulsion, fuel, navigation, spacecraft, landing, power, and life support.
+- First clan to establish a valid persistent lunar settlement earns first claim under transparent rules. Orbit or a brief visit is not a settlement.
+
+SCALE AND PRECISION:
+- A real 1.7m human is 1.7mm at 1:1000. Do not silently enlarge humans or distort physics.
+- Use camera presentation, near-field visualization, precision-safe transforms, and local coordinate systems to make inhabitants inspectable.
+- Use spherical coordinates, local tangent frames, surface-normal gravity, and floating origin or equivalent precision-safe methods.
+- Ensure collision, pathfinding, terrain sampling, and construction work across curvature and chunk boundaries.
+
+DATA AND PROVENANCE:
+Use suitable public sources and verify license, attribution, CRS, resolution, coverage, and provenance. Candidate sources:
+- NASA Blue Marble / Earth Observatory.
+- Copernicus DEM or USGS elevation.
+- Natural Earth geographic vectors.
+- HydroSHEDS / HydroRIVERS hydrology.
+- NASA MODIS or other public land-cover products.
+- Public climate datasets.
+- NASA LOLA / Lunar Reconnaissance Orbiter lunar topography.
+Do not claim high-resolution satellite fidelity if only generalized vectors or reconstructed placeholder elevation are present.
+- Prefer offline preprocessing, tiled assets, multiresolution levels, streaming, and cached derived data.
+- Label fixtures and fallback datasets honestly.
+- Select six viable, separated founding sites deterministically from the seed using water, food potential, slope, elevation, climate, hazards, land cover, and materials.
+- Clans initially do not know one another exist.
+
+PHASE 9 — SIX FOUNDING CLANS, FAMILY LIFE, AND SOCIAL DEVELOPMENT
+Preserve exactly 12 original founders: six clans, one male/female pair per clan, in six separated viable regions. Clans initially do not know the others exist. They discover one another through plausible exploration, migration, trade, and encounters.
+- Maintain genealogy, family trees, lineages, household relationships, births, deaths, aging, inheritance, and population statistics.
+- Children need age-appropriate care, sleeping arrangements, protection, learning, and relationships.
+- Do not force reproduction. It depends on health, relationships, personal choices, conditions, and the existing reproductive model.
+- Preserve identities and history through save/load.
+- Cultures, customs, settlement patterns, architecture, and institutions should emerge from environments and histories.
+- Trade, diplomacy, cooperation, competition, government, conflict, and war emerge only as plausible social complexity develops.
+- Do not give every clan identical technology, knowledge, culture, or resources.
+
+PHASE 10 — PLAYER OBSERVER EXPERIENCE AND UI
+The player is an observer and limited benefactor.
+
+Player may:
+- Observe planet, regions, settlements, clans, households, families, individuals, animals, and events.
+- Follow a person/family/clan/animal/event.
+- Inspect activity, long-term goal, reason, progress, destination, needs, inventory, skills, relationships, knowledge, and blockers.
+- Inspect population, family trees, economy, wealth, stockpiles, shelters, rooms, construction, wildlife, agriculture, inventions, births/deaths, diplomacy, and Chronicle.
+- Grant, decline, or ignore weekly wishes.
+- Provide approved care packages, artifacts, tools, or unfamiliar resources if supported and balanced.
+- Observe experiments and consequences.
+
+Player must not directly build/edit terrain, create/delete/edit inhabitants, assign jobs, edit individual inventories, command armies, or dictate daily behavior.
+
+UI:
+- Make activity and blockers understandable without debug tools.
+- Provide clan/household summaries, home objectives/readiness, construction stages/material/labor progress, population/family-tree views, resource provenance, stockpile visibility.
+- Keep mobile touch controls usable and panels uncluttered.
+- Maintain fullscreen landscape gameplay and usable observer camera.
+- Keep diagnostics separate from normal UI.
+- Every displayed statistic derives from real simulation state.
+
+PHASE 11 — ADAPTIVE SIMULATION ENGINE AND MOBILE PERFORMANCE
+This is essential for a living planet with many agents.
+
+A. EVENT-DRIVEN SCHEDULER
+- Replace unnecessary per-frame full-world processing with event-driven and scheduled updates.
+- Update systems on relevant events or scheduled evaluation times.
+- Use deterministic scheduling and stable ordering.
+- Separate rendering frame rate from simulation time.
+- Do not run every inhabitant's full AI decision tree on every fixed 20Hz engine step.
+- Use priority queues, timing wheels, or equivalent efficient scheduling where suitable.
+- Bound work per frame while retaining outstanding work and simulation time.
+
+B. THREE SIMULATION-DETAIL TIERS
+1. NEARBY OBSERVATION ZONE: full fidelity for nearby/observed entities—individual animation, detailed pathfinding, collision, interactions, construction, local physics.
+2. REGIONAL SIMULATION: batched/simplified humans, households, animals, farms, buildings, production, travel, and social activity, preserving causal outcomes and persistent state.
+3. DISTANT PLANETARY SIMULATION: efficient statistical/event-based simulation. People/families/animals continue aging, eating, reproducing, producing, learning, trading, migrating, and experiencing events. Preserve identity where required.
+Tier transitions must preserve state and avoid duplication, loss, or impossible changes. Test deterministic equivalence.
+Never freeze distant life or make outcomes depend on camera position.
+
+C. HIERARCHICAL SPATIAL PARTITIONING
+- Use planetary, regional, and local spatial indexes.
+- Query only relevant nearby entities for local interactions.
+- Keep global summaries and distant updates efficient.
+- Avoid scanning every entity for every local query.
+- Update indexes correctly as entities move, are born, die, or change regions.
+
+D. PERSISTENT GOALS AND REPLANNING
+- Cache goals and plans.
+- Replan on meaningful events, not every tick.
+- Preserve long-term objectives while selecting alternative immediate tasks.
+- Avoid goal churn and repeated expensive searches.
+- Prioritize founding survival and shelter appropriately.
+
+E. CACHING AND DATA-ORIENTED PROCESSING
+- Add shared, invalidation-aware caches for resource sites, paths, storage, construction requirements, weather, terrain queries, and knowledge prerequisites.
+- Use compact data structures and batch processing when profiling demonstrates benefit.
+- Avoid excessive allocation, garbage collection pressure, duplicate calculations, and deep cloning in hot paths.
+- Use explicit cache invalidation and tests; stale caches must not create incorrect decisions.
+
+F. PHYSICS AND WORLD DETAIL BUDGETS
+- Tier physics by relevance.
+- Cache static collision.
+- Avoid expensive collision for distant entities while preserving structural integrity, gravity, and resource interactions.
+- Dynamic object limits must use safe backpressure/consolidation, never silent deletion of valuable state.
+
+G. RENDERING AND PLANETARY LOD
+- Use terrain LOD, chunk streaming, culling, instancing, mesh caching, texture streaming, adaptive resolution, and bounded shadows.
+- Keep high detail near observer and efficient representations at distance.
+- Avoid rendering invisible entities or processing off-screen cosmetic effects unnecessarily.
+- Separate Visual Quality and Simulation Quality controls.
+- Mobile-safe defaults; degrade visual workload without degrading simulation correctness.
+
+H. AUTOMATIC PERFORMANCE DIRECTOR
+Measure, where available:
+- Frame time and variance.
+- CPU/GPU workload indicators where supported.
+- Memory/allocation pressure where measurable.
+- Active chunks and terrain streaming.
+- Physics workload.
+- AI decision and pathfinding workload.
+- Rendering workload.
+- Event/task queue sizes.
+- Simulation backlog/time debt.
+- Save/load and persistence costs.
+
+Adapt visual and computational detail:
+- Adjust rendering resolution, LOD, shadows, effects, and cosmetic update rates.
+- Schedule nonurgent work across frames.
+- Adjust simulation batching/detail tiers without changing causal outcomes.
+- Use hysteresis/cooldowns to prevent oscillation.
+- Expose truthful diagnostics and current adaptive settings.
+- Never claim platform measurements that are unavailable.
+- Never hide backlog by reducing or discarding simulation time.
+
+I. PERFORMANCE LABORATORY
+Create developer-only deterministic stress tests at population targets 12, 100, 500, 1,000, 5,000, and 10,000 where feasible.
+Stress many settlements/households, wildlife/livestock, agriculture/seasons, construction/pathfinding, large stockpiles/transactions, long runs/save-load, fires/weather.
+Measure average/worst frame time, simulation throughput/backlog, AI decisions/sec, pathfinding/cache hit rate, memory/entity counts, queue growth/recovery, save/load duration.
+Use repeatable seeds and before/after comparisons. Do not claim support for a population target unless actually tested and stable.
+
+J. PREDICTIVE WORKLOAD AND SHARED INFRASTRUCTURE
+- Forecast likely workload spikes from population growth, seasons, settlement expansion, weather, and major events.
+- Prepare chunks, caches, and scheduled work incrementally.
+- Reuse shared settlement infrastructure data where appropriate.
+- Avoid duplicate calculations across agents.
+- Use measured or deterministic forecasting, not arbitrary guesses.
+
+K. QUALITY CONTROLS
+- Visual Quality controls rendering cost/detail.
+- Simulation Quality controls simulation detail/throughput policy without silently freezing or deleting distant lives.
+- Explain reduced-fidelity approximations honestly.
+- Provide stable mobile baseline and adaptive mode.
+- Allow inspection of individuals and settlements at supported settings.
+
+PHASE 12 — PERSISTENCE, MIGRATION, AND CHRONICLE
+- Audit save schema/migrations before changes.
+- Version schema changes; migrate old saves safely.
+- Persist goals, home plans, construction stages, resources/reservations, animal/crop state, fire, knowledge, wishes, time debt, and scheduler state as needed.
+- Avoid serializing transient caches unless justified; rebuild derived indexes safely.
+- Prevent duplicate births, deaths, harvests, construction consumption, trade, weekly councils, and Chronicle events after load/catch-up.
+- Use stable Chronicle event IDs and clear event times.
+- Test save/load at different speeds, during construction, with blocked agents, pending wishes, fire, and simulation-tier transitions.
+
+PHASE 13 — TESTING AND ACCEPTANCE CRITERIA
+Use deterministic seeds and reproducible scenarios.
+
+FOUNDERS AND HOMES:
+- New game creates exactly 12 original founders in six clans, one male/female pair each.
+- All six pairs have persistent home-establishment objectives.
+- Each household begins meaningful shelter progress promptly unless a documented survival emergency takes priority.
+- Every household can gather, transport, and consume real materials to build a physically represented shelter.
+- Construction survives save/load without resource loss/duplication.
+- Homes respond to family size, births, children aging, climate, resources, and wealth.
+- No free instant upgrades.
+- Different environments can yield different viable home designs.
+
+AGENT RELIABILITY:
+- No agent remains indefinitely stuck without a reported blocker.
+- Detection catches lack of progress.
+- Agents select alternate reachable targets/work positions.
+- Long-term goals survive replanning.
+- No endless oscillation or repeated tree collisions.
+- Recovery is bounded, safe, and logged.
+
+CLOCK/COUNCIL:
+- Verify all 1×–5× conversions exactly.
+- Exactly 18 wishes per completed simulated week, three per clan.
+- No duplicate/missing councils after save/load, catch-up, or pause/resume.
+- Accept/decline/ignore persist distinctly.
+- Elapsed time is never silently dropped.
+
+RESOURCE INTEGRITY:
+- Harvesting, hauling, stockpiling, crafting, construction, cooking, trade, death, save/load, and object-cap handling conserve resources.
+- No duplicate reservations/double spending.
+- No valuable resources silently evicted.
+
+ECOLOGY/FOOD:
+- Wildlife populations remain bounded and habitat-responsive.
+- Domestication is gradual and knowledge-dependent.
+- Livestock breeding, offspring, harvest, and yields are conserved.
+- Crops respect seasons, climate, soil, water, and growth.
+- Spoilage and preservation work consistently.
+
+FIRE:
+- Fire consumes fuel and produces modeled heat/light/smoke/ash.
+- Spread responds to local conditions.
+- Hearths/cooking require real resources.
+- Risks and consequences persist across save/load.
+
+KNOWLEDGE:
+- Learning requires plausible exposure, practice, tools, materials, and time.
+- Knowledge transmission follows actual teaching/observation.
+- Failed experiments do not grant impossible technology or duplicate resources.
+- Chronicle identifies meaningful discoveries and sources.
+
+PLANET:
+- Earth/Moon dimensions and distance match approved 1:1000 scale.
+- Precision, gravity, terrain, and navigation work across chunk boundaries.
+- Data provenance and fallback limitations are documented.
+- Lunar settlement requires genuine technological/logistical prerequisites.
+
+PERFORMANCE:
+- Compare with Phase 0 baseline.
+- Event-driven scheduling reduces unnecessary work.
+- Distant populations continue causal simulation.
+- Camera movement does not change outcomes.
+- Simulation tiers preserve identity, resources, events, and deterministic outcomes.
+- Queues remain bounded without dropping important work.
+- Performance Director adapts visual workload without corrupting simulation.
+- Run repeatable stress tests at feasible population targets and report actual results.
+- No unacceptable mobile baseline regression.
+
+PHASE 14 — IMPLEMENTATION ORDER AND DELIVERY
+Do not perform a reckless all-at-once rewrite. Use this order, adapting only when the audit proves a dependency reason:
+1. Audit, baseline, reproduce defects, create test fixtures.
+2. Fix time-debt correctness, truthful telemetry, persistence integrity, resource conservation.
+3. Repair stuck-agent detection/recovery and persistent-goal scheduling.
+4. Implement universal founding shelter priorities and physical household construction.
+5. Implement household growth, rooms, maintenance, and property foundations.
+6. Integrate agriculture, wildlife, livestock, and food.
+7. Integrate fire, fuel, hearths, and cooking.
+8. Strengthen learning, experimentation, knowledge transfer, and Chronicle.
+9. Implement event-driven scheduler and three simulation tiers; validate causal equivalence.
+10. Add adaptive performance management, rendering optimization, and stress laboratory.
+11. Verify Earth/Moon scale, data provenance, precision, and long-distance simulation.
+12. Complete UI integration, save migrations, regression tests, and performance comparison.
+
+If a prerequisite must move earlier, explain why. Keep each stage independently buildable/testable. Extend existing systems when possible.
+
+DELIVERABLES
+Provide a detailed engineering report:
+A. Audit: prior capabilities, incomplete/broken areas, evidence.
+B. Implementation: files/modules changed, architecture decisions, data structures, migrations, reused/new systems.
+C. Verification: exact commands run, lint/type-check/build/test results, test counts/failures, seeds, save/load and long-soak results, stress targets actually reached.
+D. Performance: before/after measurements for frame time, throughput, memory, queues, AI/pathfinding, mobile baseline, adaptive behavior, and measurement limitations.
+E. Remaining work: honest incomplete features, placeholders, known defects, and risks. A UI element or data type alone does not prove a feature works.
+F. Git: changed files and branch. Do not push, merge, or rewrite repository history unless explicitly authorized. Never claim a push unless it occurred.
+
+FINAL PRODUCT EXPECTATION
+MICROVERSE MK2 should feel like a living world that develops when the player is not looking. Six founding households instinctively establish homes, raise families naturally, learn from their environment, cultivate land, interact with wildlife, discover/control fire, build economies, exchange knowledge, develop civilizations, and eventually reach the Moon.
+
+The player should be able to watch a founder gather timber for a family home, understand why that person is doing it, see the materials physically arrive, watch the shelter take shape, observe the home expand as the family grows, and inspect the real history/resources behind each development.
+
+Nearby life can be detailed; regional life simplified; distant life event-driven—but every region remains causally alive, persistent, and camera-independent. The simulation must be engineered to run efficiently and reliably on mobile hardware.
+
+ENGINEERING PRIORITY:
+Correctness first. Stability second. Measured performance third—designed into every step. Visual polish must never conceal broken simulation logic.

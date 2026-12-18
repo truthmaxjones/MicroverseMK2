@@ -160,9 +160,27 @@ export const InhabitantInspector: React.FC<Props> = ({
               >
                 {activityProfile.statusLabel}
               </span>
-              <span className="font-medium text-emerald-300 truncate">
-                {activityProfile.goalLabel}
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="font-medium text-emerald-300 truncate">
+                  {activityProfile.goalLabel}
+                </span>
+                <span
+                  title="Simulation Detail Tier (Nearby=20Hz, Regional/Distant=batched causal)"
+                  className="text-[10px] font-mono-num uppercase text-slate-400 shrink-0"
+                >
+                  · {activityProfile.simTier}
+                </span>
+              </div>
+            </div>
+            <div className="text-[11px] text-amber-200/90 flex items-center justify-between gap-2">
+              <span className="truncate">
+                Long-Term: <span className="text-amber-200 font-medium">{activityProfile.longTermGoalLabel}</span>
               </span>
+              {activityProfile.progressPct > 0 && (
+                <span className="font-mono-num text-[10px] text-emerald-300 shrink-0">
+                  {activityProfile.progressPct}%
+                </span>
+              )}
             </div>
             <div className="text-[11px] text-slate-200 font-medium">
               Action: <span className="text-white">{activityProfile.actionLabel}</span>
@@ -179,7 +197,10 @@ export const InhabitantInspector: React.FC<Props> = ({
             </div>
             {activityProfile.blockerReason && (
               <div className="px-2 py-1 rounded bg-rose-950/50 border border-rose-500/35 text-[11px] text-rose-200">
-                Blocker: {activityProfile.blockerReason}
+                {activityProfile.blockerCategory
+                  ? `[${activityProfile.blockerCategory.replace(/_/g, ' ')}] `
+                  : 'Blocker: '}
+                {activityProfile.blockerReason}
                 {activityProfile.stuckDurationSec > 0 ? ` (${activityProfile.stuckDurationSec}s)` : ''}
               </div>
             )}

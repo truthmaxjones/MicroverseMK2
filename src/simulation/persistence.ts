@@ -18,10 +18,12 @@ import type { SerializedAgricultureState } from './agriculture';
 import type { SerializedFireState } from './fire';
 
 import type { QualityPresetId } from './performanceManager';
+import type { SimulationQualityMode } from './simulationTiers';
+import type { SerializedSchedulerState } from './scheduler';
 import type { EarthClanAnchor } from '../planetary/clanGeography';
 import { type FellingTreeState, getResourceDecaySec } from './forestry';
 
-export const SAVE_SCHEMA_VERSION = 5;
+export const SAVE_SCHEMA_VERSION = 6;
 export type WorldFormat = 'legacy_single_valley' | 'six_clans_12' | 'planetary_earth_moon';
 const DB_NAME = 'MicroverseMK2_Genesis_DB';
 const DB_VERSION = 1;
@@ -57,6 +59,7 @@ export interface SimulationSettings {
   autoSaveIntervalSec: number; // 0 = off, 30, 60, 120
   cameraPanSpeed: number;
   qualityPreset?: QualityPresetId;
+  simulationQuality?: SimulationQualityMode;
 }
 
 export const DEFAULT_SETTINGS: SimulationSettings = {
@@ -65,6 +68,7 @@ export const DEFAULT_SETTINGS: SimulationSettings = {
   autoSaveIntervalSec: 45,
   cameraPanSpeed: 1.0,
   qualityPreset: 'auto',
+  simulationQuality: 'balanced',
 };
 
 export interface WorldSaveData {
@@ -106,6 +110,13 @@ export interface WorldSaveData {
   fauna?: SerializedFaunaState;
   agriculture?: SerializedAgricultureState;
   fire?: SerializedFireState;
+  /** v6 Event-driven scheduler state & truthful time-flow counters (transient spatial index & caches rebuild on load) */
+  scheduler?: SerializedSchedulerState;
+  timeFlow?: {
+    wallClockDelaySec: number;
+    queuedSimTimeSec: number;
+    processedSimTimeSec: number;
+  };
 }
 
 export interface SaveSlotSummary {
@@ -237,6 +248,15 @@ export function migrateSaveData(raw: any): WorldSaveData | null {
     fauna: raw.fauna ?? undefined,
     agriculture: raw.agriculture ?? undefined,
     fire: raw.fire ?? undefined,
+    scheduler: raw.scheduler ?? undefined,
+    timeFlow:
+      raw.timeFlow && typeof raw.timeFlow === 'object'
+        ? {
+            wallClockDelaySec: Math.max(0, Number(raw.timeFlow.wallClockDelaySec ?? 0)),
+            queuedSimTimeSec: Math.max(0, Number(raw.timeFlow.queuedSimTimeSec ?? 0)),
+            processedSimTimeSec: Math.max(0, Number(raw.timeFlow.processedSimTimeSec ?? 0)),
+          }
+        : undefined,
   };
   return migrated;
 }

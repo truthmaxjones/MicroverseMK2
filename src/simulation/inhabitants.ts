@@ -118,17 +118,42 @@ export type ActivityStatusCategory =
   | 'blocked'
   | 'idle';
 
+export type LongTermGoalType =
+  | 'ESTABLISH_FOUNDING_HOME'
+  | 'EXPAND_FAMILY_HOME'
+  | 'MAINTAIN_HOME'
+  | 'SUSTAIN_PROVISIONS'
+  | 'RAISE_FAMILY'
+  | 'ADVANCE_KNOWLEDGE'
+  | 'BUILD_SETTLEMENT';
+
+export type BlockerCategory =
+  | 'navigation_failure'
+  | 'collision'
+  | 'inaccessible_target'
+  | 'missing_resource'
+  | 'reservation_conflict'
+  | 'invalid_work_position'
+  | 'changed_terrain'
+  | 'survival_override'
+  | null;
+
 export interface ReadableActivityProfile {
   status: ActivityStatusCategory;
   statusLabel: string;
+  longTermGoalLabel: string;
+  longTermGoalReason: string;
   goalLabel: string;
   actionLabel: string;
   plainReason: string;
   destinationText: string;
   nextActionLabel: string;
   requiredResourcesText: string;
+  progressPct: number;
+  blockerCategory: BlockerCategory;
   blockerReason: string | null;
   stuckDurationSec: number;
+  simTier: 'nearby' | 'regional' | 'distant';
   recentHistory: DecisionRecord[];
 }
 
@@ -318,6 +343,15 @@ export interface Inhabitant {
 
   /** Thermal comfort 0..100 (warmth from hearths, enclosed homes, clothing) */
   warmth?: number;
+  /** Persistent long-term life/household objective that survives temporary survival overrides */
+  longTermGoal?: LongTermGoalType;
+  longTermGoalReason?: string;
+  /** Structured blocker classification for transparent UI and stuck-agent recovery */
+  blockerCategory?: BlockerCategory;
+  /** Measurable progress (0..100) toward current action/plan */
+  goalProgressPct?: number;
+  /** Current adaptive simulation detail tier (never freezes distant life) */
+  simTier?: 'nearby' | 'regional' | 'distant';
   /** Live human-readable activity status & blocker transparency */
   activityStatus?: ActivityStatusCategory;
   blockerReason?: string | null;
@@ -570,6 +604,11 @@ export function createFoundingInhabitants(
       currentGoal: 'EXPLORE_TERRAIN',
       currentAction: 'IDLE',
       goalReason: 'Surveying the founding valley',
+      longTermGoal: 'ESTABLISH_FOUNDING_HOME',
+      longTermGoalReason: 'Establish a safe founding household home',
+      blockerCategory: null,
+      goalProgressPct: 0,
+      simTier: 'nearby',
       plan: [],
       path: [],
       targetPos: null,
@@ -1045,9 +1084,14 @@ export function createSixClanFounders(
         trading: 1.0 + (tpl.personality.sociability > 0.76 ? 0.2 : 0),
       },
       inventory: inv,
-      currentGoal: 'EXPLORE_TERRAIN',
+      currentGoal: 'BUILD_HOME',
       currentAction: 'IDLE',
-      goalReason: `Surveying ${region.name}`,
+      goalReason: `Establishing a founding home in ${region.name}`,
+      longTermGoal: 'ESTABLISH_FOUNDING_HOME',
+      longTermGoalReason: `Build a safe, weather-resistant founding home for the household in ${region.name}`,
+      blockerCategory: null,
+      goalProgressPct: 0,
+      simTier: 'nearby',
       plan: [],
       path: [],
       targetPos: null,
@@ -1163,6 +1207,15 @@ export function hydrateInhabitantOp2(raw: any, currentDay = 1): Inhabitant {
     pregnancy: raw.pregnancy ?? null,
     lastBirthDay: raw.lastBirthDay ?? -100,
     wallet: typeof raw.wallet === 'number' ? raw.wallet : 20,
+    longTermGoal: raw.longTermGoal ?? (ageYears >= 16 ? 'ESTABLISH_FOUNDING_HOME' : 'RAISE_FAMILY'),
+    longTermGoalReason:
+      raw.longTermGoalReason ??
+      (ageYears >= 16
+        ? 'Establish and maintain a safe household dwelling'
+        : 'Grow, learn skills, and stay safe with family'),
+    blockerCategory: raw.blockerCategory ?? null,
+    goalProgressPct: typeof raw.goalProgressPct === 'number' ? raw.goalProgressPct : 0,
+    simTier: raw.simTier ?? 'nearby',
     economicRole: raw.economicRole ?? (ageYears < 10 ? 'dependent' : 'forager'),
     skills: {
       foraging: raw.skills?.foraging ?? 1.0,
@@ -1436,6 +1489,16 @@ export function deriveActivityStatus(agent: Inhabitant): ActivityStatusCategory 
   return 'working';
 }
 
+const LONG_TERM_GOAL_LABELS: Record<LongTermGoalType, string> = {
+  ESTABLISH_FOUNDING_HOME: 'Establish Founding Family Home',
+  EXPAND_FAMILY_HOME: 'Expand Home for Growing Family',
+  MAINTAIN_HOME: 'Repair & Maintain Family Dwelling',
+  SUSTAIN_PROVISIONS: 'Secure Food, Water & Winter Fuel',
+  RAISE_FAMILY: 'Care for Children & Household Welfare',
+  ADVANCE_KNOWLEDGE: 'Discover & Transmit Clan Knowledge',
+  BUILD_SETTLEMENT: 'Strengthen Clan Infrastructure & Trade',
+};
+
 export function buildReadableActivityProfile(agent: Inhabitant): ReadableActivityProfile {
   const status = deriveActivityStatus(agent);
   const statusLabels: Record<ActivityStatusCategory, string> = {
@@ -1455,9 +1518,28 @@ export function buildReadableActivityProfile(agent: Inhabitant): ReadableActivit
   const reqMatText =
     reqMatId !== undefined ? getMaterial(reqMatId).name : 'Local tools & energy';
 
+  let progressPct = typeof agent.goalProgressPct === 'number' ? agent.goalProgressPct : 0;
+  if (currentStep && currentStep.durationSec && currentStep.durationSec > 0) {
+    progressPct = Math.round(
+      Math.min(100, Math.max(0, ((currentStep.progressSec ?? 0) / currentStep.durationSec) * 100))
+    );
+  }
+
+  const ltGoal: LongTermGoalType = agent.longTermGoal ?? 'ESTABLISH_FOUNDING_HOME';
+  const blockerCat: BlockerCategory =
+    agent.blockerCategory ??
+    (agent.stuckTimerSec >= 1.5
+      ? 'navigation_failure'
+      : agent.blockerReason
+      ? 'inaccessible_target'
+      : null);
+
   return {
     status,
     statusLabel: statusLabels[status],
+    longTermGoalLabel: LONG_TERM_GOAL_LABELS[ltGoal] ?? ltGoal,
+    longTermGoalReason:
+      agent.longTermGoalReason ?? 'Establish and maintain a safe household dwelling.',
     goalLabel: GOAL_LABELS[agent.currentGoal] ?? agent.currentGoal,
     actionLabel: ACTION_LABELS[agent.currentAction] ?? agent.currentAction,
     plainReason: agent.goalReason || 'Evaluating local survival and household needs.',
@@ -1466,12 +1548,15 @@ export function buildReadableActivityProfile(agent: Inhabitant): ReadableActivit
       ? ACTION_LABELS[nextStep.type] ?? nextStep.type
       : 'Re-evaluate clan & family priorities',
     requiredResourcesText: reqMatText,
+    progressPct,
+    blockerCategory: blockerCat,
     blockerReason:
       agent.blockerReason ??
       (agent.stuckTimerSec >= 1.5
         ? `Path obstructed (${agent.stuckTimerSec.toFixed(1)}s) — rerouting`
         : null),
     stuckDurationSec: Number(agent.stuckTimerSec.toFixed(1)),
+    simTier: agent.simTier ?? 'nearby',
     recentHistory: agent.decisions.slice(0, 8),
   };
 }

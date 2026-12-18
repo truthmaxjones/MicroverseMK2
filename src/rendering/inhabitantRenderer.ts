@@ -382,9 +382,14 @@ export function updateInhabitantRig(
       break;
     }
     case 'HARVEST':
+    case 'FELL_TREE':
+    case 'SPLIT_FIREWOOD':
     case 'BUILD':
     case 'BUILD_PROPERTY':
-    case 'PLANT': {
+    case 'PLANT':
+    case 'FARM_WORK':
+    case 'TEND_HEARTH_ACTION':
+    case 'COOK': {
       const chop = Math.sin(p * 2.4) * 0.85 - 0.55;
       rig.rightArmPivot.rotation.x = chop;
       rig.leftArmPivot.rotation.x = -0.35 + Math.cos(p * 2.4) * 0.25;
@@ -392,6 +397,18 @@ export function updateInhabitantRig(
       rig.rightLegPivot.rotation.x = 0.15;
       rig.bodyGroup.rotation.x = 0.14;
       rig.headGroup.rotation.y = 0;
+      break;
+    }
+    case 'COLLECT_BUNDLE':
+    case 'DEPOSIT':
+    case 'WITHDRAW': {
+      const reach = -0.85 + Math.sin(p * 2.2) * 0.25;
+      rig.rightArmPivot.rotation.x = reach;
+      rig.leftArmPivot.rotation.x = reach * 0.85;
+      rig.leftLegPivot.rotation.x = -0.12;
+      rig.rightLegPivot.rotation.x = 0.12;
+      rig.bodyGroup.rotation.x = 0.22;
+      rig.headGroup.rotation.x = 0.14;
       break;
     }
     case 'EAT':
@@ -415,7 +432,10 @@ export function updateInhabitantRig(
     }
     case 'SOCIALIZE':
     case 'TRADE':
-    case 'CARE': {
+    case 'CARE':
+    case 'ANIMAL_CARE':
+    case 'STUDY_EXPERIMENT':
+    case 'TEACH_PEER': {
       rig.leftLegPivot.rotation.x = 0;
       rig.rightLegPivot.rotation.x = 0;
       rig.rightArmPivot.rotation.x = -0.55 + Math.sin(p * 1.8) * 0.22;
@@ -426,9 +446,9 @@ export function updateInhabitantRig(
     default: {
       rig.leftLegPivot.rotation.x = 0;
       rig.rightLegPivot.rotation.x = 0;
-      rig.leftArmPivot.rotation.x = Math.sin(p * 0.6) * 0.05;
-      rig.rightArmPivot.rotation.x = -Math.sin(p * 0.6) * 0.05;
-      rig.headGroup.rotation.y = Math.sin(p * 0.45) * 0.22;
+      rig.leftArmPivot.rotation.x = Math.sin(p * 0.6) * 0.08;
+      rig.rightArmPivot.rotation.x = -Math.sin(p * 0.6) * 0.08;
+      rig.headGroup.rotation.y = Math.sin(p * 0.45) * 0.25;
       rig.headGroup.rotation.x = 0;
       break;
     }

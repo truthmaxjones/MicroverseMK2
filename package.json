@@ -10,7 +10,8 @@
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
     "test:forestry": "tsx scripts/verify-tree-harvesting.ts",
-    "test:master": "tsx scripts/verify-master-civilization.ts"
+    "test:master": "tsx scripts/verify-master-civilization.ts",
+    "test:perf": "tsx scripts/perf-laboratory.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

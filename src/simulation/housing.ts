@@ -44,6 +44,20 @@ export interface RoomSpec {
   enclosed: boolean;
 }
 
+export type ArchitectureStyle =
+  | 'timber_meadow'
+  | 'stone_highland'
+  | 'clay_coastal'
+  | 'boreal_hearth';
+
+export type ConstructionStage =
+  | 'site_prep'
+  | 'foundation'
+  | 'walls'
+  | 'roof'
+  | 'furnishing'
+  | 'complete';
+
 export interface Property {
   id: string;
   name: string;
@@ -72,6 +86,14 @@ export interface Property {
   commissionedDay: number;
   completedDay: number | null;
   marketId?: string;
+  /** Biome/culture-driven vernacular architectural style */
+  architectureStyle?: ArchitectureStyle;
+  /** Physical construction stage derived from real placed blocks */
+  constructionStage?: ConstructionStage;
+  /** Real materials physically delivered and consumed during construction */
+  deliveredMaterials?: Partial<Record<MaterialId, number>>;
+  /** Last simulated day structural maintenance was performed */
+  maintenanceLastDay?: number;
   /** Physical materials explicitly reserved for active construction / expansion projects */
   reservedMaterials?: Partial<Record<MaterialId, number>>;
 }
@@ -94,16 +116,41 @@ export interface SerializedHousingState {
   nextTxSeq: number;
 }
 
+export function selectArchitectureStyleForBiome(biome?: string): ArchitectureStyle {
+  const b = (biome ?? '').toLowerCase();
+  if (b.includes('highland') || b.includes('mountain') || b.includes('alpine') || b.includes('rock') || b.includes('plateau')) {
+    return 'stone_highland';
+  }
+  if (b.includes('coastal') || b.includes('arid') || b.includes('savanna') || b.includes('river') || b.includes('delta') || b.includes('warm')) {
+    return 'clay_coastal';
+  }
+  if (b.includes('boreal') || b.includes('taiga') || b.includes('tundra') || b.includes('pine') || b.includes('northern')) {
+    return 'boreal_hearth';
+  }
+  return 'timber_meadow';
+}
+
+export function deriveConstructionStage(prop: Property): ConstructionStage {
+  if (prop.completed) return 'complete';
+  const total = Math.max(1, prop.blocks.length);
+  const ratio = prop.builtCount / total;
+  if (prop.builtCount === 0) return 'site_prep';
+  if (ratio < 0.28) return 'foundation';
+  if (ratio < 0.65) return 'walls';
+  if (ratio < 0.9) return 'roof';
+  return 'furnishing';
+}
+
 function createPropertyBlocks(
   type: PropertyType,
   origin: { x: number; y: number; z: number },
   width: number,
   depth: number,
-  height: number
+  height: number,
+  style: ArchitectureStyle = 'timber_meadow'
 ): ShelterBlueprintBlock[] {
   const blocks: ShelterBlueprintBlock[] = [];
   if (type === 'market_stall') {
-    // 3x3 trading stall: stone brick base corners, central counter (MARKET_STALL), timber posts & canopy
     for (let dz = 0; dz < 3; dz++) {
       for (let dx = 0; dx < 3; dx++) {
         const isCorner = (dx === 0 || dx === 2) && (dz === 0 || dz === 2);
@@ -134,7 +181,6 @@ function createPropertyBlocks(
             built: false,
           });
         }
-        // Timber awning roof
         blocks.push({
           x: origin.x + dx,
           y: origin.y + 2,
@@ -148,12 +194,13 @@ function createPropertyBlocks(
     return blocks;
   }
 
-  // Cottage (5x5x3) or Family Home (7x5x3)
+  // Biome-adapted Cottage (5x5x3 or 4x4x3 boreal) or Family Home (7x5x3)
   const doorX = Math.floor(width / 2);
   for (let y = 0; y < height; y++) {
     for (let dz = 0; dz < depth; dz++) {
       for (let dx = 0; dx < width; dx++) {
         const onPerimeter = dx === 0 || dx === width - 1 || dz === 0 || dz === depth - 1;
+        const isCorner = (dx === 0 || dx === width - 1) && (dz === 0 || dz === depth - 1);
         const isDoor = dz === depth - 1 && dx === doorX && y < 2;
         const isWindow =
           y === 1 &&
@@ -167,22 +214,35 @@ function createPropertyBlocks(
           !(dz === depth - 2 && y < 2);
 
         if (y === height - 1) {
+          const roofStoneCorner = style === 'stone_highland' && isCorner;
           blocks.push({
             x: origin.x + dx,
             y: origin.y + y,
             z: origin.z + dz,
-            materialId: MaterialId.TIMBER_PLANK,
-            costMaterialId: MaterialId.WOOD,
+            materialId: roofStoneCorner ? MaterialId.STONE_BRICK : MaterialId.TIMBER_PLANK,
+            costMaterialId: roofStoneCorner ? MaterialId.RAW_STONE : MaterialId.WOOD,
             built: false,
           });
         } else if ((onPerimeter && !isDoor && !isWindow) || isPartition) {
-          const isStone = y === 0;
+          const useStone =
+            y === 0 ||
+            (style === 'stone_highland' && (isCorner || y === 1)) ||
+            (style === 'boreal_hearth' && isCorner);
+          const useClayAdobe = style === 'clay_coastal' && y === 1 && !isCorner;
           blocks.push({
             x: origin.x + dx,
             y: origin.y + y,
             z: origin.z + dz,
-            materialId: isStone ? MaterialId.STONE_BRICK : MaterialId.TIMBER_PLANK,
-            costMaterialId: isStone ? MaterialId.RAW_STONE : MaterialId.WOOD,
+            materialId: useStone
+              ? MaterialId.STONE_BRICK
+              : useClayAdobe
+              ? MaterialId.CLAY
+              : MaterialId.TIMBER_PLANK,
+            costMaterialId: useStone
+              ? MaterialId.RAW_STONE
+              : useClayAdobe
+              ? MaterialId.WOOD
+              : MaterialId.WOOD,
             built: false,
           });
         }
@@ -417,11 +477,13 @@ export class HousingSystem {
     tick: number;
     history: HistoryLog;
     marketId?: string;
+    biome?: string;
   }): Property | null {
-    const { type, name, ownerHousehold, world, nearX, nearZ, day, tick, history, marketId } = params;
-    const width = type === 'family_home' ? 7 : type === 'market_stall' ? 3 : 5;
-    const depth = type === 'market_stall' ? 3 : 5;
-    const height = type === 'market_stall' ? 3 : 3;
+    const { type, name, ownerHousehold, world, nearX, nearZ, day, tick, history, marketId, biome } = params;
+    const style = selectArchitectureStyleForBiome(biome);
+    const width = type === 'family_home' ? 7 : type === 'market_stall' ? 3 : style === 'boreal_hearth' ? 4 : 5;
+    const depth = type === 'market_stall' ? 3 : style === 'boreal_hearth' ? 4 : 5;
+    const height = 3;
 
     const site = this.findBuildableSite(world, nearX, nearZ, width, depth);
     if (!site) return null;
@@ -444,7 +506,7 @@ export class HousingSystem {
       }
     }
 
-    const blocks = createPropertyBlocks(type, site, width, depth, height);
+    const blocks = createPropertyBlocks(type, site, width, depth, height, style);
     const prop: Property = {
       id: `prop_${this.nextPropSeq++}`,
       name,
@@ -460,7 +522,9 @@ export class HousingSystem {
       builtCount: 0,
       completed: false,
       condition: 100,
-      quality: type === 'family_home' ? 74 : type === 'cottage' ? 64 : 68,
+      quality:
+        (type === 'family_home' ? 74 : type === 'cottage' ? 64 : 68) +
+        (style === 'stone_highland' ? 6 : 0),
       marketValue: type === 'family_home' ? 72 : type === 'cottage' ? 48 : 35,
       forSale: false,
       askingPrice: 0,
@@ -468,6 +532,10 @@ export class HousingSystem {
       commissionedDay: day,
       completedDay: null,
       marketId,
+      architectureStyle: style,
+      constructionStage: 'site_prep',
+      deliveredMaterials: {},
+      maintenanceLastDay: day,
     };
 
     this.properties.push(prop);
@@ -486,7 +554,7 @@ export class HousingSystem {
       day,
       category: type === 'market_stall' ? 'economy' : 'housing',
       title: `Construction Begun: ${prop.name}`,
-      description: `${ownerHousehold ? ownerHousehold.name : 'The community'} broke ground on ${prop.name} (${width}×${depth}m).`,
+      description: `${ownerHousehold ? ownerHousehold.name : 'The community'} broke ground on ${prop.name} (${width}×${depth}m, ${style.replace(/_/g, ' ')}).`,
       involvedAgentIds: ownerHousehold ? [...ownerHousehold.memberIds] : [],
       householdId: ownerHousehold?.id,
       clanId: ownerHousehold?.clanId ?? undefined,
@@ -534,6 +602,8 @@ export class HousingSystem {
     world.setVoxel(nextBlock.x, nextBlock.y, nextBlock.z, nextBlock.materialId, true, 0);
     nextBlock.built = true;
     prop.builtCount = prop.blocks.filter((b) => b.built).length;
+    if (!prop.deliveredMaterials) prop.deliveredMaterials = {};
+    prop.deliveredMaterials[requiredMat] = (prop.deliveredMaterials[requiredMat] ?? 0) + 1;
 
     // Slight quality bonus from builder skill
     prop.quality = Math.min(98, Number((prop.quality + builder.skills.building * 0.15).toFixed(1)));
@@ -542,6 +612,7 @@ export class HousingSystem {
     if (progress >= 0.9 && !prop.completed) {
       prop.completed = true;
       prop.completedDay = day;
+      prop.constructionStage = 'complete';
       for (const room of prop.rooms) room.enclosed = true;
 
       history.record({
@@ -571,9 +642,63 @@ export class HousingSystem {
           impact: 'Protects growing families, raises health stability, and creates inheritable household wealth.',
         });
       }
+    } else {
+      prop.constructionStage = deriveConstructionStage(prop);
     }
 
     return { placed: true, blockPos: { x: nextBlock.x, y: nextBlock.y, z: nextBlock.z } };
+  }
+
+  /**
+   * Repairs a deteriorated structure using real WOOD or RAW_STONE from household/clan storage.
+   * Never grants free repairs.
+   */
+  public repairProperty(params: {
+    prop: Property;
+    sourceInventories: Inventory[];
+    day: number;
+    tick: number;
+    history?: HistoryLog;
+  }): { repaired: boolean; restoredCondition: number; consumedMaterial?: MaterialId } {
+    const { prop, sourceInventories, day, tick, history } = params;
+    if (!prop.completed || prop.condition >= 92) {
+      return { repaired: false, restoredCondition: 0 };
+    }
+    const candidates: MaterialId[] =
+      prop.architectureStyle === 'stone_highland'
+        ? [MaterialId.RAW_STONE, MaterialId.WOOD]
+        : [MaterialId.WOOD, MaterialId.RAW_STONE];
+
+    let usedMat: MaterialId | undefined;
+    for (const mat of candidates) {
+      for (const inv of sourceInventories) {
+        if (getItemCount(inv, mat) >= 1 && removeItemFromInventory(inv, mat, 1) === 1) {
+          usedMat = mat;
+          break;
+        }
+      }
+      if (usedMat !== undefined) break;
+    }
+    if (usedMat === undefined) {
+      return { repaired: false, restoredCondition: 0 };
+    }
+
+    const before = prop.condition;
+    prop.condition = Math.min(100, Number((prop.condition + 18).toFixed(1)));
+    prop.maintenanceLastDay = day;
+    const delta = Number((prop.condition - before).toFixed(1));
+    if (before < 65 && history) {
+      history.record({
+        tick,
+        day,
+        category: 'housing',
+        title: `Home Repaired: ${prop.name}`,
+        description: `Household repaired ${prop.name} using real materials (condition ${before.toFixed(0)}% → ${prop.condition.toFixed(0)}%).`,
+        householdId: prop.ownerHouseholdId ?? undefined,
+        location: { ...prop.origin },
+      });
+    }
+    return { repaired: true, restoredCondition: delta, consumedMaterial: usedMat };
   }
 
   /**
@@ -806,6 +931,7 @@ export class HousingSystem {
         prop.completedDay = dayCount;
         for (const r of prop.rooms) r.enclosed = true;
       }
+      prop.constructionStage = deriveConstructionStage(prop);
 
       if (prop.completed) {
         // Gentle structural wear over simulated years (slower for higher stone/craft quality)
@@ -910,10 +1036,13 @@ export class HousingSystem {
       }
     }
 
-    // 4. Commission new family homes for partnered/growing households without an active home build
-    const activeBuilds = this.properties.filter((p) => !p.completed && p.type !== 'communal_shelter');
-    if (activeBuilds.length < 8) {
+    // 4. Commission new biome-adapted family homes for un-housed / overcrowded households
+    let activeBuildCount = this.properties.filter(
+      (p) => !p.completed && p.type !== 'communal_shelter'
+    ).length;
+    if (activeBuildCount < 12) {
       for (const hh of activeHouseholds) {
+        if (activeBuildCount >= 12) break;
         const status = this.getHouseholdHousingStatus(hh.id, inhabitants);
         const members = hh.memberIds
           .map((id) => inhabitants.find((a) => a.id === id))
@@ -928,13 +1057,20 @@ export class HousingSystem {
 
         if (!status.hasHome || status.overcrowded) {
           const head = members[0];
+          const clan = society.clans.find((c) => c.id === hh.clanId);
+          const region = world.foundingRegions.find(
+            (r) =>
+              clan &&
+              Math.hypot(r.x - clan.territoryCenter.x, r.z - clan.territoryCenter.z) < 40
+          );
+          const biomeHint = region?.biome ?? region?.name ?? clan?.name;
           const type: PropertyType = members.length >= 3 || status.overcrowded ? 'family_home' : 'cottage';
           const propName =
             type === 'family_home'
               ? `${hh.name.replace(' Family', '').replace(' Household', '')} Residence`
               : `${hh.name.replace(' Family', '').replace(' Household', '')} Cottage`;
 
-          this.commissionProperty({
+          const commissioned = this.commissionProperty({
             type,
             name: propName,
             ownerHousehold: hh,
@@ -944,8 +1080,9 @@ export class HousingSystem {
             day: dayCount,
             tick,
             history,
+            biome: biomeHint,
           });
-          break;
+          if (commissioned) activeBuildCount++;
         }
       }
     }

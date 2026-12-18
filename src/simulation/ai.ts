@@ -48,6 +48,9 @@ import type { FireSystem } from './fire';
 import type { FaunaSystem } from './fauna';
 import type { AgricultureSystem } from './agriculture';
 import type { WishCouncilSystem } from './wishes';
+import type { EventDrivenScheduler } from './scheduler';
+import type { HierarchicalSpatialIndex } from './spatialIndex';
+import type { SharedSimulationCache } from './simulationCache';
 import { deriveActivityStatus } from './inhabitants';
 
 /**
@@ -77,6 +80,10 @@ export interface AIContext {
   fauna?: FaunaSystem;
   agriculture?: AgricultureSystem;
   wishes?: WishCouncilSystem;
+  scheduler?: EventDrivenScheduler;
+  spatialIndex?: HierarchicalSpatialIndex;
+  cache?: SharedSimulationCache;
+  aiRoutineEvalIntervalTicks?: number;
   advisor?: ReasoningAdvisor;
   onDecision?: () => void;
   onNavRecoveryEvent?: (
@@ -155,8 +162,8 @@ export function observeEnvironment(agent: Inhabitant, ctx: AIContext, radius = 1
       const wx = ax + dx;
       const wz = az + dz;
 
-      // Scan vertical band around surface
-      const surfY = world.getSurfaceY(wx, wz);
+      // Scan vertical band around surface (using revision-invalidated terrain height cache when available)
+      const surfY = ctx.cache ? ctx.cache.getSurfaceY(world, wx, wz) : world.getSurfaceY(wx, wz);
       for (let dy = -2; dy <= 3; dy++) {
         const wy = surfY + dy;
         const mat = world.getVoxel(wx, wy, wz);
@@ -490,6 +497,34 @@ function getPrimaryStockpile(ctx: AIContext, agent?: Inhabitant): Stockpile | nu
   return ctx.stockpiles[0] ?? null;
 }
 
+function getDepositKeepQuantity(materialId: MaterialId): number {
+  if (materialId === MaterialId.SEEDS) return 1;
+  if (isEdibleMaterial(materialId)) return 2;
+  return 0;
+}
+
+function countDepositableSurplus(
+  agentInv: Inhabitant['inventory'],
+  stockInv: Stockpile['inventory'] | null
+): { totalUnits: number; edibleSurplus: number } {
+  const stockFreeMass = stockInv
+    ? Math.max(0, stockInv.maxCapacityKg - getInventoryMassKg(stockInv))
+    : Infinity;
+  let totalUnits = 0;
+  let edibleSurplus = 0;
+  for (const item of agentInv.items) {
+    const surplus = item.quantity - getDepositKeepQuantity(item.materialId);
+    if (surplus <= 0) continue;
+    const unitMass = computeItemMassKg(item.materialId, 1);
+    if (unitMass > stockFreeMass) continue;
+    totalUnits += surplus;
+    if (isEdibleMaterial(item.materialId) && item.materialId !== MaterialId.SEEDS) {
+      edibleSurplus += surplus;
+    }
+  }
+  return { totalUnits, edibleSurplus };
+}
+
 function getLearnedBias(agent: Inhabitant, goal: AgentGoalType): number {
   let s = 0;
   let f = 0;
@@ -510,7 +545,9 @@ export function selectGoalAndPlan(agent: Inhabitant, ctx: AIContext): void {
   if (!agent.alive) return;
   // Release any expired or abandoned bundle reservations before replanning
   ctx.world.releaseAllReservationsForAgent(agent.id);
-  observeEnvironment(agent, ctx, 14);
+  if (agent.lifeStage !== 'infant') {
+    observeEnvironment(agent, ctx, 14);
+  }
   ctx.onDecision?.();
 
   const { world, tick, timeOfDay, shelter } = ctx;
@@ -525,10 +562,23 @@ export function selectGoalAndPlan(agent: Inhabitant, ctx: AIContext): void {
   const carriedMass = getInventoryMassKg(agent.inventory);
   const carryRatio = carriedMass / Math.max(1, agent.inventory.maxCapacityKg);
 
-  const stockFood = stockpile ? getTotalEdibleCount(stockpile.inventory) : 0;
-  const stockWood = stockpile ? getItemCount(stockpile.inventory, MaterialId.WOOD) : 0;
-  const stockFirewood = stockpile ? getItemCount(stockpile.inventory, MaterialId.FIREWOOD) : 0;
-  const stockStone = stockpile ? getItemCount(stockpile.inventory, MaterialId.RAW_STONE) : 0;
+  const stockSummary = stockpile
+    ? ctx.cache
+      ? ctx.cache.getStockpileSummary(stockpile, tick)
+      : {
+          wood: getItemCount(stockpile.inventory, MaterialId.WOOD),
+          stone: getItemCount(stockpile.inventory, MaterialId.RAW_STONE),
+          food: getTotalEdibleCount(stockpile.inventory),
+          seeds: getItemCount(stockpile.inventory, MaterialId.SEEDS),
+          firewood: getItemCount(stockpile.inventory, MaterialId.FIREWOOD),
+          branches: getItemCount(stockpile.inventory, MaterialId.BRANCHES),
+          clay: getItemCount(stockpile.inventory, MaterialId.CLAY),
+        }
+    : null;
+  const stockFood = stockSummary?.food ?? 0;
+  const stockWood = stockSummary?.wood ?? 0;
+  const stockFirewood = stockSummary?.firewood ?? 0;
+  const stockStone = stockSummary?.stone ?? 0;
 
   // Immediate environmental danger check (standing submerged in deep water)
   const feetMat = world.getVoxel(Math.floor(agent.x), Math.floor(agent.y), Math.floor(agent.z));
@@ -594,7 +644,12 @@ export function selectGoalAndPlan(agent: Inhabitant, ctx: AIContext): void {
       )
     : undefined;
 
-  // Find active family home or market stall under construction
+  // Find active family home or market stall under construction & update persistent longTermGoal
+  const hhHousingStatus =
+    agent.householdId && ctx.housing
+      ? ctx.housing.getHouseholdHousingStatus(agent.householdId, ctx.inhabitants)
+      : null;
+
   const myActiveHomeBuild: Property | undefined = !isChild && ctx.housing
     ? ctx.housing.properties.find(
         (p) =>
@@ -604,6 +659,48 @@ export function selectGoalAndPlan(agent: Inhabitant, ctx: AIContext): void {
             (agent.clanId && ctx.society?.getHousehold(p.ownerHouseholdId)?.clanId === agent.clanId))
       )
     : undefined;
+
+  const needsFoundingHome = Boolean(
+    !isChild &&
+      hhHousingStatus &&
+      (!hhHousingStatus.homeCompleted || myActiveHomeBuild)
+  );
+
+  // Update persistent long-term objective (never erased by temporary survival overrides!)
+  if (!isChild) {
+    if (needsFoundingHome) {
+      agent.longTermGoal = 'ESTABLISH_FOUNDING_HOME';
+      agent.longTermGoalReason = myActiveHomeBuild
+        ? `Complete ${myActiveHomeBuild.name} (${myActiveHomeBuild.builtCount}/${myActiveHomeBuild.blocks.length} blocks, stage: ${myActiveHomeBuild.constructionStage ?? 'building'})`
+        : 'Gather timber and stone to establish a safe founding family home';
+    } else if (hhHousingStatus?.overcrowded) {
+      agent.longTermGoal = 'EXPAND_FAMILY_HOME';
+      agent.longTermGoalReason = `Expand dwelling capacity (${hhHousingStatus.memberCount} residents vs ${hhHousingStatus.bedCapacity} beds)`;
+    } else if (hhHousingStatus?.homeProperty && hhHousingStatus.homeProperty.condition < 72) {
+      agent.longTermGoal = 'MAINTAIN_HOME';
+      agent.longTermGoalReason = `Repair ${hhHousingStatus.homeProperty.name} (condition ${hhHousingStatus.homeProperty.condition.toFixed(0)}%)`;
+      // Perform autonomous maintenance repair if real material is available in household/clan storage
+      if (ctx.housing && (hh || stockpile)) {
+        const invs = [agent.inventory, ...(hh ? [hh.inventory] : []), ...(stockpile ? [stockpile.inventory] : [])];
+        ctx.housing.repairProperty({
+          prop: hhHousingStatus.homeProperty,
+          sourceInventories: invs,
+          day: ctx.dayCount ?? 1,
+          tick,
+          history: ctx.history,
+        });
+      }
+    } else if (needyChild) {
+      agent.longTermGoal = 'RAISE_FAMILY';
+      agent.longTermGoalReason = 'Care for dependent children and household health';
+    } else if (stockFood < 10) {
+      agent.longTermGoal = 'SUSTAIN_PROVISIONS';
+      agent.longTermGoalReason = 'Build resilient food, water, and winter fuel reserves';
+    } else {
+      agent.longTermGoal = 'BUILD_SETTLEMENT';
+      agent.longTermGoalReason = 'Grow clan prosperity, knowledge, agriculture, and crafts';
+    }
+  }
 
   const activeMarketBuild: Property | undefined = !isChild && ctx.housing
     ? ctx.housing.properties.find(
@@ -627,6 +724,8 @@ export function selectGoalAndPlan(agent: Inhabitant, ctx: AIContext): void {
     ? findBestCollectibleBundle(agent, ctx, 20)
     : null;
   const nearbyWoodBundle = nearbyBundle?.materialId === MaterialId.WOOD;
+
+  const depositableSurplus = countDepositableSurplus(agent.inventory, stockpile?.inventory ?? null);
 
   // Score candidate goals using utility curves + personality + learned biases
   const scores: Record<AgentGoalType, number> = {
@@ -658,12 +757,13 @@ export function selectGoalAndPlan(agent: Inhabitant, ctx: AIContext): void {
     DEPOSIT_RESOURCES:
       !isChild &&
       stockpile &&
+      depositableSurplus.totalUnits > 0 &&
       (carryRatio > 0.48 ||
         carriedWood >= 3 ||
         carriedBranches >= 4 ||
         carriedFirewood >= 4 ||
         carriedStone >= 3 ||
-        carriedFood >= 5)
+        depositableSurplus.edibleSurplus >= 3)
         ? 48 + carryRatio * 36 + agent.personality.diligence * 12
         : 0,
     COLLECT_TIMBER:
@@ -690,7 +790,9 @@ export function selectGoalAndPlan(agent: Inhabitant, ctx: AIContext): void {
         (hh ? getItemCount(hh.inventory, neededMat) > 0 : false) ||
         (stockpile ? getItemCount(stockpile.inventory, neededMat) > 0 : false);
       if (!haveIt) return 0;
-      return 54 + agent.personality.diligence * 20 + agent.skills.building * 4;
+      // Universal founding shelter instinct: prioritize establishing first home strongly over discretionary tasks
+      const foundingBonus = !hhHousingStatus?.homeCompleted ? 22 : 0;
+      return 54 + foundingBonus + agent.personality.diligence * 20 + agent.skills.building * 4;
     })(),
     BUILD_MARKET: (() => {
       if (!activeMarketBuild) return 0;
@@ -730,20 +832,20 @@ export function selectGoalAndPlan(agent: Inhabitant, ctx: AIContext): void {
       getLearnedBias(agent, 'GATHER_FOOD'),
     GATHER_WOOD: isChild
       ? 0
-      : (nearbyWoodBundle ? 10 : stockWood < 14 || myActiveHomeBuild ? 34 : 12) +
+      : (nearbyWoodBundle ? 10 : stockWood < 14 || myActiveHomeBuild ? 36 + (needsFoundingHome && stockWood < 10 ? 10 : 0) : 12) +
         agent.personality.diligence * 14 +
         (agent.body.strength > 45 ? 8 : 0) +
         getLearnedBias(agent, 'GATHER_WOOD'),
     GATHER_STONE: isChild
       ? 0
-      : (stockStone < 10 || myActiveHomeBuild ? 29 : 10) +
+      : (stockStone < 10 || myActiveHomeBuild ? 31 + (needsFoundingHome && stockStone < 8 ? 10 : 0) : 10) +
         agent.personality.diligence * 12 +
         (agent.body.strength > 48 ? 10 : 0) +
         getLearnedBias(agent, 'GATHER_STONE'),
     SHARE_KNOWLEDGE: (() => {
       const lastSocial = agent.decisions.find((d) => d.goal === 'SHARE_KNOWLEDGE');
       if (lastSocial && tick - lastSocial.tick < 500) return 0;
-      const peer = findNearbyPeer(agent, ctx.inhabitants, 6.5);
+      const peer = findNearbyPeer(agent, ctx, 6.5);
       if (!peer || agent.memory.foodSites.length + agent.memory.waterSites.length === 0) return 0;
       return 16 + agent.personality.sociability * 18;
     })(),
@@ -826,7 +928,7 @@ export function selectGoalAndPlan(agent: Inhabitant, ctx: AIContext): void {
       if (isChild || !ctx.knowledge) return 0;
       const lastTeach = agent.decisions.find((d) => d.goal === 'TEACH');
       if (lastTeach && tick - lastTeach.tick < 540) return 0;
-      const peer = findNearbyPeer(agent, ctx.inhabitants, 8.5);
+      const peer = findNearbyPeer(agent, ctx, 8.5);
       if (!peer || peer.clanId !== agent.clanId) return 0;
       const myKnown = ctx.knowledge.getIndividualKnowledge(agent.id);
       const teachable = myKnown.find((k) => !ctx.knowledge!.agentKnows(peer.id, k));
@@ -879,6 +981,15 @@ export function selectGoalAndPlan(agent: Inhabitant, ctx: AIContext): void {
       agent.pathTerrainRevision = world.terrainEditRevision;
       agent.stuckTimerSec = 0;
       agent.blockerReason = null;
+      const isSurvivalOverride =
+        goal === 'SATISFY_HUNGER' ||
+        goal === 'SATISFY_THIRST' ||
+        goal === 'ESCAPE_DANGER' ||
+        goal === 'REST_RECOVER';
+      agent.blockerCategory =
+        isSurvivalOverride && agent.longTermGoal === 'ESTABLISH_FOUNDING_HOME'
+          ? 'survival_override'
+          : null;
       agent.goalLockedUntilTick = tick + 60;
       const firstAction = built.steps[0]?.type ?? 'IDLE';
       agent.currentAction = firstAction;
@@ -895,6 +1006,7 @@ export function selectGoalAndPlan(agent: Inhabitant, ctx: AIContext): void {
   agent.plan = [{ type: 'MOVE', targetPos: exploreDest }];
   agent.path = [];
   agent.blockerReason = null;
+  agent.blockerCategory = null;
   agent.currentAction = 'MOVE';
   agent.activityStatus = deriveActivityStatus(agent);
   logAgentDecision(agent, tick, 'EXPLORE_TERRAIN', 'MOVE', agent.goalReason);
@@ -1180,8 +1292,10 @@ function buildPlanForGoal(
       z: Math.floor(agent.z),
     };
     const alreadyThere =
-      Math.hypot(approach.x + 0.5 - agent.x, approach.z + 0.5 - agent.z) <= 1.25 &&
-      Math.abs(approach.y - agent.y) <= 1.1;
+      Math.hypot(approach.x + 0.5 - agent.x, approach.z + 0.5 - agent.z) <= 0.72 &&
+      Math.abs(approach.y - agent.y) <= 1.1 &&
+      Math.hypot(bundle.x - agent.x, bundle.z - agent.z) <= 2.2 &&
+      Math.abs(bundle.y - agent.y) <= 1.75;
     let verifiedBundleRoute: Vec3i[] | undefined;
     if (!alreadyThere) {
       const route = findVoxelPath(world, startCell, approach, 0, 220);
@@ -1265,7 +1379,7 @@ function buildPlanForGoal(
   }
 
   if (goal === 'SHARE_KNOWLEDGE') {
-    const peer = findNearbyPeer(agent, ctx.inhabitants, 7);
+    const peer = findNearbyPeer(agent, ctx, 7);
     if (!peer) return null;
     return {
       reason: `Sharing resource discoveries with ${peer.name}`,
@@ -1554,7 +1668,7 @@ function buildPlanForGoal(
   }
 
   if (goal === 'TEACH' && ctx.knowledge) {
-    const peer = findNearbyPeer(agent, ctx.inhabitants, 8.5);
+    const peer = findNearbyPeer(agent, ctx, 8.5);
     if (!peer || peer.clanId !== agent.clanId) return null;
     return {
       reason: `Teaching practical clan knowledge to ${peer.name}`,
@@ -1585,9 +1699,12 @@ export function stepInhabitantSimulation(agent: Inhabitant, ctx: AIContext, dt: 
   const { world, tick } = ctx;
   const isChildOrInfant = agent.lifeStage === 'child' || agent.lifeStage === 'infant';
 
-  // Pick up nearby unreserved loose dropped collectible objects passively (children excluded from heavy logs/stone)
-  for (let i = world.dynamicObjects.length - 1; i >= 0; i--) {
-    const obj = world.dynamicObjects[i];
+  // Pick up nearby unreserved loose dropped collectible objects passively using O(local) spatial index
+  const nearbyLoose = ctx.spatialIndex
+    ? ctx.spatialIndex.queryNearbyBundles(agent.x, agent.z, 2.0)
+    : world.dynamicObjects;
+  for (let i = nearbyLoose.length - 1; i >= 0; i--) {
+    const obj = nearbyLoose[i];
     if (obj.isFallingBlock || obj.ageSec < 0.45) continue;
     if (!world.isDynamicObjectAvailableFor(obj, agent.id, tick)) continue;
     if (
@@ -1616,27 +1733,42 @@ export function stepInhabitantSimulation(agent: Inhabitant, ctx: AIContext, dt: 
     }
   }
 
-  // Re-evaluate high-urgency survival interrupts even mid-plan (releasing any bundle reservation cleanly!)
+  // Event-driven decision evaluation: reactive survival interrupt or scheduled wake when plan empties
   const criticalThirst = agent.hydration < 22 && agent.currentGoal !== 'SATISFY_THIRST';
   const criticalHunger = agent.hunger > 80 && agent.currentGoal !== 'SATISFY_HUNGER';
+  const routineInterval = ctx.aiRoutineEvalIntervalTicks ?? 12;
   if (criticalThirst || criticalHunger) {
     world.releaseAllReservationsForAgent(agent.id);
     agent.plan = [];
     agent.path = [];
+    ctx.scheduler?.consumeIfDue(agent.id, tick, true);
     selectGoalAndPlan(agent, ctx);
-  } else if (agent.plan.length === 0 && tick >= agent.nextDecisionTick) {
-    selectGoalAndPlan(agent, ctx);
-    agent.nextDecisionTick = tick + 8 + (agent.id.charCodeAt(agent.id.length - 1) % 6);
+    ctx.scheduler?.scheduleAgent(agent.id, tick + routineInterval, 2, 'scheduled_eval');
+  } else if (agent.plan.length === 0) {
+    const isDue = ctx.scheduler
+      ? ctx.scheduler.consumeIfDue(agent.id, tick, false)
+      : tick >= agent.nextDecisionTick;
+    if (isDue) {
+      selectGoalAndPlan(agent, ctx);
+      const nextWake = tick + routineInterval + (agent.id.charCodeAt(agent.id.length - 1) % 6);
+      agent.nextDecisionTick = nextWake;
+      ctx.scheduler?.scheduleAgent(agent.id, nextWake, 1, 'scheduled_eval');
+    }
   }
 
   const step = agent.plan[0];
   if (!step) {
+    agent.vx = 0;
+    agent.vz = 0;
     agent.currentAction = 'IDLE';
     agent.heldMaterialId = null;
     applyCharacterGravityAndCollision(agent, world, dt, ctx.onNavRecoveryEvent);
+    agent.animPhase += dt * 1.4;
     return;
   }
 
+  const prevNextDecisionTick = agent.nextDecisionTick;
+  const startedThisTick = step.progressSec === undefined && agent.currentAction !== step.type;
   agent.currentAction = step.type;
   agent.targetPos = step.targetPos ?? null;
 
@@ -1712,6 +1844,15 @@ export function stepInhabitantSimulation(agent: Inhabitant, ctx: AIContext, dt: 
       break;
   }
 
+  // When an active plan completes or aborts (and didn't request an intentional post-felling pause),
+  // schedule a snappy wake so active inhabitants never freeze in IDLE between tasks.
+  // Guard against zero-tick replanning loops (e.g. infants or instant-aborted steps).
+  if (agent.plan.length === 0 && agent.nextDecisionTick <= prevNextDecisionTick) {
+    const wakeDelay = agent.lifeStage === 'infant' ? routineInterval : startedThisTick ? 3 : 1;
+    agent.nextDecisionTick = tick + wakeDelay;
+    ctx.scheduler?.triggerEvent(agent.id, tick + wakeDelay, 'task_completed', wakeDelay === 1 ? 4 : 2);
+  }
+
   applyCharacterGravityAndCollision(agent, world, dt, ctx.onNavRecoveryEvent);
   agent.activityStatus = deriveActivityStatus(agent);
   agent.animPhase += dt * (agent.currentAction === 'MOVE' ? 7.5 : 3.2);
@@ -1742,13 +1883,23 @@ function executeMoveStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx: AI
       : nextStepType === 'FELL_TREE'
       ? 0.85
       : nextStepType === 'COLLECT_BUNDLE'
-      ? 1.15
+      ? 0.65
       : agent.plan.length > 1
-      ? 1.85
-      : 1.15;
+      ? 1.75
+      : 1.05;
   const maxVertDiff = strictWorkArrival ? 1.25 : 2.1;
 
-  if (distToTarget <= reachDist && Math.abs(target.y - agent.y) <= maxVertDiff) {
+  // For COLLECT_BUNDLE, also guarantee the bundle itself is within actual pickup reach before finishing MOVE
+  let bundleWithinReach = true;
+  if (nextStepType === 'COLLECT_BUNDLE' && step.targetBundleId) {
+    const targetBundle = world.getDynamicObjectById(step.targetBundleId);
+    if (targetBundle) {
+      const distBundle = Math.hypot(targetBundle.x - agent.x, targetBundle.z - agent.z);
+      bundleWithinReach = distBundle <= 2.25 && Math.abs(targetBundle.y - agent.y) <= 1.75;
+    }
+  }
+
+  if (distToTarget <= reachDist && Math.abs(target.y - agent.y) <= maxVertDiff && bundleWithinReach) {
     agent.vx = 0;
     agent.vz = 0;
     agent.path = [];
@@ -1771,7 +1922,7 @@ function executeMoveStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx: AI
     agent.pathTerrainRevision = world.terrainEditRevision;
   }
 
-  // Compute A* path if needed (consistent floor(y + 0.05) foot convention)
+  // Compute A* path if needed (using revision-invalidated SharedSimulationCache)
   if (agent.path.length === 0) {
     const startCell: Vec3i = {
       x: Math.floor(agent.x),
@@ -1779,11 +1930,24 @@ function executeMoveStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx: AI
       z: Math.floor(agent.z),
     };
     const pathReach = nextStepType === 'DRINK' || strictWorkArrival ? 0 : agent.plan.length > 1 ? 1 : 0;
-    const path = findVoxelPath(world, startCell, target, pathReach);
+    let path: Vec3i[] | null = null;
+    if (ctx.cache) {
+      const cached = ctx.cache.getCachedPath(world.terrainEditRevision, startCell, target, pathReach);
+      if (cached.found) {
+        path = cached.path;
+      } else {
+        path = findVoxelPath(world, startCell, target, pathReach);
+        ctx.cache.storeCachedPath(world.terrainEditRevision, startCell, target, pathReach, path);
+      }
+    } else {
+      path = findVoxelPath(world, startCell, target, pathReach);
+    }
     if (!path || path.length === 0) {
       blacklistTarget(agent, target.x, target.y, target.z, tick, 'Unreachable by pathfinder');
+      agent.blockerCategory = 'inaccessible_target';
       agent.blockerReason = `Destination (${target.x}, ${target.z}) unreachable — picking alternate task`;
       ctx.onNavRecoveryEvent?.('unreachable_target', agent.blockerReason);
+      ctx.scheduler?.triggerEvent(agent.id, tick, 'path_blocked', 5);
       if (step.targetBundleId) {
         const b = world.getDynamicObjectById(step.targetBundleId);
         if (b) blacklistTarget(agent, Math.floor(b.x), Math.floor(b.y), Math.floor(b.z), tick, 'Bundle unreachable');
@@ -1803,7 +1967,30 @@ function executeMoveStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx: AI
     agent.pathTerrainRevision = world.terrainEditRevision;
   }
 
-  // Follow next waypoint
+  // Movement speed affected by carrying load, stamina, and navigation skill
+  const loadRatio = getInventoryMassKg(agent.inventory) / Math.max(1, agent.inventory.maxCapacityKg);
+  const baseSpeed = 2.65 * (1 - loadRatio * 0.22) * (0.72 + (agent.stamina / 100) * 0.28);
+  const speed = Math.max(1.2, baseSpeed);
+  const arriveEps = Math.max(0.32, Math.min(0.65, speed * dt * 0.6));
+
+  // Advance past any already-reached waypoints cleanly (prevents multi-tick tier overshoot oscillation)
+  while (agent.path.length > 0) {
+    const head = agent.path[0];
+    const dHead = Math.hypot(head.x + 0.5 - agent.x, head.z + 0.5 - agent.z);
+    if (dHead < arriveEps) {
+      agent.path.shift();
+    } else {
+      break;
+    }
+  }
+
+  if (agent.path.length === 0) {
+    agent.vx = 0;
+    agent.vz = 0;
+    return;
+  }
+
+  // Follow next waypoint without overshooting on larger regional/distant dt steps
   const wp = agent.path[0];
   const wx = wp.x + 0.5;
   const wz = wp.z + 0.5;
@@ -1811,24 +1998,15 @@ function executeMoveStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx: AI
   const dz = wz - agent.z;
   const distWp = Math.hypot(dx, dz);
 
-  if (distWp < 0.28) {
-    agent.path.shift();
-    return;
-  }
-
-  // Movement speed affected by carrying load, stamina, and navigation skill
-  const loadRatio = getInventoryMassKg(agent.inventory) / Math.max(1, agent.inventory.maxCapacityKg);
-  const baseSpeed = 2.65 * (1 - loadRatio * 0.22) * (0.72 + (agent.stamina / 100) * 0.28);
-  const speed = Math.max(1.2, baseSpeed);
-
-  const nx = dx / distWp;
-  const nz = dz / distWp;
-  agent.vx = nx * speed;
-  agent.vz = nz * speed;
+  const nx = dx / Math.max(1e-4, distWp);
+  const nz = dz / Math.max(1e-4, distWp);
+  const moveSpeed = Math.min(speed, distWp / Math.max(0.02, dt));
+  agent.vx = nx * moveSpeed;
+  agent.vz = nz * moveSpeed;
   agent.yaw = Math.atan2(nx, nz);
 
-  // Step up 1 block smoothly ONLY when waypoint is verified standable (never onto LEAVES or tree trunks)
-  if (wp.y > agent.y + 0.15 && agent.grounded && world.isStandable(wp.x, wp.y, wp.z)) {
+  // Step up 1 block smoothly only when actually entering the raised standable waypoint cell
+  if (wp.y > agent.y + 0.15 && distWp <= 0.85 && agent.grounded && world.isStandable(wp.x, wp.y, wp.z)) {
     agent.y = Math.min(wp.y, agent.y + 4.5 * dt);
     agent.vy = 0;
   }
@@ -1842,6 +2020,9 @@ function executeMoveStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx: AI
     agent.lastProgressPos = { x: agent.x, y: agent.y, z: agent.z };
     agent.stuckTimerSec = 0;
     agent.blockerReason = null;
+    if (agent.blockerCategory !== 'survival_override') {
+      agent.blockerCategory = null;
+    }
   } else {
     const prevStuck = agent.stuckTimerSec;
     agent.stuckTimerSec += dt;
@@ -1849,6 +2030,10 @@ function executeMoveStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx: AI
       agent.maxStuckDurationSec = Number(agent.stuckTimerSec.toFixed(2));
     }
     ctx.onStuckDurationObserved?.(agent.stuckTimerSec);
+    if (agent.stuckTimerSec >= 1.6 && prevStuck < 1.6) {
+      agent.blockerCategory = 'navigation_failure';
+      ctx.scheduler?.triggerEvent(agent.id, tick, 'path_blocked', 5);
+    }
 
     // Stage 1 (1.6s stall): invalidate stale route & attempt bounded obstacle-aware A* reroute
     if (prevStuck < 1.6 && agent.stuckTimerSec >= 1.6) {
@@ -1892,7 +2077,17 @@ function executeMoveStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx: AI
       const ix = Math.floor(agent.x);
       const iy = Math.floor(agent.y + 0.05);
       const iz = Math.floor(agent.z);
-      if (!world.isStandable(ix, iy, iz)) {
+      if (world.isStandable(ix, iy, iz)) {
+        // If agent's bounding box was wedged off-center against an adjacent wall, recenter inside their own standable voxel
+        const offCenter = Math.hypot(agent.x - (ix + 0.5), agent.z - (iz + 0.5));
+        if (offCenter > 0.14) {
+          agent.x = ix + 0.5;
+          agent.z = iz + 0.5;
+          agent.vx = 0;
+          agent.vz = 0;
+          ctx.onNavRecoveryEvent?.('safe_local_recovery');
+        }
+      } else {
         const neighbors: Array<[number, number]> = [[1, 0], [-1, 0], [0, 1], [0, -1]];
         for (const [ox, oz] of neighbors) {
           const sy = world.getSafeGroundY(ix + ox, iz + oz);
@@ -1966,8 +2161,11 @@ function executeFellTreeStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx
       agent.memory.discoveriesCount += 1;
       broadcastObservationalLearning(agent, MaterialId.WOOD, ctx);
       markLastDecisionOutcome(agent, 'success');
-      // Pause briefly (~1.4s) for the controlled tree fall to land so this worker can immediately haul the timber
-      agent.nextDecisionTick = tick + 28;
+      // Pause briefly (~1.0s) for the controlled tree fall to land so this worker can immediately haul the timber
+      const postFellWake = tick + 20;
+      agent.nextDecisionTick = postFellWake;
+      ctx.scheduler?.removeAgent(agent.id);
+      ctx.scheduler?.scheduleAgent(agent.id, postFellWake, 2, 'task_completed');
     } else {
       markLastDecisionOutcome(agent, 'failed');
     }
@@ -1997,8 +2195,17 @@ function executeCollectBundleStep(agent: Inhabitant, step: Inhabitant['plan'][0]
   }
 
   const dist = Math.hypot(obj.x - agent.x, obj.z - agent.z);
-  if (dist > 2.35 || Math.abs(obj.y - agent.y) > 1.85) {
+  if (dist > 2.45 || Math.abs(obj.y - agent.y) > 1.85) {
     world.releaseDynamicObjectReservation(obj.id, agent.id);
+    blacklistTarget(
+      agent,
+      Math.floor(obj.x),
+      Math.floor(obj.y),
+      Math.floor(obj.z),
+      ctx.tick,
+      'Bundle out of pickup reach',
+      300
+    );
     ctx.onNavRecoveryEvent?.('resource_collision');
     markLastDecisionOutcome(agent, 'failed');
     agent.plan = [];
@@ -2142,7 +2349,8 @@ function executeHarvestStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx:
 
   // Revalidate work reach & non-canopy footing before harvesting
   const distH = Math.hypot(target.x + 0.5 - agent.x, target.z + 0.5 - agent.z);
-  if (distH > 2.3 || Math.abs(target.y - agent.y) > 2.0) {
+  if (distH > 2.4 || Math.abs(target.y - agent.y) > 2.15) {
+    blacklistTarget(agent, target.x, target.y, target.z, tick, 'Harvest target out of reach', 240);
     ctx.onNavRecoveryEvent?.('failed_harvest_approach');
     markLastDecisionOutcome(agent, 'failed');
     agent.plan = [];
@@ -2256,6 +2464,9 @@ function executeDrinkStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx: A
     world.hasAdjacentWater(ax, ay, az) ??
     (step.targetPos ? world.hasAdjacentWater(step.targetPos.x, step.targetPos.y, step.targetPos.z) : null);
   if (!adjWater) {
+    if (step.targetPos) {
+      blacklistTarget(agent, step.targetPos.x, step.targetPos.y, step.targetPos.z, ctx.tick, 'No adjacent water at site', 240);
+    }
     markLastDecisionOutcome(agent, 'failed');
     agent.plan = [];
     return;
@@ -2284,7 +2495,8 @@ function executeRestStep(agent: Inhabitant, step: Inhabitant['plan'][0], dt: num
   agent.vz = 0;
   agent.heldMaterialId = null;
   step.progressSec = (step.progressSec ?? 0) + dt;
-  if (step.progressSec >= (step.durationSec ?? 5.5) || agent.energy >= 95) {
+  const restedEnough = agent.lifeStage !== 'infant' && agent.energy >= 95 && step.progressSec >= 0.4;
+  if (step.progressSec >= (step.durationSec ?? 5.5) || restedEnough) {
     agent.plan.shift();
     markLastDecisionOutcome(agent, 'success');
   }
@@ -2306,7 +2518,7 @@ function executeDepositStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx:
     const snapshot = [...agent.inventory.items];
     let depositedAny = false;
     for (const item of snapshot) {
-      const keep = isEdibleMaterial(item.materialId) ? 2 : item.materialId === MaterialId.SEEDS ? 1 : 0;
+      const keep = getDepositKeepQuantity(item.materialId);
       let surplus = item.quantity - keep;
       if (surplus <= 0) continue;
 
@@ -2937,7 +3149,11 @@ function findBestCollectibleBundle(
   let best: DynamicObject | null = null;
   let bestScore = -Infinity;
 
-  for (const obj of world.dynamicObjects) {
+  const candidates = ctx.spatialIndex
+    ? ctx.spatialIndex.queryNearbyBundles(agent.x, agent.z, maxDist)
+    : world.dynamicObjects;
+
+  for (const obj of candidates) {
     if (!world.isDynamicObjectAvailableFor(obj, agent.id, tick)) continue;
     if (obj.ageSec < 0.25) continue;
     if (!obj.grounded && Math.abs(obj.vy) > 0.25) continue;
@@ -3012,16 +3228,21 @@ function findSafeBundleApproachCell(
   ];
 
   let best: Vec3i | null = null;
-  let bestDist = Infinity;
+  let bestScore = Infinity;
   for (const [ox, oz] of offsets) {
     const nx = bx + ox;
     const nz = bz + oz;
     const sy = world.getSafeGroundY(nx, nz);
     if (Math.abs(sy - by) > 1) continue;
     if (!world.isSafeGroundStandable(nx, sy, nz)) continue;
-    const d = Math.hypot(nx + 0.5 - agent.x, nz + 0.5 - agent.z);
-    if (d < bestDist) {
-      bestDist = d;
+    // Guarantee the chosen approach cell center is strictly within pickup reach of the actual bundle
+    const distCellToBundle = Math.hypot(nx + 0.5 - bundle.x, nz + 0.5 - bundle.z);
+    if (distCellToBundle > 1.85 || Math.abs(sy - bundle.y) > 1.65) continue;
+    const dAgent = Math.hypot(nx + 0.5 - agent.x, nz + 0.5 - agent.z);
+    // Prefer direct/orthogonal cells right next to the bundle so workers never stop short
+    const score = dAgent + distCellToBundle * 0.75;
+    if (score < bestScore) {
+      bestScore = score;
       best = { x: nx, y: sy, z: nz };
     }
   }
@@ -3029,6 +3250,20 @@ function findSafeBundleApproachCell(
 }
 
 export function applyCharacterGravityAndCollision(
+  agent: Inhabitant,
+  world: VoxelWorld,
+  dt: number,
+  onNavRecoveryEvent?: AIContext['onNavRecoveryEvent']
+): void {
+  const totalDt = Math.min(0.3, Math.max(0.001, dt));
+  const substeps = Math.max(1, Math.min(6, Math.ceil(totalDt / 0.05)));
+  const subDt = totalDt / substeps;
+  for (let s = 0; s < substeps; s++) {
+    applyCharacterGravityAndCollisionSubstep(agent, world, subDt, onNavRecoveryEvent);
+  }
+}
+
+function applyCharacterGravityAndCollisionSubstep(
   agent: Inhabitant,
   world: VoxelWorld,
   dt: number,
@@ -3110,8 +3345,6 @@ export function applyCharacterGravityAndCollision(
   const surfaceFriction = getMaterialFriction(groundMat);
   const tractionFactor = agent.grounded ? 0.82 + surfaceFriction * 0.25 : 0.92;
 
-  const nextX = agent.x + agent.vx * tractionFactor * clampedDt;
-  const nextZ = agent.z + agent.vz * tractionFactor * clampedDt;
   const footY = Math.floor(agent.y + 0.05);
   const headY = Math.floor(agent.y + 1.4);
 
@@ -3165,18 +3398,60 @@ export function applyCharacterGravityAndCollision(
     return false;
   };
 
+  // Wall-overlap depenetration: if stepping off a ledge or placing a block caused an agent's
+  // +-0.28m bounding corner to overlap an adjacent solid wall while their center voxel is standable,
+  // smoothly push them out of the overlapping wall face so they never get glued in place.
+  // Skip pushing away from a walkable 1-block step-up that the agent can cleanly climb.
+  if (checkFootprintBlocked(agent.x, agent.z, footY) && world.isStandable(curIX, footY, curIZ)) {
+    const isHardWall = (bx: number, bz: number): boolean => {
+      const fm = world.getVoxel(bx, footY, bz);
+      const hm = world.getVoxel(bx, footY + 1, bz);
+      const h2 = world.getVoxel(bx, footY + 2, bz);
+      // Tall wall (blocks at head height) or unsteppable ledge (headroom blocked above step)
+      if (isWalkableSupportMaterial(hm)) return true;
+      if (isWalkableSupportMaterial(fm) && isWalkableSupportMaterial(h2)) return true;
+      // Forbidden step (living tree trunk)
+      if (fm === MaterialId.WOOD && world.isLivingTreeWood(bx, footY, bz)) return true;
+      if (!alreadyInWater) {
+        const bm = world.getVoxel(bx, footY - 1, bz);
+        if (isFluidMaterial(fm) || (isFluidMaterial(bm) && !isWalkableSupportMaterial(bm))) return true;
+      }
+      return false;
+    };
+    const safeMinX = curIX + radius + 0.02;
+    const safeMaxX = curIX + 1 - radius - 0.02;
+    const safeMinZ = curIZ + radius + 0.02;
+    const safeMaxZ = curIZ + 1 - radius - 0.02;
+    if (isHardWall(curIX - 1, curIZ) && agent.x < safeMinX) agent.x = safeMinX;
+    if (isHardWall(curIX + 1, curIZ) && agent.x > safeMaxX) agent.x = safeMaxX;
+    if (isHardWall(curIX, curIZ - 1) && agent.z < safeMinZ) agent.z = safeMinZ;
+    if (isHardWall(curIX, curIZ + 1) && agent.z > safeMaxZ) agent.z = safeMaxZ;
+    // Handle diagonal corner overlap against a hard wall/pillar (when not moving onto a walkable 1-block step)
+    if (checkFootprintBlocked(agent.x, agent.z, footY) && checkFootprintBlocked(agent.x, agent.z, footY + 1)) {
+      agent.x = Math.max(safeMinX, Math.min(safeMaxX, agent.x));
+      agent.z = Math.max(safeMinZ, Math.min(safeMaxZ, agent.z));
+    }
+  }
+
+  const nextX = agent.x + agent.vx * tractionFactor * clampedDt;
+  const nextZ = agent.z + agent.vz * tractionFactor * clampedDt;
+
+  const canAutoStep = agent.grounded || (agent.vy >= -2.0 && agent.y - footY <= 0.95);
+
   if (!checkFootprintBlocked(nextX, agent.z, footY)) {
     agent.x = nextX;
   } else {
     // Try smooth 1-block auto-step onto terrain/stairs (forbids stepping onto LEAVES or living tree trunks!)
     const headAboveCurrentClear = !isWalkableSupportMaterial(world.getVoxel(curIX, footY + 2, curIZ));
     if (
-      agent.grounded &&
+      canAutoStep &&
       headAboveCurrentClear &&
       !footprintHasForbiddenStep(nextX, agent.z, footY) &&
       !checkFootprintBlocked(nextX, agent.z, footY + 1)
     ) {
       agent.y = footY + 1;
+      agent.vy = 0;
+      agent.grounded = true;
       agent.x = nextX;
     } else {
       agent.vx = 0;
@@ -3185,17 +3460,20 @@ export function applyCharacterGravityAndCollision(
 
   const refreshedFootY = Math.floor(agent.y + 0.05);
   const refreshedIX = Math.floor(agent.x);
+  const canAutoStepZ = agent.grounded || (agent.vy >= -2.0 && agent.y - refreshedFootY <= 0.95);
   if (!checkFootprintBlocked(agent.x, nextZ, refreshedFootY)) {
     agent.z = nextZ;
   } else {
     const headAboveCurrentClear = !isWalkableSupportMaterial(world.getVoxel(refreshedIX, refreshedFootY + 2, curIZ));
     if (
-      agent.grounded &&
+      canAutoStepZ &&
       headAboveCurrentClear &&
       !footprintHasForbiddenStep(agent.x, nextZ, refreshedFootY) &&
       !checkFootprintBlocked(agent.x, nextZ, refreshedFootY + 1)
     ) {
       agent.y = refreshedFootY + 1;
+      agent.vy = 0;
+      agent.grounded = true;
       agent.z = nextZ;
     } else {
       agent.vz = 0;
@@ -3220,10 +3498,29 @@ export function applyCharacterGravityAndCollision(
     return;
   }
 
-  // Vertical gravity & ground support (getHighestSolidY explicitly ignores LEAVES)
+  // Vertical gravity & footprint-aware ground support (explicitly ignores LEAVES & living tree trunks)
   agent.vy = Math.max(TERMINAL_VEL, agent.vy + GRAVITY * clampedDt);
   const nextY = agent.y + agent.vy * clampedDt;
-  const supportY = world.getHighestSolidY(agent.x, agent.z, Math.floor(agent.y + 1.2));
+  const maxSupportCheckY = Math.floor(agent.y + 0.15);
+  let supportY = world.getHighestSolidY(agent.x, agent.z, Math.floor(agent.y + 1.2));
+  const footRadius = radius * 0.85;
+  const supportPoints: Array<[number, number]> = [
+    [agent.x - footRadius, agent.z - footRadius],
+    [agent.x + footRadius, agent.z - footRadius],
+    [agent.x - footRadius, agent.z + footRadius],
+    [agent.x + footRadius, agent.z + footRadius],
+  ];
+  for (const [sx, sz] of supportPoints) {
+    const cy = world.getHighestSolidY(sx, sz, maxSupportCheckY);
+    if (cy > supportY && cy <= agent.y + 0.05) {
+      const six = Math.floor(sx);
+      const siz = Math.floor(sz);
+      const supMat = world.getVoxel(six, cy - 1, siz);
+      if (supMat !== MaterialId.LEAVES && !(supMat === MaterialId.WOOD && world.isLivingTreeWood(six, cy - 1, siz))) {
+        supportY = cy;
+      }
+    }
+  }
 
   if (nextY <= supportY) {
     const fallSpeed = Math.abs(agent.vy);
@@ -3252,8 +3549,11 @@ function findNextBuildableShelterBlock(shelter: ShelterBlueprint, world: VoxelWo
   return null;
 }
 
-function findNearbyPeer(agent: Inhabitant, all: Inhabitant[], radius: number): Inhabitant | null {
-  for (const other of all) {
+function findNearbyPeer(agent: Inhabitant, ctx: AIContext, radius: number): Inhabitant | null {
+  const candidates = ctx.spatialIndex
+    ? ctx.spatialIndex.queryNearbyAgents(agent.x, agent.z, radius)
+    : ctx.inhabitants;
+  for (const other of candidates) {
     if (other.id === agent.id || !other.alive) continue;
     const d = Math.hypot(other.x - agent.x, other.z - agent.z);
     if (d <= radius) return other;

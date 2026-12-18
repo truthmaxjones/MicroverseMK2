@@ -96,7 +96,7 @@ console.log('=== MICROVERSE MK2 MASTER CIVILIZATION VERIFICATION SUITE ===\n');
   advanceRealSeconds(ep, 10, 0.05);
   const pauseFrozen = ep.tick === t0 && ep.elapsedSimHours === h0 && ep.completedWeeks === 0;
 
-  // Verify 2.5s frame stall is preserved (0s silently dropped) and drained cleanly
+  // Verify 2.5s frame stall AND extreme 240s (4-minute) suspension are 100% preserved (ZERO silently dropped!)
   const es = new SimulationEngine('STALL-TEST-01');
   es.setSpeed(1);
   es.advanceFrame(2.5); // single 2.5s stall -> 50 fixed ticks owed
@@ -106,6 +106,31 @@ console.log('=== MICROVERSE MK2 MASTER CIVILIZATION VERIFICATION SUITE ===\n');
   const stallPreserved =
     Math.abs(es.elapsedSimHours - expectedStallHours) < 0.05 &&
     backlog.silentlyDroppedSec === 0;
+
+  // Verify 240s suspension (previously lost 59.8s at 180s ceiling!): retain 100% debt, save/load mid-debt, drain to 0
+  const eLong = new SimulationEngine('DEBT-240-TEST');
+  eLong.setSpeed(1);
+  eLong.advanceFrame(240);
+  const midBacklog = eLong.getDiagnostics().backlog;
+  const midRetainedOk =
+    midBacklog.retainedDebtSec > 200 &&
+    midBacklog.safetyCapEvents === 0 &&
+    midBacklog.silentlyDroppedSec === 0 &&
+    midBacklog.longInterruptionEvents >= 1;
+  // Save & load mid-debt to prove retained debt survives persistence
+  const midDebtSave = eLong.exportSaveData('mid_debt', 'Mid Debt');
+  const eLongRestored = new SimulationEngine('TEMP');
+  eLongRestored.importSaveData(midDebtSave);
+  for (let i = 0; i < 800 && eLongRestored.getDiagnostics().backlog.retainedDebtSec >= 0.049999; i++) {
+    eLongRestored.advanceFrame(0);
+  }
+  const endBacklog = eLongRestored.getDiagnostics().backlog;
+  const expected240Hours = (HOURS_PER_WEEK / REAL_SECONDS_PER_WEEK_AT_1X) * 240;
+  const longDebtDrainedOk =
+    Math.abs(eLongRestored.elapsedSimHours - expected240Hours) < 0.2 &&
+    endBacklog.retainedDebtSec < 0.05 &&
+    endBacklog.silentlyDroppedSec === 0 &&
+    endBacklog.safetyCapEvents === 0;
 
   // Verify Save/Load preserves exact clock & week progress
   const saveSnap = es.exportSaveData('clk_test', 'Clock Roundtrip');
@@ -119,9 +144,9 @@ console.log('=== MICROVERSE MK2 MASTER CIVILIZATION VERIFICATION SUITE ===\n');
 
   record(
     1,
-    'Authoritative Clock (Pause, 1x-5x, Stall Catch-up, Save Continuity)',
-    speedListOk && allSpeedsExact && pauseFrozen && stallPreserved && clockRoundtripOk,
-    `${speedDetails.join(' | ')} | pause=${pauseFrozen} stallDropped=${backlog.silentlyDroppedSec}s roundtrip=${clockRoundtripOk}`
+    'Authoritative Clock (Pause, 1x-5x, Zero-Drop 240s Catch-up, Save Continuity)',
+    speedListOk && allSpeedsExact && pauseFrozen && stallPreserved && midRetainedOk && longDebtDrainedOk && clockRoundtripOk,
+    `${speedDetails.join(' | ')} | pause=${pauseFrozen} 240sMidDebt=${midBacklog.retainedDebtSec}s drainedH=${eLongRestored.elapsedSimHours.toFixed(1)}/${expected240Hours.toFixed(1)} dropped=${endBacklog.silentlyDroppedSec}s roundtrip=${clockRoundtripOk}`
   );
 }
 
@@ -355,6 +380,31 @@ console.log('=== MICROVERSE MK2 MASTER CIVILIZATION VERIFICATION SUITE ===\n');
   const clayAfter = getItemCount(sp.inventory, MaterialId.CLAY);
   const materialsDeducted = stoneAfter < stoneBefore && clayAfter < clayBefore;
 
+  // Universal 6-Clan Day-1 Founding Homes, Biome Architecture Diversity & Real-Material Maintenance Repair
+  const foundingHomesByClan = new Set<string>();
+  const archStyles = new Set<string>();
+  for (const p of e.housing.properties) {
+    if (p.type === 'market_stall' || !p.ownerHouseholdId) continue;
+    const ownerHh = e.society.getHousehold(p.ownerHouseholdId);
+    if (ownerHh?.clanId) foundingHomesByClan.add(ownerHh.clanId);
+    if (p.architectureStyle) archStyles.add(p.architectureStyle);
+  }
+  const allSixClansHaveHomes = foundingHomesByClan.size === 6 && archStyles.size >= 2;
+
+  // Home wear & real-material repair check
+  prop.condition = 55;
+  addItemToInventory(sp.inventory, MaterialId.WOOD, 2, 1.0);
+  const woodBeforeRepair = getItemCount(sp.inventory, MaterialId.WOOD);
+  const repairRes = e.housing.repairProperty({
+    prop,
+    sourceInventories: [sp.inventory],
+    day: e.dayCount,
+    tick: e.tick,
+    history: e.history,
+  });
+  const woodAfterRepair = getItemCount(sp.inventory, MaterialId.WOOD);
+  const repairOk = repairRes.repaired && prop.condition > 55 && woodAfterRepair < woodBeforeRepair;
+
   // Construction reservation test
   addItemToInventory(sp.inventory, MaterialId.WOOD, 4, 1.0);
   const resQty = e.housing.reserveMaterialsForProject(prop, sp.inventory, [
@@ -367,9 +417,11 @@ console.log('=== MICROVERSE MK2 MASTER CIVILIZATION VERIFICATION SUITE ===\n');
 
   record(
     6,
-    'Housing Room Expansion Gates & Construction Material Reservations',
+    'Universal 6-Clan Biome Homes, Room Gates, Repair & Material Reservations',
     Boolean(
-      !blockedRes.ok &&
+      allSixClansHaveHomes &&
+        repairOk &&
+        !blockedRes.ok &&
         allowedRes.ok &&
         materialsDeducted &&
         resQty === 4 &&
@@ -377,7 +429,7 @@ console.log('=== MICROVERSE MK2 MASTER CIVILIZATION VERIFICATION SUITE ===\n');
         relQty === 4 &&
         afterRelease === 0
     ),
-    `blockedWithoutGate=${!blockedRes.ok} (${blockedRes.reason}), allowedWithGate=${allowedRes.ok}, stone ${stoneBefore}->${stoneAfter}, clay ${clayBefore}->${clayAfter}, reserve ${resQty}->${afterRelease} ok`
+    `clansWithHomes=${foundingHomesByClan.size}/6 (styles=${archStyles.size}), repair=${repairOk}(cond->${prop.condition}), blockedWithoutGate=${!blockedRes.ok}, allowedWithGate=${allowedRes.ok}, reserve=${resQty}->${afterRelease}`
   );
 }
 
@@ -726,28 +778,33 @@ console.log('=== MICROVERSE MK2 MASTER CIVILIZATION VERIFICATION SUITE ===\n');
 }
 
 // ---------------------------------------------------------------------------
-// 12. Save Schema v5 Migration (Synthetic v1, v2, v3, v4 -> v5)
+// 12. Save Schema v6 Migration (Synthetic v1, v2, v3, v4, v5 -> v6)
 // ---------------------------------------------------------------------------
 {
   const baseEngine = new SimulationEngine('MIGRATE-BASE-01');
-  const baseV5 = baseEngine.exportSaveData('base', 'Base');
-  const versionsToTest = [1, 2, 3, 4] as const;
+  baseEngine.setSimulationQuality('eco');
+  const baseV6 = baseEngine.exportSaveData('base', 'Base');
+  const versionsToTest = [1, 2, 3, 4, 5] as const;
   let allMigratedCleanly = true;
   const details: string[] = [];
 
   for (const v of versionsToTest) {
-    const legacy: any = JSON.parse(JSON.stringify(baseV5));
+    const legacy: any = JSON.parse(JSON.stringify(baseV6));
     legacy.schemaVersion = v;
     legacy.dayCount = 10; // past week 1
-    legacy.simSpeed = v === 4 ? 256 : v === 3 ? 0.5 : 8; // deprecated legacy speeds
-    delete legacy.elapsedSimHours;
-    delete legacy.completedWeeks;
-    delete legacy.timeDebtSec;
-    delete legacy.wishes;
-    delete legacy.knowledge;
-    delete legacy.fauna;
-    delete legacy.agriculture;
-    delete legacy.fire;
+    legacy.simSpeed = v === 5 ? 3 : v === 4 ? 256 : v === 3 ? 0.5 : 8; // test v5 + deprecated legacy speeds
+    delete legacy.scheduler;
+    delete legacy.timeFlow;
+    if (v <= 4) {
+      delete legacy.elapsedSimHours;
+      delete legacy.completedWeeks;
+      delete legacy.timeDebtSec;
+      delete legacy.wishes;
+      delete legacy.knowledge;
+      delete legacy.fauna;
+      delete legacy.agriculture;
+      delete legacy.fire;
+    }
     if (v <= 2) {
       legacy.worldFormat = 'legacy_single_valley';
       legacy.inhabitants = legacy.inhabitants.slice(0, 6);
@@ -757,17 +814,21 @@ console.log('=== MICROVERSE MK2 MASTER CIVILIZATION VERIFICATION SUITE ===\n');
     loader.importSaveData(legacy as WorldSaveData);
     const reExport = loader.exportSaveData(`mig_v${v}`, `Migrated v${v}`);
     const speedClamped = loader.simSpeed >= 1 && loader.simSpeed <= 5;
-    const noDuplicateSpam = loader.wishes.councils.length === 0 && loader.wishes.lastGeneratedWeek === loader.completedWeeks;
+    const noDuplicateSpam =
+      v === 5
+        ? loader.wishes.councils.length === (legacy.wishes?.councils?.length ?? 0)
+        : loader.wishes.councils.length === 0 && loader.wishes.lastGeneratedWeek === loader.completedWeeks;
     const popPreserved = loader.inhabitants.length === legacy.inhabitants.length;
-    const upgradedToV5 = reExport.schemaVersion === SAVE_SCHEMA_VERSION;
-    const ok = speedClamped && noDuplicateSpam && popPreserved && upgradedToV5;
+    const upgradedToV6 = reExport.schemaVersion === SAVE_SCHEMA_VERSION && SAVE_SCHEMA_VERSION === 6;
+    const goalsHydrated = loader.inhabitants.every((a) => Boolean(a.longTermGoal));
+    const ok = speedClamped && noDuplicateSpam && popPreserved && upgradedToV6 && goalsHydrated;
     if (!ok) allMigratedCleanly = false;
     details.push(`v${v}->v${reExport.schemaVersion}(spd=${loader.simSpeed},pop=${loader.inhabitants.length})`);
   }
 
   record(
     12,
-    'Save Schema v5 Migration (v1, v2, v3, v4 -> v5)',
+    'Save Schema v6 Migration (v1, v2, v3, v4, v5 -> v6)',
     allMigratedCleanly,
     details.join(' | ')
   );
@@ -838,9 +899,58 @@ console.log('=== MICROVERSE MK2 MASTER CIVILIZATION VERIFICATION SUITE ===\n');
 
   record(
     13,
-    'Multi-Seed Soak, Built-In Acceptance Self-Tests & Performance',
-    allSeedsClean && passedSelfTests === totalSelfTests,
+    'Multi-Seed Soak, Built-In 30 Acceptance Self-Tests & Performance',
+    allSeedsClean && passedSelfTests === totalSelfTests && totalSelfTests >= 90,
     `selfTests=${passedSelfTests}/${totalSelfTests}, avgTick=${avgTickMs.toFixed(3)}ms, p95Tick=${p95TickMs.toFixed(3)}ms, RSS=${rssMb}MB | ${seedNotes.join(' ; ')}`
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 14. 3-Tier Causal Equivalence, Event Scheduler, Spatial Index & Shared Cache
+// ---------------------------------------------------------------------------
+{
+  // Compare two identical worlds with DIFFERENT camera positions (Clan 1 vs Clan 6)
+  // to prove distant populations NEVER freeze and continue causal home-building/survival.
+  const eCam1 = new SimulationEngine('TIER-EQUIV-01');
+  const eCam6 = new SimulationEngine('TIER-EQUIV-01');
+  const reg6 = eCam6.world.foundingRegions[5];
+  eCam6.setCameraFocus(reg6.x, reg6.z);
+
+  eCam1.stepTicks(800);
+  eCam6.stepTicks(800);
+
+  const d1 = eCam1.getDiagnostics();
+  const d6 = eCam6.getDiagnostics();
+
+  const distantActive1 = eCam1.inhabitants
+    .filter((a) => a.simTier === 'distant')
+    .every((a) => a.alive && a.decisions.length > 0);
+  const distantActive6 = eCam6.inhabitants
+    .filter((a) => a.simTier === 'distant')
+    .every((a) => a.alive && a.decisions.length > 0);
+
+  const builtTotal1 = eCam1.housing.properties.reduce((s, p) => s + p.builtCount, 0);
+  const builtTotal6 = eCam6.housing.properties.reduce((s, p) => s + p.builtCount, 0);
+
+  const tiersPopulated = d1.simTiers.nearby > 0 && d1.simTiers.distant > 0 && d6.simTiers.nearby > 0;
+  const schedulerWorking = d1.scheduler.skippedRedundantEvals > 0 && d1.scheduler.scheduledWakeups > 0;
+  const spatialWorking = d1.spatialIndex.queriesExecuted > 0 && d1.spatialIndex.fullScanAvoidedItems > 0;
+  const cacheWorking = d1.cache.hits > 0 && d1.cache.hitRatePct > 0;
+
+  record(
+    14,
+    '3-Tier Causal Equivalence, Scheduler, Spatial Index & Shared Cache',
+    Boolean(
+      tiersPopulated &&
+        distantActive1 &&
+        distantActive6 &&
+        builtTotal1 > 0 &&
+        builtTotal6 > 0 &&
+        schedulerWorking &&
+        spatialWorking &&
+        cacheWorking
+    ),
+    `tiers(cam1=${d1.simTiers.nearby}/${d1.simTiers.regional}/${d1.simTiers.distant}), distantActive=${distantActive1 && distantActive6}, builtBlocks(cam1=${builtTotal1}, cam6=${builtTotal6}), schedSkip=${d1.scheduler.skippedRedundantEvals}, spatialSaved=${d1.spatialIndex.fullScanAvoidedItems}, cacheHit=${d1.cache.hitRatePct}%`
   );
 }
 

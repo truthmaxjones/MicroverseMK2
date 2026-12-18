@@ -78,6 +78,7 @@ export interface SceneCallbacks {
   onOverviewMarkersUpdate?: (markers: OverviewClanMarker[]) => void;
   onFreeFlyLookChange?: (active: boolean) => void;
   onContextLost?: () => void;
+  onContextRestored?: () => void;
 }
 
 interface ChunkMeshPair {
@@ -102,21 +103,29 @@ const _colorA = new THREE.Color();
 const _colorB = new THREE.Color();
 const _dummy = new THREE.Object3D();
 
-function detectSoftwareWebGL(): boolean {
+function detectMobileDevice(): boolean {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
+  const coarse = Boolean(window.matchMedia?.('(pointer: coarse)').matches);
+  const uaMobile = /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '');
+  const devMem = (navigator as unknown as { deviceMemory?: number }).deviceMemory;
+  const lowMem = typeof devMem === 'number' && devMem > 0 && devMem <= 4;
+  return coarse || uaMobile || lowMem;
+}
+
+function detectSoftwareRendererFromContext(gl: WebGLRenderingContext | WebGL2RenderingContext | null): boolean {
+  if (!gl) return true;
   try {
-    const gl = document.createElement('canvas').getContext('webgl2');
-    if (!gl) return true;
     const ext = gl.getExtension('WEBGL_debug_renderer_info');
     const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
-    const gpu = String(gl.getParameter(param));
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    const gpu = String(gl.getParameter(param) ?? '');
     return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
   } catch {
-    return true;
+    return false;
   }
 }
 
 export class MicroverseSceneManager {
+  public readonly isMobileDevice: boolean;
   public readonly isSoftwareGl: boolean;
   public readonly renderer: THREE.WebGLRenderer;
   public readonly scene: THREE.Scene;
@@ -204,6 +213,10 @@ export class MicroverseSceneManager {
   // Loop, FPS & real frame-time percentile telemetry
   private frameId = 0;
   private disposed = false;
+  private contextLost = false;
+  private highResGeoRequested = false;
+  private deferredGeoTimer: number | null = null;
+  private lastTickErrorMs = 0;
   private lastFrameMs = performance.now();
   private fpsFrames = 0;
   private lastFpsMs = performance.now();
@@ -222,18 +235,34 @@ export class MicroverseSceneManager {
     this.container = container;
     this.engine = engine;
     this.callbacks = callbacks;
-    this.isSoftwareGl = detectSoftwareWebGL();
+    this.isMobileDevice = detectMobileDevice();
 
-    // Renderer configured per Three.js studio PBR & software-WebGL guard rules
+    // Create a single WebGL context with mobile-safe defaults (avoids destructive probe contexts)
     this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl,
-      powerPreference: 'high-performance',
+      antialias: !this.isMobileDevice,
+      powerPreference: this.isMobileDevice ? 'default' : 'high-performance',
     });
+    this.isSoftwareGl = detectSoftwareRendererFromContext(this.renderer.getContext());
+
+    // Configure adaptive quality tier BEFORE allocating pixel buffers or shadow maps
+    this.engine.perf.setPreset(
+      this.engine.settings.qualityPreset ?? 'auto',
+      this.isSoftwareGl || this.isMobileDevice
+    );
+    const initialQCfg = this.engine.perf.getActiveConfig();
+    const initialShadowsEnabled =
+      !this.isSoftwareGl &&
+      !this.isMobileDevice &&
+      engine.settings.shadowsEnabled &&
+      initialQCfg.shadowsEnabled;
+
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.06;
-    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
-    this.renderer.shadowMap.enabled = !this.isSoftwareGl && engine.settings.shadowsEnabled;
+    this.renderer.setPixelRatio(
+      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, initialQCfg.pixelRatioCap)
+    );
+    this.renderer.shadowMap.enabled = initialShadowsEnabled;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
     container.appendChild(this.renderer.domElement);
@@ -244,10 +273,14 @@ export class MicroverseSceneManager {
     this.fog = new THREE.FogExp2('#9ec7e6', 0.0115);
     this.scene.fog = this.fog;
 
-    // Mandatory studio environment reflection map on every device
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    pmrem.dispose();
+    // Studio environment reflection map (guarded for constrained mobile WebGL drivers)
+    try {
+      const pmrem = new THREE.PMREMGenerator(this.renderer);
+      this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+      pmrem.dispose();
+    } catch {
+      // Fallback cleanly to 3-point hemisphere + directional lighting if PMREM float target fails
+    }
 
     // Camera (centers on Region 0 / Clan 1 in six-clan worlds, or (0,0) in legacy worlds)
     const aspect = (container.clientWidth || window.innerWidth) / Math.max(1, container.clientHeight || window.innerHeight);
@@ -277,9 +310,11 @@ export class MicroverseSceneManager {
 
     this.sunLight = new THREE.DirectionalLight('#fff2d6', 2.05);
     this.sunLight.position.set(32, 48, 22);
-    this.sunLight.castShadow = !this.isSoftwareGl && engine.settings.shadowsEnabled;
-    this.sunLight.shadow.mapSize.width = 2048;
-    this.sunLight.shadow.mapSize.height = 2048;
+    this.sunLight.castShadow = initialShadowsEnabled;
+    const shadowRes =
+      !this.isMobileDevice && (initialQCfg.tier === 'high' || initialQCfg.tier === 'ultra') ? 2048 : 1024;
+    this.sunLight.shadow.mapSize.width = shadowRes;
+    this.sunLight.shadow.mapSize.height = shadowRes;
     this.sunLight.shadow.camera.near = 5;
     this.sunLight.shadow.camera.far = 140;
     const d = 38;
@@ -392,14 +427,8 @@ export class MicroverseSceneManager {
     this.planetaryStageGroup.visible = false;
     this.scene.add(this.planetaryStageGroup);
 
-    // Sync initial adaptive quality tier for software/mobile vs desktop GPU
-    const isCoarsePointer =
-      typeof window !== 'undefined' && Boolean(window.matchMedia?.('(pointer: coarse)').matches);
-    this.engine.perf.setPreset(
-      this.engine.settings.qualityPreset ?? 'auto',
-      this.isSoftwareGl || isCoarsePointer
-    );
-    const qCfg = this.engine.perf.getActiveConfig();
+    // Reuse initial adaptive quality config computed before renderer setup
+    const qCfg = initialQCfg;
 
     this.earthRenderer = new CubeSpherePlanetRenderer('earth', {
       maxLod: qCfg.earthMaxLod,
@@ -454,25 +483,43 @@ export class MicroverseSceneManager {
     this.orbitalAmbientLight.visible = false;
     this.scene.add(this.orbitalAmbientLight);
 
-    // Kick off non-blocking browser upgrade to full 0.5° Natural Earth & 1.0° Moon rasters
+    // Subscribe to planetary high-res upgrade; defer raster fetch so startup memory stays low
     this.unsubGeoStore = planetaryGeoStore.subscribe(() => {
       if (this.disposed) return;
       this.earthRenderer.invalidateAllTiles();
       this.moonRenderer.invalidateAllTiles();
     });
-    void planetaryGeoStore.loadHighResInBrowser();
+    if (!this.isMobileDevice) {
+      this.deferredGeoTimer = window.setTimeout(() => {
+        if (!this.disposed) {
+          this.ensureHighResGeoLoaded();
+        }
+      }, 9000);
+    }
 
-    // Build initial chunks & founding inhabitants
+    // Build initial nearby chunks & founding inhabitants (remaining chunks stream per-frame)
     this.rebuildAllVisuals();
     this.applyQualityTier();
 
-    // Pre-warm shaders on hardware GPU
-    if (!this.isSoftwareGl) {
-      this.renderer.compile(this.scene, this.camera);
+    // Pre-warm shaders only on desktop hardware GPUs (skip on mobile/software to avoid watchdog kills)
+    if (!this.isSoftwareGl && !this.isMobileDevice) {
+      try {
+        this.renderer.compile(this.scene, this.camera);
+      } catch {
+        // Non-fatal: Three.js compiles shaders lazily on first draw
+      }
     }
 
     this.bindEvents();
     this.startLoop();
+  }
+
+  private ensureHighResGeoLoaded(): void {
+    if (this.highResGeoRequested) return;
+    this.highResGeoRequested = true;
+    void planetaryGeoStore.loadHighResInBrowser().catch(() => {
+      // Fall back cleanly to built-in planetary dataset
+    });
   }
 
   public setEngine(engine: SimulationEngine): void {
@@ -560,11 +607,12 @@ export class MicroverseSceneManager {
       this.hitProxyList.push(rig.hitProxy);
     }
 
-    // Mark all chunks dirty so they build immediately
+    // Mark all chunks dirty and mesh only the immediate viewport synchronously; rest stream smoothly per frame
     for (const chunk of this.engine.world.chunks.values()) {
       chunk.dirty = true;
     }
-    this.syncDirtyChunks(96);
+    const initialMeshBurst = this.isSoftwareGl || this.isMobileDevice ? 10 : 20;
+    this.syncDirtyChunks(initialMeshBurst);
     this.lastBlueprintHash = '';
     this.lastTerritoryHash = '';
     this.syncBlueprintVisuals();
@@ -697,6 +745,9 @@ export class MicroverseSceneManager {
     this.isDraggingFreeLook = false;
 
     const orbital = this.isOrbitalMode(mode);
+    if (orbital) {
+      this.ensureHighResGeoLoaded();
+    }
     this.localStageGroup.visible = !orbital;
     this.planetaryStageGroup.visible = orbital;
     this.sunLight.visible = !orbital;
@@ -1844,7 +1895,20 @@ export class MicroverseSceneManager {
 
   private handleContextLost = (e: Event) => {
     e.preventDefault();
+    this.contextLost = true;
     this.callbacks.onContextLost?.();
+  };
+
+  private handleContextRestored = () => {
+    if (this.disposed) return;
+    this.contextLost = false;
+    try {
+      this.rebuildAllVisuals();
+      this.applyQualityTier();
+    } catch {
+      // Will retry gracefully on next tick
+    }
+    this.callbacks.onContextRestored?.();
   };
 
   private handleViewportChange = () => {
@@ -1861,6 +1925,7 @@ export class MicroverseSceneManager {
     dom.addEventListener('pointerup', this.handlePointerUp);
     dom.addEventListener('contextmenu', this.handleContextMenu);
     dom.addEventListener('webglcontextlost', this.handleContextLost);
+    dom.addEventListener('webglcontextrestored', this.handleContextRestored);
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
     window.addEventListener('resize', this.handleResize);
@@ -1895,6 +1960,11 @@ export class MicroverseSceneManager {
     const tick = () => {
       if (this.disposed) return;
 
+      if (this.contextLost) {
+        this.frameId = window.setTimeout(tick, 250);
+        return;
+      }
+
       const now = performance.now();
       const frameDeltaMs = Math.max(0.5, now - this.lastFrameMs);
       const realDt = Math.min(0.1, frameDeltaMs / 1000);
@@ -1905,54 +1975,65 @@ export class MicroverseSceneManager {
         this.frameTimesMs.shift();
       }
 
-      // 1. Advance fixed-timestep simulation (CPU-budgeted, preserves time debt, all 6 clans simulate even from Orbit/Moon!)
-      this.engine.advanceFrame(realDt);
+      try {
+        // 1. Advance fixed-timestep simulation (CPU-budgeted, preserves time debt, all 6 clans simulate even from Orbit/Moon!)
+        this.engine.advanceFrame(realDt);
 
-      // 2. Sync active visual stage
-      const qCfg = this.engine.perf.getActiveConfig();
-      if (this.isOrbitalMode()) {
-        this.updateCameraControls(realDt);
-        this.updatePlanetaryStage();
-      } else {
-        const maxBuilds = this.isSoftwareGl
-          ? Math.min(2, qCfg.maxVoxelChunkBuildsPerFrame)
-          : qCfg.maxVoxelChunkBuildsPerFrame;
-        this.syncDirtyChunks(maxBuilds);
-        this.syncBlueprintVisuals();
-        this.syncTerritoryOverlays();
-        this.syncDynamicObjects();
-        this.syncInhabitantRigs(realDt);
+        // 2. Sync active visual stage
+        const qCfg = this.engine.perf.getActiveConfig();
+        if (this.isOrbitalMode()) {
+          this.updateCameraControls(realDt);
+          this.updatePlanetaryStage();
+        } else {
+          const maxBuilds =
+            this.isSoftwareGl || this.isMobileDevice
+              ? Math.min(2, qCfg.maxVoxelChunkBuildsPerFrame)
+              : qCfg.maxVoxelChunkBuildsPerFrame;
+          this.syncDirtyChunks(maxBuilds);
+          this.syncBlueprintVisuals();
+          this.syncTerritoryOverlays();
+          this.syncDynamicObjects();
+          this.syncInhabitantRigs(realDt);
 
-        // 3. Animate water shader, sky, lighting, clouds, and decoupled camera controls
-        this.waterUniforms.uTime.value += realDt * (this.engine.paused ? 0.25 : 1.0);
-        this.updateAtmosphereAndLighting(realDt);
-        this.updateCameraControls(realDt);
-      }
-
-      // 4. Render frame & profile draw cost
-      const tDraw0 = performance.now();
-      this.renderer.render(this.scene, this.camera);
-      this.engine.perf.recordTiming('renderDrawMs', performance.now() - tDraw0);
-
-      // 4b. Project clan markers at ~15Hz while Strategic Overview or Earth Orbit is active
-      if ((this.cameraMode === 'overview' || this.cameraMode === 'orbital_earth') && now - this.lastOverviewEmitMs >= 66) {
-        this.lastOverviewEmitMs = now;
-        this.emitOverviewMarkers();
-      }
-
-      // 5. Measure FPS, run Auto Adaptive Quality check, & emit honest render telemetry
-      this.fpsFrames++;
-      if (now - this.lastFpsMs >= 500) {
-        const fps = Math.round((this.fpsFrames * 1000) / (now - this.lastFpsMs));
-        this.lastFpsValue = fps;
-        const telemetrySnap = this.getRenderTelemetry();
-        if (!this.isSoftwareGl && this.engine.perf.evaluateAdaptiveQuality(telemetrySnap.frameTimeMsP95, now)) {
-          this.applyQualityTier();
+          // 3. Animate water shader, sky, lighting, clouds, and decoupled camera controls
+          this.waterUniforms.uTime.value += realDt * (this.engine.paused ? 0.25 : 1.0);
+          this.updateAtmosphereAndLighting(realDt);
+          this.updateCameraControls(realDt);
         }
-        this.callbacks.onFpsUpdate(fps);
-        this.callbacks.onTelemetryUpdate?.(telemetrySnap);
-        this.fpsFrames = 0;
-        this.lastFpsMs = now;
+
+        // 4. Render frame & profile draw cost
+        const tDraw0 = performance.now();
+        this.renderer.render(this.scene, this.camera);
+        this.engine.perf.recordTiming('renderDrawMs', performance.now() - tDraw0);
+
+        // 4b. Project clan markers at ~15Hz while Strategic Overview or Earth Orbit is active
+        if ((this.cameraMode === 'overview' || this.cameraMode === 'orbital_earth') && now - this.lastOverviewEmitMs >= 66) {
+          this.lastOverviewEmitMs = now;
+          this.emitOverviewMarkers();
+        }
+
+        // 5. Measure FPS, run Auto Adaptive Quality check, & emit honest render telemetry
+        this.fpsFrames++;
+        if (now - this.lastFpsMs >= 500) {
+          const fps = Math.round((this.fpsFrames * 1000) / (now - this.lastFpsMs));
+          this.lastFpsValue = fps;
+          const telemetrySnap = this.getRenderTelemetry();
+          if (!this.isSoftwareGl && this.engine.perf.evaluateAdaptiveQuality(telemetrySnap.frameTimeMsP95, now)) {
+            this.applyQualityTier();
+          }
+          this.callbacks.onFpsUpdate(fps);
+          this.callbacks.onTelemetryUpdate?.(telemetrySnap);
+          this.fpsFrames = 0;
+          this.lastFpsMs = now;
+        }
+      } catch (err) {
+        if (now - this.lastTickErrorMs > 5000) {
+          this.lastTickErrorMs = now;
+          const msg = err instanceof Error ? err.message : String(err);
+          this.engine.errors.push(`Frame loop recovered: ${msg}`);
+          if (this.engine.errors.length > 24) this.engine.errors.shift();
+          console.error('[MICROVERSE MK2] Frame loop error (recovered):', err);
+        }
       }
 
       // 6. Schedule next frame cleanly (software WebGL fence-paced vs hardware rAF)
@@ -1970,6 +2051,10 @@ export class MicroverseSceneManager {
     this.disposed = true;
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
+    if (this.deferredGeoTimer !== null) {
+      clearTimeout(this.deferredGeoTimer);
+      this.deferredGeoTimer = null;
+    }
     this.unsubGeoStore?.();
 
     const dom = this.renderer.domElement;
@@ -1978,6 +2063,7 @@ export class MicroverseSceneManager {
     dom.removeEventListener('pointerup', this.handlePointerUp);
     dom.removeEventListener('contextmenu', this.handleContextMenu);
     dom.removeEventListener('webglcontextlost', this.handleContextLost);
+    dom.removeEventListener('webglcontextrestored', this.handleContextRestored);
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
     window.removeEventListener('resize', this.handleResize);

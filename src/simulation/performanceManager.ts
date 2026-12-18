@@ -1,13 +1,22 @@
 /**
- * Adaptive Universal Performance Manager, Per-Subsystem CPU Profiler,
- * Time-Debt-Preserving Backlog Policy, and Navigation Recovery Telemetry.
+ * Adaptive Universal Performance Director, Per-Subsystem CPU Profiler,
+ * Zero-Drop Time-Debt Backlog Policy, Separated Visual vs Simulation Quality,
+ * and Navigation Recovery Telemetry.
  *
- * Targets mobile & PC devices cleanly via Low / Medium / High / Ultra / Auto presets,
- * prioritizing render-cost reductions before ever reducing simulation fidelity.
+ * Targets mobile & PC devices cleanly via Low / Medium / High / Ultra / Auto visual presets
+ * and High / Balanced / Eco simulation detail policies, prioritizing visual-cost reductions
+ * first and NEVER freezing distant life or silently discarding elapsed simulation time.
  */
+
+import {
+  type SimulationQualityMode,
+  type SimulationTierPolicy,
+  SIMULATION_TIER_POLICIES,
+} from './simulationTiers';
 
 export type QualityPresetId = 'auto' | 'low' | 'medium' | 'high' | 'ultra';
 export type ConcreteQualityTier = 'low' | 'medium' | 'high' | 'ultra';
+export type ExplicitTimePolicy = 'preserve_all_bounded_catchup';
 
 export interface QualityTierConfig {
   tier: ConcreteQualityTier;
@@ -105,13 +114,25 @@ export interface SubsystemTimingsSnapshot {
 }
 
 export interface SimulationBacklogSnapshot {
-  /** Unexecuted simulated seconds explicitly preserved for catch-up (never silently discarded) */
+  /** Explicit documented time policy: never silently discards elapsed time */
+  explicitTimePolicy: ExplicitTimePolicy;
+  /** Total wall-clock seconds received while unpaused */
+  wallClockDelaySec: number;
+  /** Total simulated seconds queued (wallClock * authoritative speed) */
+  queuedSimTimeSec: number;
+  /** Total simulated seconds executed by fixed simulation steps */
+  processedSimTimeSec: number;
+  /** Unexecuted simulated seconds retained in accumulator for multi-frame catch-up */
   pendingTimeDebtSec: number;
+  /** Alias matching truthful terminology: retainedDebtSec === pendingTimeDebtSec */
+  retainedDebtSec: number;
   maxObservedDebtSec: number;
   catchUpActive: boolean;
-  /** Number of times extreme backlog reached the safety ceiling (explicitly surfaced, never silent) */
+  catchUpFramesCount: number;
+  longInterruptionEvents: number;
+  /** Number of times a hard safety cap discarded time (strictly 0 under preserve_all_bounded_catchup) */
   safetyCapEvents: number;
-  /** Total elapsed simulation time silently dropped: always 0 under our explicit policy */
+  /** Exact simulated seconds silently discarded (strictly 0; verifiable via queued - processed - retained) */
   silentlyDroppedSec: number;
 }
 
@@ -138,15 +159,29 @@ export interface NavigationRecoveryDiagnostics {
   teleportsUsed: number;
 }
 
+export interface PerformanceDirectorSnapshot {
+  visualPreset: QualityPresetId;
+  activeVisualTier: ConcreteQualityTier;
+  simulationQuality: SimulationQualityMode;
+  adaptationsCount: number;
+  lastAdaptationReason: string | null;
+  lastSaveMs: number;
+  lastLoadMs: number;
+  lastSaveBytes: number;
+}
+
 const TIER_ORDER: ConcreteQualityTier[] = ['low', 'medium', 'high', 'ultra'];
 
 export class AdaptivePerformanceManager {
   public requestedPreset: QualityPresetId = 'auto';
   public activeTier: ConcreteQualityTier = 'medium';
+  public simulationQuality: SimulationQualityMode = 'balanced';
 
   private highFrameTimeStreak = 0;
   private lowFrameTimeStreak = 0;
   private lastAdaptMs = 0;
+  public adaptationsCount = 0;
+  public lastAdaptationReason: string | null = null;
 
   // Rolling EWMA timings (ms)
   private ewma: SubsystemTimingsSnapshot = {
@@ -160,10 +195,21 @@ export class AdaptivePerformanceManager {
     renderDrawMs: 0,
   };
 
-  // Explicit time-debt backlog tracking
+  // Truthful zero-drop time-debt accounting
+  public wallClockDelaySec = 0;
+  public queuedSimTimeSec = 0;
+  public processedSimTimeSec = 0;
   public pendingTimeDebtSec = 0;
   public maxObservedDebtSec = 0;
+  public catchUpFramesCount = 0;
+  public longInterruptionEvents = 0;
   public safetyCapEvents = 0;
+  public silentlyDroppedSec = 0;
+
+  // Persistence latency tracking
+  public lastSaveMs = 0;
+  public lastLoadMs = 0;
+  public lastSaveBytes = 0;
 
   // Navigation recovery telemetry
   public navRecovery: NavigationRecoveryDiagnostics = {
@@ -181,8 +227,13 @@ export class AdaptivePerformanceManager {
     teleportsUsed: 0,
   };
 
-  constructor(initialPreset: QualityPresetId = 'auto', isMobileOrSoftware = false) {
+  constructor(
+    initialPreset: QualityPresetId = 'auto',
+    isMobileOrSoftware = false,
+    initialSimQuality: SimulationQualityMode = 'balanced'
+  ) {
     this.requestedPreset = initialPreset;
+    this.simulationQuality = initialSimQuality;
     if (initialPreset === 'auto') {
       this.activeTier = isMobileOrSoftware ? 'low' : 'medium';
     } else {
@@ -202,35 +253,61 @@ export class AdaptivePerformanceManager {
     return this.getActiveConfig();
   }
 
+  public setSimulationQuality(mode: SimulationQualityMode): SimulationTierPolicy {
+    this.simulationQuality = mode;
+    return this.getSimulationPolicy();
+  }
+
   public getActiveConfig(): QualityTierConfig {
     return QUALITY_TIER_CONFIGS[this.activeTier];
   }
 
+  public getSimulationPolicy(): SimulationTierPolicy {
+    return SIMULATION_TIER_POLICIES[this.simulationQuality];
+  }
+
   /**
-   * Feeds recent frame p95 latency into the Auto quality controller.
-   * Reduces render cost first (LOD, shadows, pixel ratio) without altering simulation fidelity.
+   * Feeds recent frame p95 latency into the Auto Performance Director.
+   * Reduces visual cost FIRST (pixel ratio, shadows, LOD, render radius) with hysteresis/cooldown,
+   * without altering causal simulation outcomes or dropping time.
    */
   public evaluateAdaptiveQuality(frameTimeP95Ms: number, nowMs = performance.now()): boolean {
     if (this.requestedPreset !== 'auto') return false;
-    if (nowMs - this.lastAdaptMs < 3500) return false;
+    if (nowMs - this.lastAdaptMs < 4000) return false;
 
     const idx = TIER_ORDER.indexOf(this.activeTier);
     if (frameTimeP95Ms > 28) {
       this.highFrameTimeStreak++;
       this.lowFrameTimeStreak = 0;
-      if (this.highFrameTimeStreak >= 3 && idx > 0) {
-        this.activeTier = TIER_ORDER[idx - 1];
-        this.highFrameTimeStreak = 0;
-        this.lastAdaptMs = nowMs;
-        return true;
+      if (this.highFrameTimeStreak >= 3) {
+        if (idx > 0) {
+          const prev = this.activeTier;
+          this.activeTier = TIER_ORDER[idx - 1];
+          this.highFrameTimeStreak = 0;
+          this.lastAdaptMs = nowMs;
+          this.adaptationsCount++;
+          this.lastAdaptationReason = `p95=${frameTimeP95Ms.toFixed(1)}ms -> visual ${prev}→${this.activeTier}`;
+          return true;
+        } else if (this.simulationQuality !== 'eco') {
+          const prevSim = this.simulationQuality;
+          this.simulationQuality = this.simulationQuality === 'high' ? 'balanced' : 'eco';
+          this.highFrameTimeStreak = 0;
+          this.lastAdaptMs = nowMs;
+          this.adaptationsCount++;
+          this.lastAdaptationReason = `p95=${frameTimeP95Ms.toFixed(1)}ms at low visual -> sim tier ${prevSim}→${this.simulationQuality}`;
+          return true;
+        }
       }
-    } else if (frameTimeP95Ms < 14.5) {
+    } else if (frameTimeP95Ms < 14.5 && this.pendingTimeDebtSec < 0.25) {
       this.lowFrameTimeStreak++;
       this.highFrameTimeStreak = 0;
       if (this.lowFrameTimeStreak >= 5 && idx < TIER_ORDER.length - 1) {
+        const prev = this.activeTier;
         this.activeTier = TIER_ORDER[idx + 1];
         this.lowFrameTimeStreak = 0;
         this.lastAdaptMs = nowMs;
+        this.adaptationsCount++;
+        this.lastAdaptationReason = `p95=${frameTimeP95Ms.toFixed(1)}ms headroom -> visual ${prev}→${this.activeTier}`;
         return true;
       }
     } else {
@@ -245,6 +322,32 @@ export class AdaptivePerformanceManager {
     this.ewma[key] = this.ewma[key] === 0 ? ms : this.ewma[key] * (1 - alpha) + ms * alpha;
   }
 
+  /**
+   * Records exact wall-clock input, queued sim time, processed sim time, and retained debt.
+   * Never hides or discards time debt.
+   */
+  public recordTimeFlow(params: {
+    wallDeltaSec: number;
+    queuedSimSec: number;
+    processedSimSec: number;
+    retainedDebtSec: number;
+  }): void {
+    const { wallDeltaSec, queuedSimSec, processedSimSec, retainedDebtSec } = params;
+    if (wallDeltaSec > 2.0) {
+      this.longInterruptionEvents++;
+    }
+    this.wallClockDelaySec += Math.max(0, wallDeltaSec);
+    this.queuedSimTimeSec += Math.max(0, queuedSimSec);
+    this.processedSimTimeSec += Math.max(0, processedSimSec);
+    this.pendingTimeDebtSec = Math.max(0, retainedDebtSec);
+    if (this.pendingTimeDebtSec > this.maxObservedDebtSec) {
+      this.maxObservedDebtSec = this.pendingTimeDebtSec;
+    }
+    if (this.pendingTimeDebtSec > 0.15) {
+      this.catchUpFramesCount++;
+    }
+  }
+
   public updateTimeDebt(debtSec: number, hitSafetyCap = false): void {
     this.pendingTimeDebtSec = Math.max(0, debtSec);
     if (this.pendingTimeDebtSec > this.maxObservedDebtSec) {
@@ -252,6 +355,15 @@ export class AdaptivePerformanceManager {
     }
     if (hitSafetyCap) {
       this.safetyCapEvents++;
+    }
+  }
+
+  public recordPersistenceTiming(kind: 'save' | 'load', ms: number, bytes?: number): void {
+    if (kind === 'save') {
+      this.lastSaveMs = Number(ms.toFixed(2));
+      if (typeof bytes === 'number') this.lastSaveBytes = bytes;
+    } else {
+      this.lastLoadMs = Number(ms.toFixed(2));
     }
   }
 
@@ -270,11 +382,31 @@ export class AdaptivePerformanceManager {
 
   public getBacklogSnapshot(): SimulationBacklogSnapshot {
     return {
+      explicitTimePolicy: 'preserve_all_bounded_catchup',
+      wallClockDelaySec: Number(this.wallClockDelaySec.toFixed(3)),
+      queuedSimTimeSec: Number(this.queuedSimTimeSec.toFixed(3)),
+      processedSimTimeSec: Number(this.processedSimTimeSec.toFixed(3)),
       pendingTimeDebtSec: Number(this.pendingTimeDebtSec.toFixed(3)),
+      retainedDebtSec: Number(this.pendingTimeDebtSec.toFixed(3)),
       maxObservedDebtSec: Number(this.maxObservedDebtSec.toFixed(3)),
       catchUpActive: this.pendingTimeDebtSec > 0.15,
+      catchUpFramesCount: this.catchUpFramesCount,
+      longInterruptionEvents: this.longInterruptionEvents,
       safetyCapEvents: this.safetyCapEvents,
-      silentlyDroppedSec: 0,
+      silentlyDroppedSec: Number(this.silentlyDroppedSec.toFixed(3)),
+    };
+  }
+
+  public getDirectorSnapshot(): PerformanceDirectorSnapshot {
+    return {
+      visualPreset: this.requestedPreset,
+      activeVisualTier: this.activeTier,
+      simulationQuality: this.simulationQuality,
+      adaptationsCount: this.adaptationsCount,
+      lastAdaptationReason: this.lastAdaptationReason,
+      lastSaveMs: this.lastSaveMs,
+      lastLoadMs: this.lastLoadMs,
+      lastSaveBytes: this.lastSaveBytes,
     };
   }
 

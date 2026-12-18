@@ -58,6 +58,7 @@ import {
   SelectedBlockInfo,
 } from './rendering/sceneManager';
 import type { QualityPresetId } from './simulation/performanceManager';
+import type { SimulationQualityMode } from './simulation/simulationTiers';
 import { InhabitantInspector } from './components/InhabitantInspector';
 import { MaterialInspector } from './components/MaterialInspector';
 import { DiagnosticsPanel } from './components/DiagnosticsPanel';
@@ -113,7 +114,9 @@ export default function App() {
   const [isPortrait, setIsPortrait] = useState(() => isPortraitViewport());
 
   const [uiReady, setUiReady] = useState(false);
+  const [startupError, setStartupError] = useState<string | null>(null);
   const [contextLost, setContextLost] = useState(false);
+  const contextLostRef = useRef(false);
   const [fps, setFps] = useState(60);
   const [telemetry, setTelemetry] = useState<RenderTelemetrySnapshot>(DEFAULT_TELEMETRY);
 
@@ -171,143 +174,204 @@ export default function App() {
     setEventNotices([]);
   }, []);
 
-  // Mount WebGL + Simulation Engine once
+  // Mount WebGL + Simulation Engine once (check autosave FIRST to avoid double world generation & GPU OOM spikes)
   useEffect(() => {
     const host = canvasHostRef.current;
     if (!host) return;
 
-    const initialSettings = loadSavedSettings();
-    const engine = new SimulationEngine('GENESIS-7042', initialSettings);
-    engineRef.current = engine;
-    seedHistoryCursor(engine.history.events);
-    setViewpoints(loadSavedViewpoints(engine.world.seed));
-
-    const sceneMgr = new MicroverseSceneManager(host, engine, {
-      onSelectInhabitant: (id) => {
-        setSelectedInhabitantId(id);
-        setIsFollowing(false);
-        if (id) {
-          setSelectedBlock(null);
-          setShowDiagnostics(false);
-        }
-      },
-      onSelectBlock: (blk) => {
-        setSelectedBlock(blk);
-        if (blk) {
-          setSelectedInhabitantId(null);
-          setShowDiagnostics(false);
-        }
-      },
-      onFpsUpdate: (val) => setFps(val),
-      onTelemetryUpdate: (snap) => setTelemetry(snap),
-      onCameraModeChange: (mode) => {
-        setCameraMode(mode);
-        if (mode !== 'overview' && mode !== 'orbital_earth') setOverviewMarkers([]);
-      },
-      onOverviewMarkersUpdate: (markers) => setOverviewMarkers(markers),
-      onFreeFlyLookChange: (active) => setFreeFlyLookActive(active),
-      onContextLost: () => setContextLost(true),
-    });
-    sceneRef.current = sceneMgr;
-    sceneMgr.setShowTerritories(true);
-    setUiReady(true);
-
-    // Automatically restore previous autosave on refresh (with Genesis v1 -> v2 -> v3 migration!)
     let cancelled = false;
-    (async () => {
-      const existingAutosave = await loadWorldFromSlot('autosave');
-      if (!cancelled && existingAutosave && engineRef.current && sceneRef.current) {
-        engineRef.current.importSaveData(existingAutosave);
-        seedHistoryCursor(engineRef.current.history.events);
-        setViewpoints(loadSavedViewpoints(engineRef.current.world.seed));
-        sceneRef.current.rebuildAllVisuals();
-        sceneRef.current.applySettings();
-        sceneRef.current.resetCameraToCamp();
-        setSettings(engineRef.current.settings);
-        setSimSpeed(engineRef.current.simSpeed);
-        setPaused(engineRef.current.paused);
-        setHudTick((n) => n + 1);
-      }
-      if (!cancelled) {
-        await refreshSaves();
-      }
-    })();
+    let mountedSceneMgr: MicroverseSceneManager | null = null;
+    let hudTimer: number | null = null;
 
-    // Periodic 4Hz HUD state sync + deduplicated milestone/birth/death/contact notifications
-    const hudTimer = window.setInterval(() => {
-      setHudTick((n) => n + 1);
-      if (sceneRef.current) {
-        setIsFollowing(sceneRef.current.followSelected);
+    const loadAutosaveWithTimeout = async () => {
+      try {
+        return await Promise.race([
+          loadWorldFromSlot('autosave'),
+          new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 1500)),
+        ]);
+      } catch {
+        return null;
       }
-      const eng = engineRef.current;
-      if (eng) {
-        const events = eng.history.events;
-        if (events.length > 0) {
-          const lastSeen = lastSeenHistoryIdRef.current;
-          const lastIdx = lastSeen ? events.findIndex((e) => e.id === lastSeen) : events.length - 1;
-          const fresh = lastIdx >= 0 ? events.slice(lastIdx + 1) : [];
-          if (fresh.length > 0) {
-            lastSeenHistoryIdRef.current = events[events.length - 1].id;
-            const noteworthy = fresh.filter(
-              (ev) =>
-                ev.category === 'birth' ||
-                ev.category === 'death' ||
-                ev.category === 'wish' ||
-                ev.title.includes('First Contact') ||
-                (ev.landmark &&
-                  (ev.category === 'clan' ||
-                    ev.category === 'discovery' ||
-                    ev.category === 'economy' ||
-                    ev.category === 'fire' ||
-                    ev.category === 'fauna' ||
-                    ev.category === 'agriculture'))
-            );
-            if (noteworthy.length > 0) {
-              const latest = noteworthy.slice(-2).map((ev) => ({
-                id: ev.id,
-                title: ev.title,
-                category: ev.category,
-                agentId: ev.involvedAgentIds[0],
-                clanId: ev.clanId,
-                location: ev.location,
-              }));
-              setEventNotices((prev) => {
-                const existingIds = new Set(prev.map((p) => p.id));
-                const merged = [...prev, ...latest.filter((l) => !existingIds.has(l.id))];
-                return merged.slice(-2);
-              });
-              for (const item of latest) {
-                window.setTimeout(() => {
-                  setEventNotices((prev) => prev.filter((p) => p.id !== item.id));
-                }, 7000);
+    };
+
+    (async () => {
+      try {
+        const initialSettings = loadSavedSettings();
+        const existingAutosave = await loadAutosaveWithTimeout();
+        if (cancelled) return;
+
+        let engine: SimulationEngine;
+        if (existingAutosave) {
+          engine = new SimulationEngine(existingAutosave.worldSeed || 'GENESIS-7042', initialSettings, {
+            skipInitialWorld: true,
+          });
+          try {
+            engine.importSaveData(existingAutosave);
+          } catch (restoreErr) {
+            console.warn('[MICROVERSE MK2] Autosave restore failed; starting fresh world:', restoreErr);
+            engine = new SimulationEngine('GENESIS-7042', initialSettings);
+            engine.saveStatus = 'Previous autosave could not be restored; started a fresh world.';
+          }
+        } else {
+          engine = new SimulationEngine('GENESIS-7042', initialSettings);
+        }
+
+        if (cancelled) return;
+        engineRef.current = engine;
+        seedHistoryCursor(engine.history.events);
+        setViewpoints(loadSavedViewpoints(engine.world.seed));
+        setSettings(engine.settings);
+        setSimSpeed(engine.simSpeed);
+        setPaused(engine.paused);
+
+        const sceneMgr = new MicroverseSceneManager(host, engine, {
+          onSelectInhabitant: (id) => {
+            setSelectedInhabitantId(id);
+            setIsFollowing(false);
+            if (id) {
+              setSelectedBlock(null);
+              setShowDiagnostics(false);
+            }
+          },
+          onSelectBlock: (blk) => {
+            setSelectedBlock(blk);
+            if (blk) {
+              setSelectedInhabitantId(null);
+              setShowDiagnostics(false);
+            }
+          },
+          onFpsUpdate: (val) => setFps(val),
+          onTelemetryUpdate: (snap) => setTelemetry(snap),
+          onCameraModeChange: (mode) => {
+            setCameraMode(mode);
+            if (mode !== 'overview' && mode !== 'orbital_earth') setOverviewMarkers([]);
+          },
+          onOverviewMarkersUpdate: (markers) => setOverviewMarkers(markers),
+          onFreeFlyLookChange: (active) => setFreeFlyLookActive(active),
+          onContextLost: () => {
+            contextLostRef.current = true;
+            setContextLost(true);
+          },
+          onContextRestored: () => {
+            contextLostRef.current = false;
+            setContextLost(false);
+          },
+        });
+
+        if (cancelled) {
+          sceneMgr.dispose();
+          return;
+        }
+
+        mountedSceneMgr = sceneMgr;
+        sceneRef.current = sceneMgr;
+        sceneMgr.setShowTerritories(true);
+        setUiReady(true);
+        setHudTick((n) => n + 1);
+
+        // Periodic 4Hz HUD state sync + deduplicated milestone/birth/death/contact notifications
+        hudTimer = window.setInterval(() => {
+          setHudTick((n) => n + 1);
+          if (sceneRef.current) {
+            setIsFollowing(sceneRef.current.followSelected);
+          }
+          const eng = engineRef.current;
+          if (eng) {
+            const events = eng.history.events;
+            if (events.length > 0) {
+              const lastSeen = lastSeenHistoryIdRef.current;
+              const lastIdx = lastSeen ? events.findIndex((e) => e.id === lastSeen) : events.length - 1;
+              const fresh = lastIdx >= 0 ? events.slice(lastIdx + 1) : [];
+              if (fresh.length > 0) {
+                lastSeenHistoryIdRef.current = events[events.length - 1].id;
+                const noteworthy = fresh.filter(
+                  (ev) =>
+                    ev.category === 'birth' ||
+                    ev.category === 'death' ||
+                    ev.category === 'wish' ||
+                    ev.title.includes('First Contact') ||
+                    (ev.landmark &&
+                      (ev.category === 'clan' ||
+                        ev.category === 'discovery' ||
+                        ev.category === 'economy' ||
+                        ev.category === 'fire' ||
+                        ev.category === 'fauna' ||
+                        ev.category === 'agriculture'))
+                );
+                if (noteworthy.length > 0) {
+                  const latest = noteworthy.slice(-2).map((ev) => ({
+                    id: ev.id,
+                    title: ev.title,
+                    category: ev.category,
+                    agentId: ev.involvedAgentIds[0],
+                    clanId: ev.clanId,
+                    location: ev.location,
+                  }));
+                  setEventNotices((prev) => {
+                    const existingIds = new Set(prev.map((p) => p.id));
+                    const merged = [...prev, ...latest.filter((l) => !existingIds.has(l.id))];
+                    return merged.slice(-2);
+                  });
+                  for (const item of latest) {
+                    window.setTimeout(() => {
+                      setEventNotices((prev) => prev.filter((p) => p.id !== item.id));
+                    }, 7000);
+                  }
+                }
               }
             }
           }
+        }, 250);
+
+        try {
+          await refreshSaves();
+        } catch {
+          // Non-fatal if save slot listing fails
+        }
+      } catch (err) {
+        if (!cancelled) {
+          const msg = err instanceof Error ? err.message : 'Unable to initialize 3D WebGL world.';
+          console.error('[MICROVERSE MK2] Startup initialization error:', err);
+          setStartupError(msg);
         }
       }
-    }, 250);
+    })();
 
     return () => {
       cancelled = true;
-      window.clearInterval(hudTimer);
-      sceneMgr.dispose();
+      if (hudTimer !== null) {
+        window.clearInterval(hudTimer);
+      }
+      if (mountedSceneMgr) {
+        mountedSceneMgr.dispose();
+        mountedSceneMgr = null;
+      }
       sceneRef.current = null;
     };
   }, [refreshSaves, seedHistoryCursor]);
 
-  // Auto-save timer
+  // Pin selected/inspected inhabitant to Tier 1 ('nearby') full fidelity
+  useEffect(() => {
+    engineRef.current?.setObservedAgentId(selectedInhabitantId);
+  }, [selectedInhabitantId]);
+
+  // Auto-save timer (guarded against context loss and storage errors)
   useEffect(() => {
     if (!settings.autoSaveIntervalSec || settings.autoSaveIntervalSec <= 0) return;
     const ms = settings.autoSaveIntervalSec * 1000;
     const timer = window.setInterval(async () => {
       const eng = engineRef.current;
-      if (!eng) return;
-      const data = eng.exportSaveData('autosave', 'Autosave');
-      const res = await saveWorldToSlot(data);
-      eng.saveStatus = res.ok
-        ? `Auto-saved (${res.backend}) at ${new Date().toLocaleTimeString()}`
-        : `Auto-save failed: ${res.error}`;
-      refreshSaves();
+      if (!eng || contextLostRef.current) return;
+      try {
+        const data = eng.exportSaveData('autosave', 'Autosave');
+        const res = await saveWorldToSlot(data);
+        eng.saveStatus = res.ok
+          ? `Auto-saved (${res.backend}) at ${new Date().toLocaleTimeString()}`
+          : `Auto-save failed: ${res.error}`;
+        await refreshSaves();
+      } catch (err) {
+        eng.saveStatus = `Auto-save skipped: ${err instanceof Error ? err.message : 'storage busy'}`;
+      }
     }, ms);
     return () => window.clearInterval(timer);
   }, [settings.autoSaveIntervalSec, refreshSaves]);
@@ -563,27 +627,31 @@ export default function App() {
   };
 
   const handleLoadSlot = async (slotId: string) => {
-    const loaded = await loadWorldFromSlot(slotId);
-    if (!loaded || !engineRef.current || !sceneRef.current) {
-      setMenuNotice('Could not load selected save.');
-      return;
+    try {
+      const loaded = await loadWorldFromSlot(slotId);
+      if (!loaded || !engineRef.current || !sceneRef.current) {
+        setMenuNotice('Could not load selected save.');
+        return;
+      }
+      engineRef.current.importSaveData(loaded);
+      seedHistoryCursor(engineRef.current.history.events);
+      setViewpoints(loadSavedViewpoints(engineRef.current.world.seed));
+      sceneRef.current.rebuildAllVisuals();
+      sceneRef.current.applySettings();
+      sceneRef.current.resetCameraToCamp();
+      setSettings(engineRef.current.settings);
+      setSimSpeed(engineRef.current.simSpeed);
+      setPaused(engineRef.current.paused);
+      setSelectedInhabitantId(null);
+      setSelectedBlock(null);
+      setMenuOpen(false);
+      setAtlasOpen(false);
+      setMenuNotice(null);
+      setHudTick((n) => n + 1);
+      showToast(`Loaded "${loaded.label}" (Yr ${engineRef.current.getYear()} · Day ${loaded.dayCount})`);
+    } catch (err) {
+      setMenuNotice(`Failed to load save: ${err instanceof Error ? err.message : 'corrupted data'}`);
     }
-    engineRef.current.importSaveData(loaded);
-    seedHistoryCursor(engineRef.current.history.events);
-    setViewpoints(loadSavedViewpoints(engineRef.current.world.seed));
-    sceneRef.current.rebuildAllVisuals();
-    sceneRef.current.applySettings();
-    sceneRef.current.resetCameraToCamp();
-    setSettings(engineRef.current.settings);
-    setSimSpeed(engineRef.current.simSpeed);
-    setPaused(engineRef.current.paused);
-    setSelectedInhabitantId(null);
-    setSelectedBlock(null);
-    setMenuOpen(false);
-    setAtlasOpen(false);
-    setMenuNotice(null);
-    setHudTick((n) => n + 1);
-    showToast(`Loaded "${loaded.label}" (Yr ${engineRef.current.getYear()} · Day ${loaded.dayCount})`);
   };
 
   const handleContinueLatest = async () => {
@@ -623,6 +691,9 @@ export default function App() {
     persistSettings(next);
     if (engineRef.current) {
       engineRef.current.settings = { ...next };
+      if (next.simulationQuality) {
+        engineRef.current.setSimulationQuality(next.simulationQuality);
+      }
     }
     if (next.qualityPreset) {
       sceneRef.current?.setQualityPreset(next.qualityPreset);
@@ -638,6 +709,14 @@ export default function App() {
       engineRef.current.settings = { ...next };
     }
     sceneRef.current?.setQualityPreset(preset);
+  };
+
+  const handleSimulationQualityChange = (mode: SimulationQualityMode) => {
+    const next: SimulationSettings = { ...settings, simulationQuality: mode };
+    setSettings(next);
+    persistSettings(next);
+    engineRef.current?.setSimulationQuality(mode);
+    setHudTick((n) => n + 1);
   };
 
   // Read live snapshot safely for render
@@ -676,12 +755,51 @@ export default function App() {
       {/* Dedicated isolated WebGL canvas host */}
       <div ref={canvasHostRef} className="w-full h-full" />
 
+      {!uiReady && !startupError && (
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#0d1115] p-6 text-center">
+          <div className="space-y-2">
+            <div className="text-sm font-semibold tracking-tight text-white">MICROVERSE MK2</div>
+            <p className="text-xs text-slate-400">Preparing world terrain and 3D renderer...</p>
+          </div>
+        </div>
+      )}
+
+      {startupError && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0d1115]/95 p-6 text-center">
+          <div className="max-w-sm space-y-3 rounded-xl border border-white/12 bg-[#11161b] p-5">
+            <h2 className="text-base font-semibold text-white">Unable to Start 3D World</h2>
+            <p className="text-xs text-slate-400">{startupError}</p>
+            <div className="flex items-center justify-center gap-2 pt-1">
+              <button
+                onClick={() => window.location.reload()}
+                className="px-4 py-2 rounded-md bg-emerald-600 text-white text-xs font-medium"
+              >
+                Retry
+              </button>
+              <button
+                onClick={async () => {
+                  try {
+                    await deleteSaveSlot('autosave');
+                  } catch {
+                    // ignore
+                  }
+                  window.location.reload();
+                }}
+                className="px-4 py-2 rounded-md bg-white/10 text-slate-200 text-xs font-medium"
+              >
+                Reset Autosave
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {contextLost && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0d1115]/95 p-6 text-center">
           <div className="max-w-sm space-y-3">
             <h2 className="text-base font-semibold text-white">Graphics Context Interrupted</h2>
             <p className="text-xs text-slate-400">
-              WebGL context was lost by the browser. Reload the page to restore the 3D world from your latest autosave.
+              WebGL context was temporarily suspended by the browser. Waiting for automatic recovery, or reload to restore from your latest autosave.
             </p>
             <button
               onClick={() => window.location.reload()}
@@ -922,6 +1040,7 @@ export default function App() {
               isSoftwareGl={sceneRef.current?.isSoftwareGl ?? false}
               diagnostics={diag}
               onQualityPresetChange={handleQualityPresetChange}
+              onSimulationQualityChange={handleSimulationQualityChange}
               onFocusClan={handleFocusClan}
               onRunSelfTests={() => eng.runAcceptanceSelfTests()}
               onClose={() => setShowDiagnostics(false)}

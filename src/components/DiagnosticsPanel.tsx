@@ -3,6 +3,7 @@ import { X, Play, Globe, Moon } from 'lucide-react';
 import type { DiagnosticsSnapshot, SelfTestResult } from '../simulation/engine';
 import type { RenderTelemetrySnapshot } from '../rendering/sceneManager';
 import type { QualityPresetId } from '../simulation/performanceManager';
+import type { SimulationQualityMode } from '../simulation/simulationTiers';
 import { formatGeodeticCoord } from '../planetary/scaleAndCoords';
 import { CURRENCY_SYMBOL } from '../simulation/economy';
 
@@ -12,6 +13,7 @@ interface Props {
   isSoftwareGl: boolean;
   diagnostics: DiagnosticsSnapshot;
   onQualityPresetChange: (preset: QualityPresetId) => void;
+  onSimulationQualityChange?: (mode: SimulationQualityMode) => void;
   onFocusClan?: (clanId: string) => void;
   onRunSelfTests: () => SelfTestResult[];
   onClose: () => void;
@@ -25,12 +27,19 @@ const QUALITY_OPTIONS: Array<{ id: QualityPresetId; label: string }> = [
   { id: 'ultra', label: 'Ultra' },
 ];
 
+const SIM_QUALITY_OPTIONS: Array<{ id: SimulationQualityMode; label: string }> = [
+  { id: 'high', label: 'High' },
+  { id: 'balanced', label: 'Balanced' },
+  { id: 'eco', label: 'Eco' },
+];
+
 export const DiagnosticsPanel: React.FC<Props> = ({
   fps,
   telemetry,
   isSoftwareGl,
   diagnostics,
   onQualityPresetChange,
+  onSimulationQualityChange,
   onFocusClan,
   onRunSelfTests,
   onClose,
@@ -67,31 +76,59 @@ export const DiagnosticsPanel: React.FC<Props> = ({
       </div>
 
       <div className="p-4 overflow-y-auto space-y-4 text-xs">
-        {/* Adaptive Universal Quality Profile */}
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between">
-            <span className="text-slate-400 font-medium">Adaptive Quality Profile</span>
-            <span className="font-mono-num text-[11px] text-emerald-300 uppercase">
-              {telemetry.requestedQualityPreset === 'auto'
-                ? `auto → ${telemetry.activeQualityTier}`
-                : telemetry.activeQualityTier}
-            </span>
+        {/* Separated Visual Quality vs Simulation Quality Profiles */}
+        <div className="space-y-2.5">
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between">
+              <span className="text-slate-400 font-medium">Visual Quality Profile</span>
+              <span className="font-mono-num text-[11px] text-emerald-300 uppercase">
+                {telemetry.requestedQualityPreset === 'auto'
+                  ? `auto → ${telemetry.activeQualityTier}`
+                  : telemetry.activeQualityTier}
+              </span>
+            </div>
+            <div className="grid grid-cols-5 gap-1 bg-black/35 p-1 rounded border border-white/10">
+              {QUALITY_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  onClick={() => onQualityPresetChange(opt.id)}
+                  className={`py-1 rounded text-[11px] font-medium transition-colors ${
+                    telemetry.requestedQualityPreset === opt.id
+                      ? 'bg-emerald-600 text-white'
+                      : 'text-slate-300 hover:bg-white/10'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
           </div>
-          <div className="grid grid-cols-5 gap-1 bg-black/35 p-1 rounded border border-white/10">
-            {QUALITY_OPTIONS.map((opt) => (
-              <button
-                key={opt.id}
-                onClick={() => onQualityPresetChange(opt.id)}
-                className={`py-1 rounded text-[11px] font-medium transition-colors ${
-                  telemetry.requestedQualityPreset === opt.id
-                    ? 'bg-emerald-600 text-white'
-                    : 'text-slate-300 hover:bg-white/10'
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
+
+          {onSimulationQualityChange && (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-slate-400 font-medium">Simulation Detail Mode</span>
+                <span className="font-mono-num text-[11px] text-sky-300 uppercase">
+                  {diagnostics.director.simulationQuality} (causal)
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-1 bg-black/35 p-1 rounded border border-white/10">
+                {SIM_QUALITY_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.id}
+                    onClick={() => onSimulationQualityChange(opt.id)}
+                    className={`py-1 rounded text-[11px] font-medium transition-colors ${
+                      diagnostics.director.simulationQuality === opt.id
+                        ? 'bg-sky-600 text-white'
+                        : 'text-slate-300 hover:bg-white/10'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Core Performance Metrics */}
@@ -304,12 +341,46 @@ export const DiagnosticsPanel: React.FC<Props> = ({
               <span>{sub.planetaryLodMs} ms</span>
             </div>
             <div className="flex justify-between col-span-2 pt-1 border-t border-white/6">
+              <span className="text-slate-400 font-sans">Time Policy</span>
+              <span className="text-emerald-300">Zero-Drop Catch-Up</span>
+            </div>
+            <div className="flex justify-between col-span-2">
               <span className="text-slate-400 font-sans">Time Debt / Dropped</span>
               <span className={backlog.silentlyDroppedSec === 0 ? 'text-emerald-300' : 'text-rose-400'}>
-                {backlog.pendingTimeDebtSec}s debt · {backlog.silentlyDroppedSec}s dropped
+                {backlog.retainedDebtSec}s debt · {backlog.silentlyDroppedSec}s dropped · {backlog.longInterruptionEvents} pauses
               </span>
             </div>
             <div className="flex justify-between col-span-2">
+              <span className="text-slate-400 font-sans">Queued / Processed Sim</span>
+              <span>
+                {backlog.queuedSimTimeSec}s / {backlog.processedSimTimeSec}s
+              </span>
+            </div>
+            <div className="flex justify-between col-span-2">
+              <span className="text-slate-400 font-sans">Sim Tiers (Near/Reg/Dist)</span>
+              <span className="text-sky-300">
+                {diagnostics.simTiers.nearby} / {diagnostics.simTiers.regional} / {diagnostics.simTiers.distant} ({diagnostics.simTiers.transitionsTotal} chg)
+              </span>
+            </div>
+            <div className="flex justify-between col-span-2">
+              <span className="text-slate-400 font-sans">Scheduler (Q / Wake / Skip)</span>
+              <span>
+                {diagnostics.scheduler.pendingQueueSize}q · {diagnostics.scheduler.scheduledWakeups + diagnostics.scheduler.eventTriggeredWakeups}w · {diagnostics.scheduler.skippedRedundantEvals} skip
+              </span>
+            </div>
+            <div className="flex justify-between col-span-2">
+              <span className="text-slate-400 font-sans">Spatial / Shared Cache</span>
+              <span>
+                {diagnostics.spatialIndex.queriesExecuted}q ({diagnostics.spatialIndex.fullScanAvoidedItems} saved) · {diagnostics.cache.hitRatePct}% hit
+              </span>
+            </div>
+            <div className="flex justify-between col-span-2">
+              <span className="text-slate-400 font-sans">Workload / Save-Load</span>
+              <span>
+                {diagnostics.workloadForecast.workloadLevel} ({diagnostics.workloadForecast.predictedTickMs}ms) · {diagnostics.director.lastSaveMs}/{diagnostics.director.lastLoadMs}ms
+              </span>
+            </div>
+            <div className="flex justify-between col-span-2 pt-1 border-t border-white/6">
               <span className="text-slate-400 font-sans">Nav Recovery / Teleports</span>
               <span className={nav.teleportsUsed === 0 ? 'text-emerald-300' : 'text-rose-400'}>
                 {nav.reroutesAttempted} reroute · {nav.safeLocalRecoveries} rec · {nav.teleportsUsed} tp
