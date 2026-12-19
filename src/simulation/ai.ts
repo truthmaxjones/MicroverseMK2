@@ -511,7 +511,7 @@ function findRoadProject(
     if (!property.completed || property.id === home.id) continue;
     if (property.type === 'market_stall') {
       candidates.push({ x: property.origin.x + property.width / 2, z: property.origin.z + property.depth / 2, description: 'market stall', priority: 8 });
-    } else if (property.type === 'house' || property.type === 'family_home' || property.type === 'communal_shelter') {
+    } else if (property.type === 'cottage' || property.type === 'family_home' || property.type === 'communal_shelter') {
       candidates.push({ x: property.origin.x + 2, z: property.origin.z + 2, description: 'neighboring home', priority: 5 });
     }
   }
