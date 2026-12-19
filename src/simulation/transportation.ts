@@ -887,27 +887,61 @@ export class TransportationSystem {
     let roadSpeedBoost = 1.0;
     const used: TransportInfraKind[] = [];
 
-    for (const node of this.infrastructure) {
-      if (node.condition < 25) continue;
-      const dOrigin = Math.min(
-        Math.hypot(node.from.x - origin.x, node.from.z - origin.z),
-        Math.hypot(node.to.x - origin.x, node.to.z - origin.z)
-      );
-      const dDest = Math.min(
-        Math.hypot(node.from.x - destination.x, node.from.z - destination.z),
-        Math.hypot(node.to.x - destination.x, node.to.z - destination.z)
-      );
-      if (dOrigin <= 36 || dDest <= 36) {
+    // Sample the actual origin-to-destination corridor. A road near only one
+    // endpoint must not accelerate an otherwise off-road journey.
+    const routeSampleCount = Math.min(2000, Math.max(2, Math.ceil(distanceM / 8)));
+    const roadCoverage = new Map<TransportInfraKind, number>();
+    const activeInfra = this.infrastructure.filter((node) => node.condition >= 25);
+
+    const distanceToSegment = (
+      px: number, pz: number,
+      ax: number, az: number,
+      bx: number, bz: number
+    ): number => {
+      const dx = bx - ax;
+      const dz = bz - az;
+      const lengthSq = dx * dx + dz * dz;
+      const t = lengthSq <= 0
+        ? 0
+        : Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / lengthSq));
+      return Math.hypot(px - (ax + t * dx), pz - (az + t * dz));
+    };
+
+    let coveredSamples = 0;
+    for (let sample = 0; sample <= routeSampleCount; sample++) {
+      const t = sample / routeSampleCount;
+      const px = origin.x + (destination.x - origin.x) * t;
+      const pz = origin.z + (destination.z - origin.z) * t;
+      let sampleCoveredByRoad = false;
+
+      for (const node of activeInfra) {
+        const corridorDistance = distanceToSegment(
+          px, pz, node.from.x, node.from.z, node.to.x, node.to.z
+        );
+        if (corridorDistance > 8) continue;
+
         if (node.kind === 'dirt_road' || node.kind === 'stone_road') {
-          roadSpeedBoost = 1.5;
-          if (!used.includes(node.kind)) used.push(node.kind);
-          continue;
+          sampleCoveredByRoad = true;
+          roadCoverage.set(node.kind, (roadCoverage.get(node.kind) ?? 0) + 1);
+        } else {
+          const mult = INFRA_TRAVEL_COST_MULT[node.kind];
+          if (mult < bestInfraMult) {
+            bestInfraMult = mult;
+            if (!used.includes(node.kind)) used.push(node.kind);
+          }
         }
-        const mult = INFRA_TRAVEL_COST_MULT[node.kind];
-        if (mult < bestInfraMult) {
-          bestInfraMult = mult;
-          if (!used.includes(node.kind)) used.push(node.kind);
-        }
+      }
+
+      if (sampleCoveredByRoad) coveredSamples++;
+    }
+
+    const roadCoverageRatio = coveredSamples / (routeSampleCount + 1);
+    // Require a substantial share of the route to follow constructed road.
+    // A short road spur or a road beside one endpoint gives no speed bonus.
+    if (roadCoverageRatio >= 0.6) {
+      roadSpeedBoost = 1.5;
+      for (const kind of roadCoverage.keys()) {
+        if (!used.includes(kind)) used.push(kind);
       }
     }
 
