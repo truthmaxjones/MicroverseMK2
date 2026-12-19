@@ -130,7 +130,7 @@ function runVerificationSuite(): void {
     eV2.stepTicks(10);
     const v2Preserved =
       Boolean(migV2) &&
-      migV2!.schemaVersion === 9 &&
+      migV2!.schemaVersion === SAVE_SCHEMA_VERSION &&
       eV2.inhabitants.length === 6 &&
       eV2.inhabitants.every((a) => Boolean(a.biologicalDevelopment) && Boolean(a.mentalDevelopment));
 
@@ -149,24 +149,24 @@ function runVerificationSuite(): void {
     eV8.stepTicks(10);
     const v8Preserved =
       Boolean(migV8) &&
-      migV8!.schemaVersion === 9 &&
+      migV8!.schemaVersion === SAVE_SCHEMA_VERSION &&
       eV8.inhabitants.length === 12 &&
       eV8.biologicalConfig.adultSizeGrowthPolicy === DEFAULT_BIOLOGICAL_CONFIG.adultSizeGrowthPolicy;
 
-    // v9 native roundtrip
+    // v10 native roundtrip
     const eV9 = new SimulationEngine('LOAD-V9');
     eV9.importSaveData(v9Save);
     const v9RoundtripOk =
       v9Save.schemaVersion === SAVE_SCHEMA_VERSION &&
-      SAVE_SCHEMA_VERSION === 9 &&
+      SAVE_SCHEMA_VERSION === 10 &&
       eV9.inhabitants.length === 24 &&
       eV9.modularConstruction.components.length === base.modularConstruction.components.length;
 
     record(
       '2',
-      'Save Schema v9 Roundtrip & Legacy 6-Founder / 12-Founder Preservation',
+      'Save Schema v10 Roundtrip & Legacy 6-Founder / 12-Founder Preservation',
       v2Preserved && v8Preserved && v9RoundtripOk,
-      `schema=v${SAVE_SCHEMA_VERSION}, v2(6->${eV2.inhabitants.length})=${v2Preserved}, v8(12->${eV8.inhabitants.length})=${v8Preserved}, v9(24->${eV9.inhabitants.length})=${v9RoundtripOk}`
+      `schema=v${SAVE_SCHEMA_VERSION}, v2(6->${eV2.inhabitants.length})=${v2Preserved}, v8(12->${eV8.inhabitants.length})=${v8Preserved}, v10(24->${eV9.inhabitants.length})=${v9RoundtripOk}`
     );
   }
 
@@ -415,8 +415,8 @@ function runVerificationSuite(): void {
     const owner1xIn = engine.modularConstruction.checkDoorAccess(door, 1.0, 'hh_owner').canPass;
     const owner5xBlocked = !engine.modularConstruction.checkDoorAccess(door, 5.0, 'hh_owner').canPass;
 
-    // Light wear -> repair -> conserved dismantling salvage (recovered <= invested)
-    engine.modularConstruction.stepWear(180, 0.8);
+    // Light wear across 1.5 canonical years (540 days) -> repair -> conserved dismantling salvage (recovered <= invested)
+    engine.modularConstruction.stepWear(540, 0.8);
     const degradedCondition = door.condition;
     const repairRes = engine.modularConstruction.repairComponent(door.id, 4, 181);
     const dismantleRes = engine.modularConstruction.dismantleComponent(door.id);

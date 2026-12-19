@@ -842,13 +842,15 @@ export default function App() {
             <div className="flex items-center gap-2 text-slate-300 font-mono-num whitespace-nowrap">
               <span>Yr {eng.getYear()}</span>
               <span aria-hidden="true" className="text-slate-500">·</span>
-              <span>Wk {eng.getWeekNumber()}</span>
+              <span title={`Month ${eng.getMonth()} of 12 (${eng.getMonthName()})`}>
+                M{eng.getMonth()} {eng.getMonthName().slice(0, 4)}
+              </span>
+              <span aria-hidden="true" className="text-slate-500">·</span>
+              <span>D{eng.getDayOfMonth()}</span>
               <span aria-hidden="true" className="hidden sm:inline text-slate-500">·</span>
               <span className="hidden sm:inline font-sans text-emerald-300/90">{eng.getSeason()}</span>
-              <span aria-hidden="true" className="text-slate-500">·</span>
-              <span>Day {eng.dayCount}</span>
-              <span aria-hidden="true" className="text-slate-500">·</span>
-              <span>{formatTimeOfDay(eng.timeOfDay)}</span>
+              <span aria-hidden="true" className="hidden xl:inline text-slate-500">·</span>
+              <span className="hidden xl:inline">{formatTimeOfDay(eng.timeOfDay)}</span>
               <span aria-hidden="true" className="hidden xl:inline text-slate-500">·</span>
               <span className="hidden xl:inline font-sans text-slate-300">
                 {getDayPhaseLabel(eng.timeOfDay)}
@@ -880,7 +882,7 @@ export default function App() {
             </div>
           </div>
 
-          {/* Right Controls: Authoritative Pause + 1x..5x Speed + Wishes + Atlas + Diagnostics + Menu */}
+          {/* Right Controls: Authoritative Pause + 1x..5x Speed (10-50 yr/hr) + Wishes & Prayers + Atlas + Diagnostics + Menu */}
           <div className="pointer-events-auto flex items-center gap-1.5 px-2 py-1.5 rounded-lg bg-[#11161be6] border border-white/12">
             <div className="flex items-center gap-0.5 pr-1.5 border-r border-white/10">
               <button
@@ -902,7 +904,7 @@ export default function App() {
                 <button
                   key={spd}
                   onClick={() => handleSpeedChange(spd)}
-                  title={`${spd}× speed (${Math.round(300 / spd)}s per simulated week)`}
+                  title={`${spd}× speed (${spd * 10} sim years/hour · ${Math.round(300 / spd)}s per 10-month Wish & Prayer cycle)`}
                   className={`px-1.5 sm:px-2 py-1 rounded text-xs font-mono-num transition-colors whitespace-nowrap ${
                     !paused && simSpeed === spd
                       ? 'bg-emerald-600 text-white font-medium'
@@ -927,7 +929,7 @@ export default function App() {
               return (
                 <button
                   onClick={() => setWishCouncilOpen(true)}
-                  title={`Six-Clan Weekly Wish Council (${pendingWishes} pending)`}
+                  title={`Wishes & Prayers Council (${pendingWishes} pending · every 10 sim months)`}
                   className={`px-2.5 py-1.5 rounded text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap border ${
                     pendingWishes > 0
                       ? 'bg-amber-500/22 hover:bg-amber-500/32 text-amber-200 border-amber-400/45'

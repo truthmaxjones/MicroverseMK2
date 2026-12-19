@@ -17,6 +17,7 @@ import {
 } from './inhabitants';
 import { stepDistantAgentCausal } from './distantCausalSim';
 import {
+  Inventory,
   ShelterBlueprint,
   Stockpile,
   addItemToInventory,
@@ -24,6 +25,7 @@ import {
   createStarterShelterBlueprint,
   getItemCount,
   getTotalEdibleCount,
+  removeItemFromInventory,
   transferItem,
 } from './inventory';
 import {
@@ -47,12 +49,20 @@ import {
 } from './persistence';
 import {
   HistoryLog,
+  DAYS_PER_MONTH,
   DAYS_PER_WEEK,
   DAYS_PER_YEAR,
+  MONTHS_PER_YEAR,
   SeasonName,
+  WISH_CYCLE_DAYS,
+  WISH_CYCLE_MONTHS,
+  dayToDayOfMonth,
+  dayToMonth,
+  dayToMonthName,
   dayToSeason,
   dayToWeek,
   dayToYear,
+  formatCanonicalDate,
 } from './history';
 import {
   CarryingCapacityBreakdown,
@@ -82,6 +92,7 @@ import {
 import { ModularConstructionSystem } from './modularConstruction';
 import { TransportationSystem } from './transportation';
 import { EnergyAndIndustrySystem } from './energyIndustry';
+import { WaterEngineeringSystem } from './waterEngineering';
 import {
   AdaptivePerformanceManager,
   NavigationRecoveryDiagnostics,
@@ -118,9 +129,25 @@ import { EARTH_LANDMARK_FIXTURES, MOON_LANDMARK_FIXTURES } from '../planetary/te
 
 export const FIXED_TIMESTEP = 1 / 20; // 20Hz fixed simulation step
 export const HOURS_PER_DAY = 24;
+export const MINUTES_PER_HOUR = 60;
+export const MINUTES_PER_DAY = HOURS_PER_DAY * MINUTES_PER_HOUR; // 1,440 sim minutes/day
 export const HOURS_PER_WEEK = HOURS_PER_DAY * DAYS_PER_WEEK; // 168 simulated hours = 1 simulated week
-export const REAL_SECONDS_PER_WEEK_AT_1X = 300; // Exact 5 real minutes per simulated week at 1x
-export const SIM_HOURS_PER_REAL_MINUTE = HOURS_PER_WEEK / (REAL_SECONDS_PER_WEEK_AT_1X / 60); // 33.6 sim hours/min (0.56 sim h/s)
+/**
+ * Authoritative Canonical Simulation Clock:
+ * - At 1× speed: exact 10 simulated years per real hour (3,600 sim days / 3,600 real sec = 1.0 sim day / real sec)
+ * - At 2× / 3× / 4× / 5×: exact 20 / 30 / 40 / 50 simulated years per real hour
+ * - At 20Hz fixed step: exact +72 integer simulated minutes per tick (zero floating-point drift)
+ * - 1 real minute at 1× = 60 sim days = exact 2 simulated months (1/6 sim year)
+ * - 5 real minutes at 1× (= 1 real minute at 5×) = 300 sim days = exact 10 simulated months = 1 Wish & Prayer Cycle
+ */
+export const SIM_YEARS_PER_REAL_HOUR_AT_1X = 10;
+export const SIM_MINUTES_PER_TICK = 72; // 72 * 20 ticks/sec = 1,440 sim min/sec = exact 1.0 sim day/sec at 1x
+export const SIM_DAYS_PER_REAL_SECOND_AT_1X = 1;
+export const SIM_HOURS_PER_REAL_SECOND_AT_1X = 24;
+export const SIM_HOURS_PER_REAL_MINUTE = HOURS_PER_DAY * 60; // 1,440 sim hours/min = 60 sim days/min = 2 sim months/min
+export const WISH_CYCLE_SIM_MINUTES = WISH_CYCLE_DAYS * MINUTES_PER_DAY; // 432,000 integer sim minutes = 10 sim months
+export const WISH_CYCLE_REAL_SECONDS_AT_1X = 300; // Exact 5 real min at 1x, 1 real min at 5x
+export const REAL_SECONDS_PER_WEEK_AT_1X = DAYS_PER_WEEK / SIM_DAYS_PER_REAL_SECOND_AT_1X; // 7 real sec/sim week at 1x
 
 export type SimSpeed = 0 | 1 | 2 | 3 | 4 | 5;
 export const SIM_SPEED_OPTIONS: SimSpeed[] = [1, 2, 3, 4, 5];
@@ -230,6 +257,7 @@ export class SimulationEngine {
   public modularConstruction: ModularConstructionSystem;
   public transportation: TransportationSystem;
   public energyIndustry: EnergyAndIndustrySystem;
+  public waterEngineering: WaterEngineeringSystem;
 
   // Adaptive Simulation Performance Architecture (Event-Driven Scheduler, Spatial Index, Shared Cache, 3 Detail Tiers)
   public scheduler: EventDrivenScheduler;
@@ -253,9 +281,13 @@ export class SimulationEngine {
   public dayCount = 1;
   /** 0..24 hour clock */
   public timeOfDay = 8.5;
-  /** Exact continuous simulated hours elapsed since world genesis (168h = 1 week = 300s at 1x) */
+  /** Monotonic exact integer simulated minutes elapsed since genesis (+72 per 20Hz tick; zero drift) */
+  public canonicalSimMinutes = 0;
+  /** Exact continuous simulated hours elapsed since world genesis (derived from canonicalSimMinutes / 60) */
   public elapsedSimHours = 0;
-  /** Authoritative count of fully completed simulated weeks */
+  /** Authoritative count of fully completed 10-simulated-month Wish & Prayer Council cycles */
+  public completedWishCycles = 0;
+  /** Authoritative count of fully completed simulated 7-day weeks */
   public completedWeeks = 0;
   public simSpeed: SimSpeed = 1;
   public paused = false;
@@ -269,7 +301,7 @@ export class SimulationEngine {
   private lastTpsMeasureMs = performance.now();
   public currentTps = 20;
   public achievedSpeed = 1;
-  public simDaysPerMin = 1.4;
+  public simDaysPerMin = 60;
   public populationHistory: PopulationHistoryPoint[] = [];
   private lastCarryingCapacity: CarryingCapacityBreakdown = {
     total: 48,
@@ -313,6 +345,7 @@ export class SimulationEngine {
     this.modularConstruction = new ModularConstructionSystem();
     this.transportation = new TransportationSystem();
     this.energyIndustry = new EnergyAndIndustrySystem();
+    this.waterEngineering = new WaterEngineeringSystem();
     this.scheduler = new EventDrivenScheduler();
     this.spatialIndex = new HierarchicalSpatialIndex();
     this.cache = new SharedSimulationCache();
@@ -335,6 +368,22 @@ export class SimulationEngine {
     return dayToYear(this.dayCount);
   }
 
+  public getMonth(): number {
+    return dayToMonth(this.dayCount);
+  }
+
+  public getMonthName(): string {
+    return dayToMonthName(this.dayCount);
+  }
+
+  public getDayOfMonth(): number {
+    return dayToDayOfMonth(this.dayCount);
+  }
+
+  public getFormattedCanonicalDate(): string {
+    return formatCanonicalDate(this.dayCount);
+  }
+
   public getWeekNumber(): number {
     return Math.max(1, dayToWeek(this.dayCount));
   }
@@ -343,16 +392,24 @@ export class SimulationEngine {
     return dayToSeason(this.dayCount);
   }
 
+  public getWishCycleProgress01(): number {
+    const mod = this.canonicalSimMinutes % WISH_CYCLE_SIM_MINUTES;
+    return Math.max(0, Math.min(1, mod / WISH_CYCLE_SIM_MINUTES));
+  }
+
   public getWeekProgress01(): number {
-    const mod = this.elapsedSimHours % HOURS_PER_WEEK;
-    return Math.max(0, Math.min(1, mod / HOURS_PER_WEEK));
+    return this.getWishCycleProgress01();
+  }
+
+  public getRealSecondsUntilNextWishCycle(): number {
+    const remSimMin = WISH_CYCLE_SIM_MINUTES - (this.canonicalSimMinutes % WISH_CYCLE_SIM_MINUTES);
+    const simSecRemaining = remSimMin / (SIM_MINUTES_PER_TICK / FIXED_TIMESTEP);
+    const speed = this.paused || this.simSpeed <= 0 ? 1 : this.simSpeed;
+    return Math.max(0, Math.ceil(simSecRemaining / speed));
   }
 
   public getRealSecondsUntilNextWeek(): number {
-    const remainingSimHours = HOURS_PER_WEEK - (this.elapsedSimHours % HOURS_PER_WEEK);
-    const simSecRemaining = remainingSimHours / (HOURS_PER_WEEK / REAL_SECONDS_PER_WEEK_AT_1X);
-    const speed = this.paused || this.simSpeed <= 0 ? 1 : this.simSpeed;
-    return Math.max(0, Math.ceil(simSecRemaining / speed));
+    return this.getRealSecondsUntilNextWishCycle();
   }
 
   private initializeFreshWorld(): void {
@@ -386,11 +443,14 @@ export class SimulationEngine {
     this.modularConstruction = new ModularConstructionSystem();
     this.transportation = new TransportationSystem();
     this.energyIndustry = new EnergyAndIndustrySystem();
+    this.waterEngineering = new WaterEngineeringSystem();
     this.scheduler = new EventDrivenScheduler();
     this.spatialIndex = new HierarchicalSpatialIndex();
     this.cache = new SharedSimulationCache();
     this.simTierCounts = { nearby: 0, regional: 0, distant: 0, transitionsTotal: 0 };
+    this.canonicalSimMinutes = 0;
     this.elapsedSimHours = 0;
+    this.completedWishCycles = 0;
     this.completedWeeks = 0;
 
     // Create 24 original inhabitants (4 per clan: 2F + 2M, all age 18, unpartnered) across 6 isolated founding clans
@@ -467,13 +527,13 @@ export class SimulationEngine {
     this.shelter.name = `${foundingClans[0].name} Hearth Shelter`;
     this.housing.adoptStarterShelter(this.shelter);
 
-    // Universal Founding Shelter Instinct: every founding household (all 6 clans) immediately
-    // assesses a viable local site on Day 1 and commissions a biome-adapted physical home blueprint.
-    for (let i = 0; i < this.society.households.length; i++) {
-      const hh = this.society.households[i];
-      const reg = regions[i] ?? regions[0];
+    // Universal Founding Shelter Instinct: every founding clan (all 6 clans) immediately
+    // assesses a viable local site on Day 1 in its own region and commissions a biome-adapted physical home blueprint.
+    for (let i = 0; i < foundingClans.length; i++) {
       const clan = foundingClans[i];
-      if (!reg) continue;
+      const reg = regions[i] ?? regions[0];
+      const hh = this.society.households.find((h) => h.clanId === clan.id);
+      if (!reg || !hh) continue;
       this.housing.commissionProperty({
         type: 'cottage',
         name: `${hh.name} Homestead`,
@@ -544,7 +604,9 @@ export class SimulationEngine {
     this.tick = 0;
     this.dayCount = 1;
     this.timeOfDay = 8.5;
+    this.canonicalSimMinutes = 0;
     this.elapsedSimHours = 0;
+    this.completedWishCycles = 0;
     this.completedWeeks = 0;
     this.accumulator = 0;
     this.macroAccumDays = 0;
@@ -672,25 +734,31 @@ export class SimulationEngine {
   private stepFixed(dt: number): void {
     this.tick++;
 
-    // Advance exact authoritative clock: 1 week (168h) = 300 sim-sec (5 real min at 1x)
-    const dtHours = (HOURS_PER_WEEK / REAL_SECONDS_PER_WEEK_AT_1X) * dt; // 0.56 sim-hours/sec
-    const dtDays = dtHours / HOURS_PER_DAY;
-    this.elapsedSimHours += dtHours;
-    this.timeOfDay += dtHours;
-    while (this.timeOfDay >= 24) {
-      this.timeOfDay -= 24;
+    // Advance exact monotonic integer simulation clock:
+    // +72 sim min per 20Hz tick = 1,440 sim min/sec = 1.0 sim day/sec = exact 10 sim years/real hour at 1x
+    this.canonicalSimMinutes += SIM_MINUTES_PER_TICK;
+    const dtHours = SIM_MINUTES_PER_TICK / MINUTES_PER_HOUR; // exact 1.2 sim hours/tick
+    const dtDays = SIM_MINUTES_PER_TICK / MINUTES_PER_DAY; // exact 0.05 sim days/tick
+    this.elapsedSimHours = this.canonicalSimMinutes / MINUTES_PER_HOUR;
+    const totalFromDay1Minutes = 510 + this.canonicalSimMinutes; // starts at 08:30 on Day 1
+    const nextDayCount = Math.floor(totalFromDay1Minutes / MINUTES_PER_DAY) + 1;
+    this.timeOfDay = (totalFromDay1Minutes % MINUTES_PER_DAY) / MINUTES_PER_HOUR;
+    while (this.dayCount < nextDayCount) {
       this.dayCount += 1;
-      this.recordPopulationSnapshot();
+      if (this.dayCount % DAYS_PER_MONTH === 1 || this.dayCount <= 10) {
+        this.recordPopulationSnapshot();
+      }
     }
+    this.completedWeeks = Math.floor(this.canonicalSimMinutes / (DAYS_PER_WEEK * MINUTES_PER_DAY));
 
-    // Authoritative weekly completion trigger for Six-Clan Weekly Wish Council (never skipped or duplicated)
-    const nowCompletedWeeks = Math.floor((this.elapsedSimHours + 1e-9) / HOURS_PER_WEEK);
-    if (nowCompletedWeeks > this.completedWeeks) {
-      this.completedWeeks = nowCompletedWeeks;
-      while (this.wishes.lastGeneratedWeek < this.completedWeeks) {
-        const nextWeek = this.wishes.lastGeneratedWeek + 1;
+    // Authoritative 10-simulated-month (= 300 sim days = 5 real min at 1x, 1 real min at 5x) Wish & Prayer Cycle
+    const nowCompletedCycles = Math.floor(this.canonicalSimMinutes / WISH_CYCLE_SIM_MINUTES);
+    if (nowCompletedCycles > this.completedWishCycles) {
+      this.completedWishCycles = nowCompletedCycles;
+      while (this.wishes.lastGeneratedWeek < this.completedWishCycles) {
+        const nextCycle = this.wishes.lastGeneratedWeek + 1;
         this.wishes.generateWeeklyCouncil({
-          week: nextWeek,
+          week: nextCycle,
           dayCount: this.dayCount,
           tick: this.tick,
           season: this.getSeason(),
@@ -919,6 +987,18 @@ export class SimulationEngine {
           this.society,
           this.inhabitants
         );
+        // Mortality-gated intergenerational knowledge preservation / loss check
+        const hasClanArchive = this.energyIndustry.commNodes.some(
+          (c) => c.clanId === deceased.clanId && c.kind === 'writing_archive' && c.condition >= 25
+        );
+        this.knowledge.handleAgentDeathKnowledgeCheck({
+          deceased,
+          livingInhabitants: this.inhabitants,
+          hasClanArchive,
+          day: this.dayCount,
+          tick: this.tick,
+          history: this.history,
+        });
       },
     });
 
@@ -956,7 +1036,20 @@ export class SimulationEngine {
       history: this.history,
     });
 
-    // 6. Cultivated Agriculture, Crop Growth, Climate Failures & Food Perishability/Spoilage
+    // 5b. Water Engineering, Wells, Conduits, Sanitation & Hydraulic Dams/Hydroelectricity
+    this.waterEngineering.stepWaterSystems({
+      dtDays,
+      dayCount: this.dayCount,
+      tick: this.tick,
+      clans: this.society.clans,
+      inhabitants: this.inhabitants,
+      stockpiles: this.stockpiles,
+      knowledge: this.knowledge,
+      poweredClanIds: this.energyIndustry.poweredClans,
+      history: this.history,
+    });
+
+    // 6. Cultivated Agriculture, Greenhouses, Crop Growth, Irrigation Coupling & Food Perishability/Spoilage
     this.agriculture.stepAgricultureAndSpoilage({
       dtDays,
       dayCount: this.dayCount,
@@ -966,6 +1059,7 @@ export class SimulationEngine {
       stockpiles: this.stockpiles,
       inhabitants: this.inhabitants,
       knowledge: this.knowledge,
+      waterSupplyBonusByClan: this.waterEngineering.getClanIrrigationBonuses(),
       history: this.history,
     });
 
@@ -983,7 +1077,7 @@ export class SimulationEngine {
     });
 
     // 8. Fire, Controlled Hearths, Fuel Burn, Natural Wildfires & Thermal Comfort
-    const dtSimSec = dtDays * HOURS_PER_DAY / (HOURS_PER_WEEK / REAL_SECONDS_PER_WEEK_AT_1X);
+    const dtSimSec = dtDays / SIM_DAYS_PER_REAL_SECOND_AT_1X;
     this.fire.stepFire({
       dtSimSec,
       dayCount: this.dayCount,
@@ -1029,12 +1123,55 @@ export class SimulationEngine {
       }
     }
 
-    // Advance conserved physical energy nodes & communication infrastructure
+    // Advance conserved physical energy nodes, hydro coupling, industrial fuels, power grid & machines
     const sunAngle = Math.max(0, Math.sin(((this.timeOfDay - 6) / 12) * Math.PI));
+    const hydroBonusKwByClan = new Map<string, number>();
+    for (let i = 0; i < this.society.clans.length; i++) {
+      const cid = this.society.clans[i].id;
+      const hkw = this.waterEngineering.getTotalHydroOutputKw(cid);
+      if (hkw > 0) hydroBonusKwByClan.set(cid, hkw);
+    }
+    const clanFuelInventories = new Map<string, Inventory>();
+    for (let i = 0; i < this.stockpiles.length; i++) {
+      const sp = this.stockpiles[i];
+      if (sp.clanId && !clanFuelInventories.has(sp.clanId)) {
+        clanFuelInventories.set(sp.clanId, sp.inventory);
+      }
+    }
     this.energyIndustry.stepEnergy({
       dtDays,
       sunlightFactor: sunAngle,
       windFactor: this.getSeason() === 'Autumn' || this.getSeason() === 'Winter' ? 0.65 : 0.45,
+      hydroBonusKwByClan,
+      clanFuelInventories,
+    });
+    this.energyIndustry.stepMachines({
+      clanInventories: clanFuelInventories,
+      dtDays,
+    });
+
+    // Advance negotiated Shared Towns & conserved inter-clan public works
+    this.society.stepSharedTowns({
+      day: this.dayCount,
+      tick: this.tick,
+      inhabitants: this.inhabitants,
+      getGroundY: (x, z) => this.cache.getSafeGroundY(this.world, x, z),
+      consumeClanMaterials: (clanId, maxUnits) => {
+        const sp = this.stockpiles.find((s) => s.clanId === clanId);
+        if (!sp || maxUnits <= 0) return 0;
+        let consumed = 0;
+        const candidates = [MaterialId.TIMBER_PLANK, MaterialId.WOOD, MaterialId.STONE_BRICK, MaterialId.RAW_STONE];
+        for (const mat of candidates) {
+          if (consumed >= maxUnits) break;
+          const avail = getItemCount(sp.inventory, mat);
+          if (avail > 2) {
+            const take = Math.min(maxUnits - consumed, avail - 2);
+            consumed += removeItemFromInventory(sp.inventory, mat, take);
+          }
+        }
+        return consumed;
+      },
+      history: this.history,
     });
 
     this.culture.updateCultures({
@@ -1666,11 +1803,19 @@ export class SimulationEngine {
 
     return {
       year: this.getYear(),
+      month: this.getMonth(),
+      monthName: this.getMonthName(),
+      dayOfMonth: this.getDayOfMonth(),
+      formattedDate: this.getFormattedCanonicalDate(),
       week: this.getWeekNumber(),
       completedWeeks: this.completedWeeks,
+      completedWishCycles: this.completedWishCycles,
       season: this.getSeason(),
       dayCount: this.dayCount,
       daysPerYear: DAYS_PER_YEAR,
+      monthsPerYear: MONTHS_PER_YEAR,
+      daysPerMonth: DAYS_PER_MONTH,
+      wishCycleMonths: WISH_CYCLE_MONTHS,
       currencySymbol: CURRENCY_SYMBOL,
       livingCount: living.length,
       deceasedCount: deceased.length,
@@ -1740,6 +1885,41 @@ export class SimulationEngine {
       transportInfrastructure: this.transportation.infrastructure,
       energyIndustry: this.energyIndustry.getSummary(),
       civicProjects: this.energyIndustry.civicProjects,
+      machines: this.energyIndustry.machines,
+      powerLinks: this.energyIndustry.powerLinks,
+      waterEngineering: this.waterEngineering.getSummary(),
+      waterMetricsByClan: this.society.clans.map((c) => this.waterEngineering.getClanWaterMetrics(c.id)),
+      sharedTowns: this.society.sharedTowns,
+      sharedTownProposals: this.society.sharedTownProposals,
+      interClanAgreements: this.society.interClanAgreements,
+      survivalReport: this.society.evaluateCivilizationSurvival({
+        day: this.dayCount,
+        inhabitants: this.inhabitants,
+        getHouseholdHousingScore: (hhId) => {
+          const s = this.housing.getHouseholdHousingStatus(hhId, this.inhabitants);
+          return { hasHome: s.hasHome, spareCapacity: s.spareCapacity };
+        },
+        getClanFoodSupply: (clanId) => {
+          const sp = this.stockpiles.find((s) => s.clanId === clanId);
+          return sp ? getTotalEdibleCount(sp.inventory) : 0;
+        },
+        getClanWaterMetrics: (clanId) => this.waterEngineering.getClanWaterMetrics(clanId),
+        getClanFarmHealth: (clanId) => {
+          const plots = this.agriculture.plots.filter((p) => p.clanId === clanId);
+          const avgHealth =
+            plots.length > 0
+              ? plots.reduce((s, p) => s + (p.stage === 'withered' ? 0.1 : (p.soilFertility + p.moisture) * 0.5), 0) / plots.length
+              : 0.45;
+          const livestockCount = this.fauna.animals.filter((a) => a.alive && a.domesticated && a.clanId === clanId).length;
+          return { farmHealthScore: avgHealth, livestockCount };
+        },
+        getClanConstructionSafety: () => this.modularConstruction.getSummary().avgCondition / 100,
+      }),
+      unifiedInventionRegistry: this.knowledge.getUnifiedInventionRegistry({
+        machines: this.energyIndustry.machines,
+        vehicles: this.transportation.vehicles,
+        greenhouses: this.agriculture.greenhouses,
+      }),
       clanIntelligence: this.society.clans.map((clan) => {
         const sp = this.stockpiles.find((s) => s.clanId === clan.id) ?? null;
         return {
@@ -1799,7 +1979,9 @@ export class SimulationEngine {
       dayCount: this.dayCount,
       timeOfDay: this.timeOfDay,
       simSpeed: this.simSpeed,
+      canonicalSimMinutes: this.canonicalSimMinutes,
       elapsedSimHours: this.elapsedSimHours,
+      completedWishCycles: this.completedWishCycles,
       completedWeeks: this.completedWeeks,
       timeDebtSec: this.accumulator,
       chunkModifications: this.world.exportModifications(),
@@ -1830,6 +2012,7 @@ export class SimulationEngine {
       modularConstruction: this.modularConstruction.exportState(),
       transportation: this.transportation.exportState(),
       energyIndustry: this.energyIndustry.exportState(),
+      waterEngineering: this.waterEngineering.exportState(),
       scheduler: this.scheduler.exportState(),
       timeFlow: {
         wallClockDelaySec: this.perf.wallClockDelaySec,
@@ -1872,14 +2055,21 @@ export class SimulationEngine {
     this.tick = data.tick;
     this.dayCount = data.dayCount;
     this.timeOfDay = data.timeOfDay;
-    this.elapsedSimHours =
-      typeof data.elapsedSimHours === 'number'
-        ? data.elapsedSimHours
-        : Math.max(0, (data.dayCount - 1) * 24 + Math.max(0, data.timeOfDay - 8.5));
+    this.canonicalSimMinutes =
+      typeof data.canonicalSimMinutes === 'number' && Number.isFinite(data.canonicalSimMinutes)
+        ? Math.max(0, Math.round(data.canonicalSimMinutes))
+        : typeof data.elapsedSimHours === 'number' && Number.isFinite(data.elapsedSimHours)
+        ? Math.max(0, Math.round(data.elapsedSimHours * 60))
+        : Math.max(0, Math.round(((data.dayCount - 1) * 24 + Math.max(0, data.timeOfDay - 8.5)) * 60));
+    this.elapsedSimHours = this.canonicalSimMinutes / MINUTES_PER_HOUR;
+    this.completedWishCycles =
+      typeof data.completedWishCycles === 'number' && Number.isFinite(data.completedWishCycles)
+        ? Math.max(0, Math.floor(data.completedWishCycles))
+        : Math.floor(this.canonicalSimMinutes / WISH_CYCLE_SIM_MINUTES);
     this.completedWeeks =
       typeof data.completedWeeks === 'number'
         ? data.completedWeeks
-        : Math.floor((this.elapsedSimHours + 1e-9) / HOURS_PER_WEEK);
+        : Math.floor(this.canonicalSimMinutes / (DAYS_PER_WEEK * MINUTES_PER_DAY));
     const roundedSpeed = Math.max(1, Math.min(5, Math.round(Number(data.simSpeed ?? 1)))) as SimSpeed;
     this.simSpeed = (SIM_SPEED_OPTIONS.includes(roundedSpeed) ? roundedSpeed : 1) as SimSpeed;
     this.paused = false;
@@ -1961,9 +2151,9 @@ export class SimulationEngine {
 
     this.wishes = new WishCouncilSystem();
     this.wishes.importState(data.wishes);
-    // Align lastGeneratedWeek on legacy saves so loading an old save never spams duplicate past weeks
-    if (!data.wishes && this.completedWeeks > 0) {
-      this.wishes.lastGeneratedWeek = this.completedWeeks;
+    // Align lastGeneratedWeek on legacy saves so loading an old save never spams duplicate past cycles
+    if (!data.wishes && this.completedWishCycles > 0) {
+      this.wishes.lastGeneratedWeek = this.completedWishCycles;
     }
 
     this.knowledge = new KnowledgeSystem(data.worldSeed);
@@ -2013,6 +2203,8 @@ export class SimulationEngine {
     this.transportation.importState(data.transportation);
     this.energyIndustry = new EnergyAndIndustrySystem();
     this.energyIndustry.importState(data.energyIndustry);
+    this.waterEngineering = new WaterEngineeringSystem();
+    this.waterEngineering.importState(data.waterEngineering);
 
     // Restore deterministic scheduler and rebuild transient spatial index & caches cleanly on load
     this.scheduler = new EventDrivenScheduler();
@@ -2419,17 +2611,18 @@ export class SimulationEngine {
         : `usesBridge=${usesBridge}, recoveredOk=${recoveredOk}`,
     });
 
-    // 16. Exact 1x–5x Authoritative Clock & Dynamic Carrying Capacity
+    // 16. Exact 1x–5x Authoritative Clock (10–50 sim yr/hr) & Dynamic Carrying Capacity
     const cap = this.computeCurrentCarryingCapacity();
     const speedOptsExact =
       SIM_SPEED_OPTIONS.length === 5 &&
       SIM_SPEED_OPTIONS.every((v, i) => v === i + 1) &&
-      REAL_SECONDS_PER_WEEK_AT_1X === 300;
+      SIM_YEARS_PER_REAL_HOUR_AT_1X === 10 &&
+      WISH_CYCLE_REAL_SECONDS_AT_1X === 300;
     const capOk = cap.total >= 18 && cap.total <= cap.hardCeiling && speedOptsExact;
     results.push({
       name: 'Dynamic Carrying Capacity & Exact 1×–5× Clock',
       passed: capOk,
-      detail: `Capacity ${cap.total}/${cap.hardCeiling}; speeds [${SIM_SPEED_OPTIONS.join(', ')}]×; 1 wk = ${REAL_SECONDS_PER_WEEK_AT_1X}s at 1×`,
+      detail: `Capacity ${cap.total}/${cap.hardCeiling}; speeds [${SIM_SPEED_OPTIONS.join(', ')}]× (${SIM_YEARS_PER_REAL_HOUR_AT_1X}–${SIM_YEARS_PER_REAL_HOUR_AT_1X * 5} yr/hr); Wish cycle = ${WISH_CYCLE_MONTHS} sim mo (${WISH_CYCLE_REAL_SECONDS_AT_1X}s at 1×)`,
     });
 
     // --- PLANETARY FOUNDATION UPGRADE CHECKS (17..20) ---
@@ -2642,12 +2835,12 @@ export class SimulationEngine {
       detail: `Wild fauna=${faunaSummary.totalWild}, livestock=${faunaSummary.totalLivestock}, hearths=${this.fire.hearths.length}`,
     });
 
-    // 27. Save Schema v9 & Wish Council Readiness
+    // 27. Save Schema v10 & Wish Council Readiness
     const wishSummary = this.wishes.getSummary();
     results.push({
-      name: 'Save Schema v9 & Six-Clan Weekly Wish Council Ready',
-      passed: SAVE_SCHEMA_VERSION === 9 && this.society.clans.length === 6,
-      detail: `Schema v${SAVE_SCHEMA_VERSION}, ${this.society.clans.length} clans, ${wishSummary.totalCouncils} weekly council(s) logged`,
+      name: 'Save Schema v10 & Six-Clan 10-Month Wish Council Ready',
+      passed: SAVE_SCHEMA_VERSION === 10 && this.society.clans.length === 6,
+      detail: `Schema v${SAVE_SCHEMA_VERSION}, ${this.society.clans.length} clans, ${wishSummary.totalCouncils} council(s) logged`,
     });
 
     // --- MASTER ENGINEERING CHECKS (28..30) ---

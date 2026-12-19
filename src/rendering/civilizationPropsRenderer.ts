@@ -1,0 +1,400 @@
+/**
+ * 3D In-World Civilization Props Renderer.
+ *
+ * Grounded strictly on real terrain elevation (`getSurfaceY`), rendering visible 3D
+ * representations of real simulated systems (never decorative props without state):
+ *  - Glazed Greenhouses (structural frame + translucent glass panels)
+ *  - Water Infrastructure (stone wells with canopies, elevated water towers, dams/reservoirs)
+ *  - Power Generators & Electric Lamps (windmills, solar arrays, lamps glowing ONLY when powered)
+ *  - Operating Machines (mills, sawmills, refineries)
+ *  - Vehicles (land carts/wagons/trucks/trains, water rafts/ships, air craft at live positions)
+ *  - Negotiated Shared Towns (plaza pavilions & multi-clan market canopies)
+ */
+
+import * as THREE from 'three';
+import type { SimulationEngine } from '../simulation/engine';
+
+export class CivilizationPropsRenderer {
+  public readonly group = new THREE.Group();
+
+  // Shared geometries & materials (disposed cleanly on teardown)
+  private geometries: THREE.BufferGeometry[] = [];
+  private materials: THREE.Material[] = [];
+
+  private ghFrameInst: THREE.InstancedMesh;
+  private ghGlassInst: THREE.InstancedMesh;
+  private wellBaseInst: THREE.InstancedMesh;
+  private wellRoofInst: THREE.InstancedMesh;
+  private waterTowerInst: THREE.InstancedMesh;
+  private damWallInst: THREE.InstancedMesh;
+  private generatorInst: THREE.InstancedMesh;
+  private machineInst: THREE.InstancedMesh;
+  private lampPostInst: THREE.InstancedMesh;
+  private lampBulbLitInst: THREE.InstancedMesh;
+  private lampBulbDarkInst: THREE.InstancedMesh;
+  private vehicleInst: THREE.InstancedMesh;
+  private sharedTownPlazaInst: THREE.InstancedMesh;
+  private sharedTownCanopyInst: THREE.InstancedMesh;
+
+  private readonly dummy = new THREE.Object3D();
+  private readonly color = new THREE.Color();
+  private lastSyncAtMs = 0;
+
+  constructor() {
+    this.group.name = 'CivilizationPropsGroup';
+
+    const makeBox = (w: number, h: number, d: number) => {
+      const g = new THREE.BoxGeometry(w, h, d);
+      this.geometries.push(g);
+      return g;
+    };
+    const makeCyl = (rt: number, rb: number, h: number, seg = 10) => {
+      const g = new THREE.CylinderGeometry(rt, rb, h, seg);
+      this.geometries.push(g);
+      return g;
+    };
+    const makeCone = (r: number, h: number, seg = 6) => {
+      const g = new THREE.ConeGeometry(r, h, seg);
+      this.geometries.push(g);
+      return g;
+    };
+    const makeSphere = (r: number) => {
+      const g = new THREE.SphereGeometry(r, 8, 6);
+      this.geometries.push(g);
+      return g;
+    };
+    const trackMat = <T extends THREE.Material>(m: T): T => {
+      this.materials.push(m);
+      return m;
+    };
+
+    const makeInst = (geo: THREE.BufferGeometry, mat: THREE.Material, cap: number, castShadow = false) => {
+      const mesh = new THREE.InstancedMesh(geo, mat, cap);
+      mesh.count = 0;
+      mesh.castShadow = castShadow;
+      mesh.receiveShadow = true;
+      mesh.frustumCulled = false;
+      this.group.add(mesh);
+      return mesh;
+    };
+
+    // 1. Greenhouses (timber/steel frame + translucent glass panels)
+    this.ghFrameInst = makeInst(
+      makeBox(4.8, 0.25, 6.2),
+      trackMat(new THREE.MeshStandardMaterial({ color: 0x6b4f35, roughness: 0.78 })),
+      32
+    );
+    this.ghGlassInst = makeInst(
+      makeBox(4.5, 2.3, 5.9),
+      trackMat(
+        new THREE.MeshStandardMaterial({
+          color: 0xaee6f0,
+          transparent: true,
+          opacity: 0.44,
+          roughness: 0.14,
+          metalness: 0.12,
+        })
+      ),
+      32
+    );
+
+    // 2. Water Engineering: Wells, Water Towers, Dams
+    this.wellBaseInst = makeInst(
+      makeCyl(0.85, 0.95, 1.0, 10),
+      trackMat(new THREE.MeshStandardMaterial({ color: 0x8b8e93, roughness: 0.9 })),
+      48,
+      true
+    );
+    this.wellRoofInst = makeInst(
+      makeCone(1.15, 0.85, 4),
+      trackMat(new THREE.MeshStandardMaterial({ color: 0x7a4f31, roughness: 0.82 })),
+      48
+    );
+    this.waterTowerInst = makeInst(
+      makeCyl(1.4, 1.35, 3.8, 12),
+      trackMat(new THREE.MeshStandardMaterial({ color: 0x5c7285, roughness: 0.65, metalness: 0.25 })),
+      32,
+      true
+    );
+    this.damWallInst = makeInst(
+      makeBox(8.5, 3.2, 2.2),
+      trackMat(new THREE.MeshStandardMaterial({ color: 0x767c82, roughness: 0.88 })),
+      24,
+      true
+    );
+
+    // 3. Generators & Machines
+    this.generatorInst = makeInst(
+      makeBox(2.2, 3.6, 2.2),
+      trackMat(new THREE.MeshStandardMaterial({ color: 0xd8dee6, roughness: 0.55, metalness: 0.3 })),
+      48,
+      true
+    );
+    this.machineInst = makeInst(
+      makeBox(2.0, 1.6, 2.4),
+      trackMat(new THREE.MeshStandardMaterial({ color: 0x9b6b43, roughness: 0.72, metalness: 0.25 })),
+      64,
+      true
+    );
+
+    // 4. Electric Lamps (lit emissive vs unlit dark)
+    this.lampPostInst = makeInst(
+      makeCyl(0.08, 0.12, 3.2, 6),
+      trackMat(new THREE.MeshStandardMaterial({ color: 0x2d333b, roughness: 0.5, metalness: 0.65 })),
+      64
+    );
+    this.lampBulbLitInst = makeInst(
+      makeSphere(0.28),
+      trackMat(
+        new THREE.MeshStandardMaterial({
+          color: 0xfff3c4,
+          emissive: 0xffc857,
+          emissiveIntensity: 2.2,
+          roughness: 0.2,
+        })
+      ),
+      64
+    );
+    this.lampBulbDarkInst = makeInst(
+      makeSphere(0.24),
+      trackMat(new THREE.MeshStandardMaterial({ color: 0x586069, roughness: 0.6 })),
+      64
+    );
+
+    // 5. Vehicles
+    this.vehicleInst = makeInst(
+      makeBox(1.8, 1.1, 3.0),
+      trackMat(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6, metalness: 0.2 })),
+      64,
+      true
+    );
+
+    // 6. Negotiated Shared Towns (Central Plaza + Market Canopy)
+    this.sharedTownPlazaInst = makeInst(
+      makeCyl(4.6, 5.0, 0.4, 8),
+      trackMat(new THREE.MeshStandardMaterial({ color: 0xb7aa92, roughness: 0.88 })),
+      16
+    );
+    this.sharedTownCanopyInst = makeInst(
+      makeCone(3.1, 1.9, 6),
+      trackMat(new THREE.MeshStandardMaterial({ color: 0xc96c3e, roughness: 0.72 })),
+      16,
+      true
+    );
+  }
+
+  public sync(engine: SimulationEngine, nowMs: number, animTimeSec: number): void {
+    // Throttle heavy instance matrix rebuilds to ~5Hz while keeping smooth animations
+    if (nowMs - this.lastSyncAtMs < 200) return;
+    this.lastSyncAtMs = nowMs;
+
+    const getY = (x: number, z: number) => engine.world.getSurfaceY(Math.round(x), Math.round(z)) + 1;
+
+    // 1. Greenhouses
+    const ghs = engine.agriculture.greenhouses;
+    let ghCount = 0;
+    for (let i = 0; i < ghs.length && ghCount < 32; i++) {
+      const gh = ghs[i];
+      const gy = getY(gh.x, gh.z);
+      this.dummy.position.set(gh.x, gy + 0.14, gh.z);
+      this.dummy.rotation.set(0, 0, 0);
+      this.dummy.scale.set(1, 1, 1);
+      this.dummy.updateMatrix();
+      this.ghFrameInst.setMatrixAt(ghCount, this.dummy.matrix);
+
+      this.dummy.position.set(gh.x, gy + 1.25, gh.z);
+      this.dummy.updateMatrix();
+      this.ghGlassInst.setMatrixAt(ghCount, this.dummy.matrix);
+      ghCount++;
+    }
+    this.ghFrameInst.count = ghCount;
+    this.ghGlassInst.count = ghCount;
+    this.ghFrameInst.instanceMatrix.needsUpdate = true;
+    this.ghGlassInst.instanceMatrix.needsUpdate = true;
+
+    // 2. Wells
+    const wells = engine.waterEngineering.wells;
+    let wellCount = 0;
+    for (let i = 0; i < wells.length && wellCount < 48; i++) {
+      const w = wells[i];
+      const gy = getY(w.x, w.z);
+      this.dummy.position.set(w.x, gy + 0.5, w.z);
+      this.dummy.rotation.set(0, 0, 0);
+      this.dummy.scale.set(1, 1, 1);
+      this.dummy.updateMatrix();
+      this.wellBaseInst.setMatrixAt(wellCount, this.dummy.matrix);
+
+      this.dummy.position.set(w.x, gy + 1.85, w.z);
+      this.dummy.rotation.set(0, Math.PI * 0.25, 0);
+      this.dummy.updateMatrix();
+      this.wellRoofInst.setMatrixAt(wellCount, this.dummy.matrix);
+      wellCount++;
+    }
+    this.wellBaseInst.count = wellCount;
+    this.wellRoofInst.count = wellCount;
+    this.wellBaseInst.instanceMatrix.needsUpdate = true;
+    this.wellRoofInst.instanceMatrix.needsUpdate = true;
+
+    // 3. Water Towers / Cisterns
+    let towerCount = 0;
+    for (const c of engine.waterEngineering.conduits) {
+      if (towerCount >= 32) break;
+      const gy = getY(c.x, c.z);
+      const isTall = c.kind === 'water_tower' || c.kind === 'stone_aqueduct';
+      this.dummy.position.set(c.x, gy + (isTall ? 1.9 : 0.6), c.z);
+      this.dummy.rotation.set(0, 0, 0);
+      this.dummy.scale.set(isTall ? 1.0 : 0.8, isTall ? 1.0 : 0.35, isTall ? 1.0 : 0.8);
+      this.dummy.updateMatrix();
+      this.waterTowerInst.setMatrixAt(towerCount, this.dummy.matrix);
+      towerCount++;
+    }
+    this.waterTowerInst.count = towerCount;
+    this.waterTowerInst.instanceMatrix.needsUpdate = true;
+
+    // 4. Dams & Hydraulic Structures
+    let damCount = 0;
+    for (const h of engine.waterEngineering.hydraulics) {
+      if (damCount >= 24) break;
+      const gy = getY(h.x, h.z);
+      this.dummy.position.set(h.x, gy + 1.4, h.z);
+      this.dummy.rotation.set(0, 0, 0);
+      this.dummy.scale.set(h.kind === 'dam' ? 1.2 : 0.75, h.kind === 'dam' ? 1.1 : 0.55, 1);
+      this.dummy.updateMatrix();
+      this.damWallInst.setMatrixAt(damCount, this.dummy.matrix);
+      damCount++;
+    }
+    this.damWallInst.count = damCount;
+    this.damWallInst.instanceMatrix.needsUpdate = true;
+
+    // 5. Energy Generators
+    let genCount = 0;
+    for (const g of engine.energyIndustry.energyNodes) {
+      if (genCount >= 48) break;
+      const gy = getY(g.x, g.z);
+      this.dummy.position.set(g.x, gy + 1.8, g.z);
+      this.dummy.rotation.set(0, g.kind === 'windmill' ? animTimeSec * 0.4 : 0, 0);
+      this.dummy.scale.set(
+        g.kind === 'solar_array' ? 1.6 : 1.0,
+        g.kind === 'solar_array' ? 0.35 : 1.0,
+        g.kind === 'solar_array' ? 1.4 : 1.0
+      );
+      this.dummy.updateMatrix();
+      this.generatorInst.setMatrixAt(genCount, this.dummy.matrix);
+      this.color.setHex(
+        g.kind === 'solar_array'
+          ? 0x1e3a5f
+          : g.kind === 'coal_generator' || g.kind === 'steam_boiler'
+          ? 0x5c534c
+          : 0xd8dee6
+      );
+      this.generatorInst.setColorAt(genCount, this.color);
+      genCount++;
+    }
+    this.generatorInst.count = genCount;
+    this.generatorInst.instanceMatrix.needsUpdate = true;
+    if (this.generatorInst.instanceColor) this.generatorInst.instanceColor.needsUpdate = true;
+
+    // 6. Machines & Electric Lamps (lit ONLY when powered && !blackout!)
+    let machCount = 0;
+    let postCount = 0;
+    let litCount = 0;
+    let darkCount = 0;
+    for (const m of engine.energyIndustry.machines) {
+      const gy = getY(m.x, m.z);
+      if (m.kind === 'electric_lamp') {
+        if (postCount < 64) {
+          this.dummy.position.set(m.x, gy + 1.6, m.z);
+          this.dummy.rotation.set(0, 0, 0);
+          this.dummy.scale.set(1, 1, 1);
+          this.dummy.updateMatrix();
+          this.lampPostInst.setMatrixAt(postCount++, this.dummy.matrix);
+        }
+        this.dummy.position.set(m.x, gy + 3.3, m.z);
+        this.dummy.rotation.set(0, 0, 0);
+        this.dummy.scale.set(1, 1, 1);
+        this.dummy.updateMatrix();
+        if (m.lit && litCount < 64) {
+          this.lampBulbLitInst.setMatrixAt(litCount++, this.dummy.matrix);
+        } else if (!m.lit && darkCount < 64) {
+          this.lampBulbDarkInst.setMatrixAt(darkCount++, this.dummy.matrix);
+        }
+      } else if (machCount < 64) {
+        this.dummy.position.set(m.x, gy + 0.85, m.z);
+        this.dummy.rotation.set(0, m.operating ? Math.sin(animTimeSec * 2) * 0.06 : 0, 0);
+        this.dummy.scale.set(1, 1, 1);
+        this.dummy.updateMatrix();
+        this.machineInst.setMatrixAt(machCount++, this.dummy.matrix);
+      }
+    }
+    this.machineInst.count = machCount;
+    this.lampPostInst.count = postCount;
+    this.lampBulbLitInst.count = litCount;
+    this.lampBulbDarkInst.count = darkCount;
+    this.machineInst.instanceMatrix.needsUpdate = true;
+    this.lampPostInst.instanceMatrix.needsUpdate = true;
+    this.lampBulbLitInst.instanceMatrix.needsUpdate = true;
+    this.lampBulbDarkInst.instanceMatrix.needsUpdate = true;
+
+    // 7. Vehicles
+    const dayFloat = engine.dayCount + engine.timeOfDay / 24;
+    const vehicles = engine.transportation.getRenderableVehicles(dayFloat);
+    let vehCount = 0;
+    for (let i = 0; i < vehicles.length && vehCount < 64; i++) {
+      const v = vehicles[i];
+      const gy = getY(v.x, v.z);
+      const liftY = v.domain === 'air' && v.inTransit ? 14 : v.domain === 'water' ? 0.45 : 0.6;
+      this.dummy.position.set(v.x, gy + liftY, v.z);
+      this.dummy.rotation.set(0, v.headingRad, 0);
+      this.dummy.scale.set(
+        v.domain === 'air' ? 2.4 : v.typeId === 'rail_locomotive' ? 1.2 : 1.0,
+        v.typeId === 'rail_locomotive' ? 1.4 : 0.9,
+        v.typeId === 'sailing_ship' || v.typeId === 'steamship' ? 2.2 : 1.0
+      );
+      this.dummy.updateMatrix();
+      this.vehicleInst.setMatrixAt(vehCount, this.dummy.matrix);
+      this.color.setHex(
+        v.domain === 'water'
+          ? 0x7c5434
+          : v.domain === 'air'
+          ? 0xdce4ed
+          : v.typeId === 'rail_locomotive'
+          ? 0x2f3640
+          : 0xa67340
+      );
+      this.vehicleInst.setColorAt(vehCount, this.color);
+      vehCount++;
+    }
+    this.vehicleInst.count = vehCount;
+    this.vehicleInst.instanceMatrix.needsUpdate = true;
+    if (this.vehicleInst.instanceColor) this.vehicleInst.instanceColor.needsUpdate = true;
+
+    // 8. Negotiated Shared Towns
+    let townCount = 0;
+    for (const town of engine.society.sharedTowns) {
+      if (townCount >= 16) break;
+      const gy = getY(town.location.x, town.location.z);
+      this.dummy.position.set(town.location.x, gy + 0.2, town.location.z);
+      this.dummy.rotation.set(0, 0, 0);
+      const scale = town.districtStage === 'joint_civic_hub' ? 1.45 : town.districtStage === 'commercial_district' ? 1.25 : 1.0;
+      this.dummy.scale.set(scale, 1, scale);
+      this.dummy.updateMatrix();
+      this.sharedTownPlazaInst.setMatrixAt(townCount, this.dummy.matrix);
+
+      this.dummy.position.set(town.location.x, gy + 2.6, town.location.z);
+      this.dummy.updateMatrix();
+      this.sharedTownCanopyInst.setMatrixAt(townCount, this.dummy.matrix);
+      townCount++;
+    }
+    this.sharedTownPlazaInst.count = townCount;
+    this.sharedTownCanopyInst.count = townCount;
+    this.sharedTownPlazaInst.instanceMatrix.needsUpdate = true;
+    this.sharedTownCanopyInst.instanceMatrix.needsUpdate = true;
+  }
+
+  public dispose(): void {
+    for (const g of this.geometries) g.dispose();
+    for (const m of this.materials) m.dispose();
+    this.geometries = [];
+    this.materials = [];
+  }
+}

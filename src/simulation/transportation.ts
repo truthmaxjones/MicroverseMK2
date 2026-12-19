@@ -849,6 +849,72 @@ export class TransportationSystem {
     return newlyDelivered;
   }
 
+  /**
+   * Refuels a fuel-burning vehicle from accepted industrial fuels (COAL, COKE, REFINED_FUEL, NATURAL_GAS).
+   */
+  public refuelVehicle(
+    vehicleId: string,
+    fuelMaterialId: MaterialId,
+    units: number
+  ): { refueled: boolean; addedFuelUnits: number; reason: string } {
+    const veh = this.vehicles.find((v) => v.id === vehicleId);
+    if (!veh) return { refueled: false, addedFuelUnits: 0, reason: 'Vehicle not found.' };
+    if (veh.maxFuelUnits <= 0) return { refueled: false, addedFuelUnits: 0, reason: 'Vehicle does not consume fuel.' };
+    const accepted =
+      fuelMaterialId === MaterialId.COAL ||
+      fuelMaterialId === MaterialId.COKE ||
+      fuelMaterialId === MaterialId.REFINED_FUEL ||
+      fuelMaterialId === MaterialId.NATURAL_GAS;
+    if (!accepted) {
+      return { refueled: false, addedFuelUnits: 0, reason: 'Material is not a valid vehicle fuel.' };
+    }
+    const energyWeight =
+      fuelMaterialId === MaterialId.REFINED_FUEL || fuelMaterialId === MaterialId.NATURAL_GAS
+        ? 1.5
+        : fuelMaterialId === MaterialId.COKE
+        ? 1.25
+        : 1.0;
+    const room = Math.max(0, veh.maxFuelUnits - veh.fuelUnits);
+    const added = Math.min(room, Math.max(0, units) * energyWeight);
+    veh.fuelUnits = Number((veh.fuelUnits + added).toFixed(2));
+    return { refueled: added > 0, addedFuelUnits: Number(added.toFixed(2)), reason: 'Vehicle refueled.' };
+  }
+
+  public maintainVehicle(vehicleId: string, repairUnits: number): { repaired: boolean; newCondition: number } {
+    const veh = this.vehicles.find((v) => v.id === vehicleId);
+    if (!veh || repairUnits <= 0) return { repaired: false, newCondition: veh?.condition ?? 0 };
+    veh.condition = Number(Math.min(100, veh.condition + repairUnits * 25).toFixed(1));
+    return { repaired: true, newCondition: veh.condition };
+  }
+
+  /**
+   * Returns live world positions for 3D rendering of parked and in-transit vehicles.
+   */
+  public getRenderableVehicles(dayFloat: number): Array<{
+    id: string;
+    typeId: VehicleTypeId;
+    domain: TransportDomain;
+    x: number;
+    z: number;
+    headingRad: number;
+    inTransit: boolean;
+  }> {
+    return this.vehicles.map((v) => {
+      if (v.inTransitShipmentId) {
+        const s = this.shipments.find((sh) => sh.id === v.inTransitShipmentId && sh.status === 'in_transit');
+        if (s) {
+          const span = Math.max(0.01, s.etaDay - s.departureDay);
+          const t = Math.max(0, Math.min(1, (dayFloat - s.departureDay) / span));
+          const x = s.origin.x + (s.destination.x - s.origin.x) * t;
+          const z = s.origin.z + (s.destination.z - s.origin.z) * t;
+          const headingRad = Math.atan2(s.destination.x - s.origin.x, s.destination.z - s.origin.z);
+          return { id: v.id, typeId: v.typeId, domain: v.domain, x, z, headingRad, inTransit: true };
+        }
+      }
+      return { id: v.id, typeId: v.typeId, domain: v.domain, x: v.x, z: v.z, headingRad: 0, inTransit: false };
+    });
+  }
+
   public getSummary() {
     const byDomain: Record<TransportDomain, number> = { land: 0, water: 0, air: 0, space: 0 };
     for (const v of this.vehicles) byDomain[v.domain]++;

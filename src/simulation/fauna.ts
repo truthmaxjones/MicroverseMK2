@@ -83,12 +83,12 @@ export const ANIMAL_SPECIES: Record<AnimalSpeciesId, AnimalSpeciesDef> = {
     domesticated: false,
     domesticForm: 'sheep',
     diet: 'herbivore',
-    lifespanDays: 140,
-    maturityDays: 18,
-    gestationDays: 6,
+    lifespanDays: 1800,
+    maturityDays: 210,
+    gestationDays: 90,
     litterMin: 1,
     litterMax: 2,
-    reproCooldownDays: 14,
+    reproCooldownDays: 180,
     meatYield: 5,
     hideYield: 2,
     feedMaterials: [MaterialId.GRAIN, MaterialId.WILD_PLANT],
@@ -99,12 +99,12 @@ export const ANIMAL_SPECIES: Record<AnimalSpeciesId, AnimalSpeciesDef> = {
     name: 'Meadow Rabbit',
     domesticated: false,
     diet: 'herbivore',
-    lifespanDays: 56,
-    maturityDays: 6,
-    gestationDays: 2.5,
+    lifespanDays: 720,
+    maturityDays: 75,
+    gestationDays: 30,
     litterMin: 1,
     litterMax: 3,
-    reproCooldownDays: 7,
+    reproCooldownDays: 80,
     meatYield: 2,
     hideYield: 1,
     feedMaterials: [MaterialId.WILD_PLANT, MaterialId.VEGETABLES],
@@ -116,12 +116,12 @@ export const ANIMAL_SPECIES: Record<AnimalSpeciesId, AnimalSpeciesDef> = {
     domesticated: false,
     diet: 'carnivore',
     preySpecies: ['rabbit', 'wild_fowl'],
-    lifespanDays: 95,
-    maturityDays: 12,
-    gestationDays: 4,
+    lifespanDays: 1200,
+    maturityDays: 150,
+    gestationDays: 50,
     litterMin: 1,
     litterMax: 2,
-    reproCooldownDays: 14,
+    reproCooldownDays: 160,
     meatYield: 2,
     hideYield: 1,
     feedMaterials: [MaterialId.RAW_MEAT],
@@ -133,12 +133,12 @@ export const ANIMAL_SPECIES: Record<AnimalSpeciesId, AnimalSpeciesDef> = {
     domesticated: false,
     diet: 'carnivore',
     preySpecies: ['deer', 'rabbit', 'boar'],
-    lifespanDays: 130,
-    maturityDays: 16,
-    gestationDays: 5,
+    lifespanDays: 1650,
+    maturityDays: 200,
+    gestationDays: 60,
     litterMin: 1,
     litterMax: 2,
-    reproCooldownDays: 18,
+    reproCooldownDays: 220,
     meatYield: 3,
     hideYield: 2,
     feedMaterials: [MaterialId.RAW_MEAT],
@@ -150,12 +150,12 @@ export const ANIMAL_SPECIES: Record<AnimalSpeciesId, AnimalSpeciesDef> = {
     domesticated: false,
     domesticForm: 'chicken',
     diet: 'omnivore',
-    lifespanDays: 64,
-    maturityDays: 7,
-    gestationDays: 2,
+    lifespanDays: 840,
+    maturityDays: 90,
+    gestationDays: 24,
     litterMin: 1,
     litterMax: 3,
-    reproCooldownDays: 8,
+    reproCooldownDays: 95,
     meatYield: 2,
     hideYield: 0,
     feedMaterials: [MaterialId.SEEDS, MaterialId.GRAIN],
@@ -167,12 +167,12 @@ export const ANIMAL_SPECIES: Record<AnimalSpeciesId, AnimalSpeciesDef> = {
     domesticated: false,
     domesticForm: 'pig',
     diet: 'omnivore',
-    lifespanDays: 120,
-    maturityDays: 14,
-    gestationDays: 5,
+    lifespanDays: 1500,
+    maturityDays: 180,
+    gestationDays: 65,
     litterMin: 1,
     litterMax: 2,
-    reproCooldownDays: 14,
+    reproCooldownDays: 175,
     meatYield: 5,
     hideYield: 2,
     feedMaterials: [MaterialId.VEGETABLES, MaterialId.BERRIES, MaterialId.GRAIN],
@@ -183,16 +183,16 @@ export const ANIMAL_SPECIES: Record<AnimalSpeciesId, AnimalSpeciesDef> = {
     name: 'Domestic Chicken',
     domesticated: true,
     diet: 'omnivore',
-    lifespanDays: 84,
-    maturityDays: 7,
-    gestationDays: 2.2,
+    lifespanDays: 1080,
+    maturityDays: 90,
+    gestationDays: 24,
     litterMin: 1,
     litterMax: 2,
-    reproCooldownDays: 9,
+    reproCooldownDays: 110,
     meatYield: 2,
     hideYield: 0,
-    periodicProduct: { materialId: MaterialId.EGGS, intervalDays: 1.5, qty: 2, femalesOnly: true },
-    manureIntervalDays: 3.5,
+    periodicProduct: { materialId: MaterialId.EGGS, intervalDays: 14, qty: 2, femalesOnly: true },
+    manureIntervalDays: 32,
     feedMaterials: [MaterialId.GRAIN, MaterialId.SEEDS, MaterialId.HARVESTED_CROP],
     biomeAffinity: ['all'],
   },
@@ -201,16 +201,16 @@ export const ANIMAL_SPECIES: Record<AnimalSpeciesId, AnimalSpeciesDef> = {
     name: 'Domestic Duck',
     domesticated: true,
     diet: 'omnivore',
-    lifespanDays: 92,
-    maturityDays: 8,
-    gestationDays: 2.5,
+    lifespanDays: 1180,
+    maturityDays: 100,
+    gestationDays: 28,
     litterMin: 1,
     litterMax: 2,
-    reproCooldownDays: 10,
+    reproCooldownDays: 120,
     meatYield: 2,
     hideYield: 0,
-    periodicProduct: { materialId: MaterialId.EGGS, intervalDays: 1.8, qty: 2, femalesOnly: true },
-    manureIntervalDays: 3.5,
+    periodicProduct: { materialId: MaterialId.EGGS, intervalDays: 16, qty: 2, femalesOnly: true },
+    manureIntervalDays: 34,
     feedMaterials: [MaterialId.GRAIN, MaterialId.SEEDS, MaterialId.VEGETABLES],
     biomeAffinity: ['river', 'temperate', 'valley'],
   },
@@ -219,16 +219,16 @@ export const ANIMAL_SPECIES: Record<AnimalSpeciesId, AnimalSpeciesDef> = {
     name: 'Domestic Sheep',
     domesticated: true,
     diet: 'herbivore',
-    lifespanDays: 140,
-    maturityDays: 14,
-    gestationDays: 5.5,
+    lifespanDays: 1800,
+    maturityDays: 180,
+    gestationDays: 70,
     litterMin: 1,
     litterMax: 2,
-    reproCooldownDays: 14,
+    reproCooldownDays: 180,
     meatYield: 4,
     hideYield: 1,
-    periodicProduct: { materialId: MaterialId.WOOL, intervalDays: 4.5, qty: 2 },
-    manureIntervalDays: 3.0,
+    periodicProduct: { materialId: MaterialId.WOOL, intervalDays: 45, qty: 2 },
+    manureIntervalDays: 28,
     feedMaterials: [MaterialId.GRAIN, MaterialId.HARVESTED_CROP, MaterialId.LEAVES],
     biomeAffinity: ['highland', 'temperate', 'meadow', 'valley'],
   },
@@ -237,16 +237,16 @@ export const ANIMAL_SPECIES: Record<AnimalSpeciesId, AnimalSpeciesDef> = {
     name: 'Domestic Goat',
     domesticated: true,
     diet: 'herbivore',
-    lifespanDays: 135,
-    maturityDays: 13,
-    gestationDays: 5.2,
+    lifespanDays: 1750,
+    maturityDays: 165,
+    gestationDays: 68,
     litterMin: 1,
     litterMax: 2,
-    reproCooldownDays: 13,
+    reproCooldownDays: 165,
     meatYield: 4,
     hideYield: 1,
-    periodicProduct: { materialId: MaterialId.MILK, intervalDays: 2.2, qty: 2, femalesOnly: true },
-    manureIntervalDays: 3.0,
+    periodicProduct: { materialId: MaterialId.MILK, intervalDays: 20, qty: 2, femalesOnly: true },
+    manureIntervalDays: 28,
     feedMaterials: [MaterialId.GRAIN, MaterialId.LEAVES, MaterialId.VEGETABLES],
     biomeAffinity: ['highland', 'arid', 'savanna', 'steppe'],
   },
@@ -255,15 +255,15 @@ export const ANIMAL_SPECIES: Record<AnimalSpeciesId, AnimalSpeciesDef> = {
     name: 'Domestic Pig',
     domesticated: true,
     diet: 'omnivore',
-    lifespanDays: 126,
-    maturityDays: 12,
-    gestationDays: 4.5,
+    lifespanDays: 1620,
+    maturityDays: 150,
+    gestationDays: 58,
     litterMin: 1,
     litterMax: 3,
-    reproCooldownDays: 12,
+    reproCooldownDays: 150,
     meatYield: 6,
     hideYield: 2,
-    manureIntervalDays: 2.5,
+    manureIntervalDays: 24,
     feedMaterials: [MaterialId.VEGETABLES, MaterialId.GRAIN, MaterialId.BERRIES, MaterialId.HARVESTED_CROP],
     biomeAffinity: ['forest', 'temperate', 'tropical', 'valley'],
   },
@@ -272,16 +272,16 @@ export const ANIMAL_SPECIES: Record<AnimalSpeciesId, AnimalSpeciesDef> = {
     name: 'Domestic Cattle',
     domesticated: true,
     diet: 'herbivore',
-    lifespanDays: 180,
-    maturityDays: 20,
-    gestationDays: 7.5,
+    lifespanDays: 2400,
+    maturityDays: 240,
+    gestationDays: 95,
     litterMin: 1,
     litterMax: 1,
-    reproCooldownDays: 18,
+    reproCooldownDays: 220,
     meatYield: 9,
     hideYield: 3,
-    periodicProduct: { materialId: MaterialId.MILK, intervalDays: 2.0, qty: 3, femalesOnly: true },
-    manureIntervalDays: 2.0,
+    periodicProduct: { materialId: MaterialId.MILK, intervalDays: 18, qty: 3, femalesOnly: true },
+    manureIntervalDays: 22,
     feedMaterials: [MaterialId.GRAIN, MaterialId.HARVESTED_CROP, MaterialId.LEAVES],
     biomeAffinity: ['meadow', 'temperate', 'valley', 'savanna'],
   },
@@ -718,8 +718,10 @@ export class FaunaSystem {
         continue;
       }
 
-      a.hunger = Math.min(100, a.hunger + dtDays * (a.domesticated ? 18 : 14));
-      a.thirst = Math.min(100, a.thirst + dtDays * 20);
+      // Scale metabolic rates cleanly to the 360-day canonical calendar
+      const metabScale = dtDays * 0.1;
+      a.hunger = Math.min(100, a.hunger + metabScale * (a.domesticated ? 16 : 13));
+      a.thirst = Math.min(100, a.thirst + metabScale * 18);
 
       // Feeding & watering
       if (a.domesticated && a.clanId) {
@@ -743,11 +745,11 @@ export class FaunaSystem {
             a.hunger = Math.max(5, a.hunger - 48);
           } else {
             // Pasture grazing covers partial subsistence when feed stores are low
-            a.hunger = Math.max(25, a.hunger - dtDays * 14);
+            a.hunger = Math.max(25, a.hunger - metabScale * 14);
           }
         }
         // Livestock watered at camp
-        a.thirst = Math.max(8, a.thirst - dtDays * 26);
+        a.thirst = Math.max(8, a.thirst - metabScale * 26);
 
         // Periodic livestock products (eggs, milk, wool) when healthy & fed
         if (
@@ -794,27 +796,27 @@ export class FaunaSystem {
             ? this.animals.filter((p) => p.alive && !p.domesticated && p.regionIndex === a.regionIndex && p.species === prey.species).length
             : 0;
           // Ecological balance: predators only succeed if prey has viable local stock (>2)
-          if (prey && samePreyCount > 2 && this.rand() < 0.35) {
+          if (prey && samePreyCount > 2 && this.rand() < 0.25) {
             prey.alive = false;
             this.stats.deathsPredation++;
             a.hunger = Math.max(5, a.hunger - 60);
           } else {
-            a.hunger = Math.max(30, a.hunger - dtDays * 10);
+            a.hunger = Math.max(30, a.hunger - metabScale * 10);
           }
         } else {
           // Herbivore/omnivore grazing bounded by regional carrying capacity
           const regPop = wildCountsByRegion.get(a.regionIndex) ?? 1;
           const forageFactor = regPop > MAX_WILD_PER_REGION ? 0.55 : 1.0;
-          a.hunger = Math.max(10, a.hunger - dtDays * 18 * forageFactor);
+          a.hunger = Math.max(10, a.hunger - metabScale * 18 * forageFactor);
         }
-        a.thirst = Math.max(10, a.thirst - dtDays * 24);
+        a.thirst = Math.max(10, a.thirst - metabScale * 24);
       }
 
       // Health update from welfare
       if (a.hunger > 85 || a.thirst > 85) {
-        a.health = Math.max(0, a.health - dtDays * 18);
+        a.health = Math.max(0, a.health - metabScale * 16);
       } else if (a.hunger < 55 && a.thirst < 55) {
-        a.health = Math.min(100, a.health + dtDays * 8);
+        a.health = Math.min(100, a.health + metabScale * 10);
       }
       if (a.health <= 0) {
         a.alive = false;
@@ -823,8 +825,8 @@ export class FaunaSystem {
       }
 
       // Gentle local wander
-      a.x = Number((a.x + (this.rand() - 0.5) * 1.6 * Math.min(1, dtDays * 4)).toFixed(1));
-      a.z = Number((a.z + (this.rand() - 0.5) * 1.6 * Math.min(1, dtDays * 4)).toFixed(1));
+      a.x = Number((a.x + (this.rand() - 0.5) * 1.4 * Math.min(1, dtDays * 0.5)).toFixed(1));
+      a.z = Number((a.z + (this.rand() - 0.5) * 1.4 * Math.min(1, dtDays * 0.5)).toFixed(1));
 
       // Gestation & birth
       if (a.sex === 'female' && a.pregnantDueDay !== null && dayFloat >= a.pregnantDueDay) {
@@ -919,7 +921,7 @@ export class FaunaSystem {
         household: hh,
         regionIndex: i,
         targetSpecies,
-        delta: dtDays * 0.16,
+        delta: dtDays * 0.015,
         day: dayCount,
         tick,
         knowledge,
@@ -929,7 +931,7 @@ export class FaunaSystem {
 
     // Aquatic fish shoal reproduction & sustainable autonomous fishing when clan knows fishing_lore
     for (const shoal of this.fishShoals) {
-      if (shoal.population >= 2 && shoal.population < shoal.carryingCapacity && dayFloat - shoal.lastSpawnDay >= 4.0) {
+      if (shoal.population >= 2 && shoal.population < shoal.carryingCapacity && dayFloat - shoal.lastSpawnDay >= 40.0) {
         const growth = Math.max(1, Math.round(shoal.population * 0.18));
         shoal.population = Math.min(shoal.carryingCapacity, shoal.population + growth);
         shoal.lastSpawnDay = dayFloat;
@@ -942,7 +944,7 @@ export class FaunaSystem {
       if (!sp) continue;
       const nearbyShoals = this.getShoalsNear(clan.territoryCenter.x, clan.territoryCenter.z, 45);
       if (nearbyShoals.length === 0) continue;
-      if (this.rand() < Math.min(0.45, dtDays * 0.7)) {
+      if (this.rand() < Math.min(0.4, dtDays * 0.06)) {
         this.catchFish(nearbyShoals[0].id, sp.inventory, 2);
       }
     }

@@ -34,9 +34,21 @@ export type WishStatus =
   | 'declined'
   | 'ignored'
   | 'executing'
+  | 'fulfilled'
+  | 'partially_fulfilled'
   | 'completed'
   | 'partially_completed'
-  | 'failed';
+  | 'failed'
+  | 'cancelled'
+  | 'expired';
+
+export type WishRequestType =
+  | 'wish'
+  | 'prayer'
+  | 'household_request'
+  | 'community_request'
+  | 'clan_ambition'
+  | 'research_proposal';
 
 export type WishUrgency = 'low' | 'normal' | 'high' | 'urgent';
 
@@ -138,6 +150,20 @@ export interface ClanWish {
   interventionId: string | null;
   outcomeEvaluated: boolean;
   outcomeSummary: string | null;
+  /** Individual originator attribution — preserved even when grouped visually by clan or category */
+  originatorAgentId?: string | null;
+  originatorName?: string;
+  originatorAge?: number;
+  originatorLifeStage?: string;
+  originatorHouseholdId?: string | null;
+  requestType?: WishRequestType;
+  /** False for reflective/emotional/gratitude prayers that have no material intervention to execute */
+  actionable?: boolean;
+  cycleId?: string;
+  estimatedCostOrTime?: string;
+  risks?: string;
+  benefits?: string;
+  decisionHistory?: Array<{ day: number; status: WishStatus; note: string }>;
   /** What the clan itself contributes (labor, planning, materials) toward this ambition */
   clanContribution?: string;
   /** Explicit physical/knowledge dependencies required for full realization */
@@ -152,6 +178,9 @@ export interface BulkWishResponseResult {
   acceptedCount: number;
   alreadyResolvedCount: number;
   skippedExtraordinaryCount: number;
+  skippedNonActionableCount?: number;
+  acknowledgedPrayersCount?: number;
+  fulfilledCount?: number;
   completedCount: number;
   partialCount: number;
   failedCount: number;
@@ -161,10 +190,17 @@ export interface BulkWishResponseResult {
 }
 
 export interface WeeklyWishCouncil {
+  /** Authoritative 10-simulated-month cycle index (1-based; named `week` for backward save compatibility) */
   week: number;
+  cycleId?: string;
   issuedDay: number;
   season: string;
+  /** Total living people eligible to originate wishes/prayers during this cycle */
+  eligibleOriginatorsCount?: number;
+  /** Primary actionable clan-grouped individual wishes (3 per clan) */
   wishes: ClanWish[];
+  /** Individual personal wishes & heartfelt prayers (both reflective and actionable) from living residents */
+  prayers?: ClanWish[];
 }
 
 export interface ClanFocusModifier {
@@ -253,21 +289,45 @@ export class WishCouncilSystem {
   public totalIgnored = 0;
   private nextInterventionSeq = 1;
 
-  public getPendingWishes(): ClanWish[] {
+  public getAllEntriesForCouncil(council: WeeklyWishCouncil): ClanWish[] {
+    return [...council.wishes, ...(council.prayers ?? [])];
+  }
+
+  public getPendingWishes(includePrayers = false): ClanWish[] {
     const out: ClanWish[] = [];
     for (const c of this.councils) {
       for (const w of c.wishes) {
         if (w.status === 'pending') out.push(w);
       }
+      if (includePrayers && c.prayers) {
+        for (const p of c.prayers) {
+          if (p.status === 'pending') out.push(p);
+        }
+      }
     }
     return out;
   }
 
-  public getPendingCount(): number {
+  public getPendingCount(includePrayers = false): number {
     let count = 0;
     for (const c of this.councils) {
       for (const w of c.wishes) {
         if (w.status === 'pending') count++;
+      }
+      if (includePrayers && c.prayers) {
+        for (const p of c.prayers) {
+          if (p.status === 'pending') count++;
+        }
+      }
+    }
+    return count;
+  }
+
+  public getPendingActionableCount(): number {
+    let count = 0;
+    for (const c of this.councils) {
+      for (const w of this.getAllEntriesForCouncil(c)) {
+        if (w.status === 'pending' && w.actionable !== false) count++;
       }
     }
     return count;
@@ -276,7 +336,7 @@ export class WishCouncilSystem {
   public getPendingExtraordinaryCount(): number {
     let count = 0;
     for (const c of this.councils) {
-      for (const w of c.wishes) {
+      for (const w of this.getAllEntriesForCouncil(c)) {
         if (w.status === 'pending' && w.extraordinary) count++;
       }
     }
@@ -291,13 +351,51 @@ export class WishCouncilSystem {
     for (const c of this.councils) {
       const found = c.wishes.find((w) => w.id === wishId);
       if (found) return found;
+      if (c.prayers) {
+        const foundPrayer = c.prayers.find((p) => p.id === wishId);
+        if (foundPrayer) return foundPrayer;
+      }
     }
     return undefined;
   }
 
   /**
-   * Generates a Weekly Wish Council for `ctx.week` if and only if it has not yet been generated.
-   * Produces exactly 3 grounded wishes per clan (18 total for 6 founding clans).
+   * Cancels pending individual wishes whose originator has died, and expires unaddressed
+   * pending wishes/prayers older than 2 completed 10-month cycles (distinct from declined/ignored).
+   */
+  public reconcileStaleRequests(currentCycle: number, dayCount: number, livingAgentIds: Set<string>): {
+    cancelled: number;
+    expired: number;
+  } {
+    let cancelled = 0;
+    let expired = 0;
+    for (const c of this.councils) {
+      const entries = this.getAllEntriesForCouncil(c);
+      for (const w of entries) {
+        if (w.status !== 'pending') continue;
+        if (w.originatorAgentId && !livingAgentIds.has(w.originatorAgentId)) {
+          w.status = 'cancelled';
+          w.outcomeSummary = `Cancelled on Day ${dayCount}: originator ${w.originatorName ?? w.originatorAgentId} passed away before review.`;
+          w.decisionHistory = [...(w.decisionHistory ?? []), { day: dayCount, status: 'cancelled', note: 'Originator deceased' }];
+          cancelled++;
+          continue;
+        }
+        if (currentCycle - c.week >= 3) {
+          w.status = 'expired';
+          w.outcomeSummary = `Expired on Day ${dayCount}: unaddressed across 3 ten-month cycles (distinct from declined or ignored).`;
+          w.decisionHistory = [...(w.decisionHistory ?? []), { day: dayCount, status: 'expired', note: 'Aged past 3 cycles' }];
+          expired++;
+        }
+      }
+    }
+    return { cancelled, expired };
+  }
+
+  /**
+   * Generates a 10-Simulated-Month Individual Wish & Prayer Council for `ctx.week` (cycle index)
+   * if and only if it has not yet been generated.
+   * Produces 3 individual-originated clan wishes per clan + grounded personal wishes & reflective/actionable
+   * prayers from eligible living individuals across all ages (including children >= 5).
    */
   public generateWeeklyCouncil(ctx: WishGenerationContext): WeeklyWishCouncil | null {
     if (ctx.week <= 0 || ctx.week <= this.lastGeneratedWeek) return null;
@@ -306,22 +404,32 @@ export class WishCouncilSystem {
       return null;
     }
 
+    const livingIds = new Set(ctx.inhabitants.filter((a) => a.alive).map((a) => a.id));
+    this.reconcileStaleRequests(ctx.week, ctx.dayCount, livingIds);
     this.evaluatePastWishOutcomes(ctx);
 
     const wishes: ClanWish[] = [];
+    const prayers: ClanWish[] = [];
     const clans = ctx.society.clans;
+    const eligibleLiving = ctx.inhabitants.filter((a) => a.alive && a.ageYears >= 5);
 
     for (let cIdx = 0; cIdx < clans.length; cIdx++) {
       const clan = clans[cIdx];
       const clanWishes = this.buildThreeWishesForClan(clan, cIdx, ctx);
       wishes.push(...clanWishes);
+      const clanPrayers = this.buildIndividualPrayersForClan(clan, cIdx, ctx);
+      prayers.push(...clanPrayers);
     }
 
+    const cycleId = `cycle_${ctx.week}`;
     const council: WeeklyWishCouncil = {
       week: ctx.week,
+      cycleId,
       issuedDay: ctx.dayCount,
       season: ctx.season,
+      eligibleOriginatorsCount: eligibleLiving.length,
       wishes,
+      prayers,
     };
 
     this.councils.push(council);
@@ -334,13 +442,199 @@ export class WishCouncilSystem {
       tick: ctx.tick,
       day: ctx.dayCount,
       category: 'wish',
-      title: `Week ${ctx.week} Wish Council Convened`,
-      description: `${clans.length} clans submitted ${wishes.length} grounded wishes (${ctx.season}) covering survival, tools, farming, environment, and discovery.`,
-      involvedAgentIds: clans.map((c) => c.leaderId).filter((id): id is string => Boolean(id)),
+      title: `Cycle ${ctx.week} Wishes & Prayers Gathered (${ctx.season})`,
+      description: `${eligibleLiving.length} eligible residents across ${clans.length} clans originated ${wishes.length} actionable wishes and ${prayers.length} personal wishes & prayers.`,
+      involvedAgentIds: wishes
+        .map((w) => w.originatorAgentId)
+        .filter((id): id is string => Boolean(id))
+        .slice(0, 12),
       landmark: ctx.week === 1,
     });
 
     return council;
+  }
+
+  /**
+   * Generates grounded individual personal wishes & heartfelt prayers (both reflective and actionable)
+   * directly from real living individuals (including age-appropriate children, artisans, parents, elders).
+   * Bounded to 2 entries per clan per 10-month cycle so even 25,000+ populations remain fast and readable.
+   */
+  private buildIndividualPrayersForClan(
+    clan: Clan,
+    clanIndex: number,
+    ctx: WishGenerationContext
+  ): ClanWish[] {
+    const eligible = ctx.inhabitants.filter((a) => a.alive && a.clanId === clan.id && a.ageYears >= 5);
+    if (eligible.length === 0) return [];
+
+    const out: ClanWish[] = [];
+    const stockpile = ctx.stockpiles.find((s) => s.clanId === clan.id) ?? ctx.stockpiles[0] ?? null;
+    const loc = stockpile
+      ? { ...stockpile.position }
+      : { x: Math.round(clan.territoryCenter.x), y: 17, z: Math.round(clan.territoryCenter.z) };
+    const cycleId = `cycle_${ctx.week}`;
+
+    // Deterministic rotation across all eligible individuals so every living person gets a voice over cycles
+    const child = eligible.find((a) => a.ageYears >= 5 && a.ageYears < 14);
+    const expectantOrParent = eligible.find((a) => Boolean(a.pregnancy) || a.childrenIds.length > 0);
+    const elder = eligible.find((a) => a.lifeStage === 'elder');
+    const rotatedPerson = eligible[(ctx.week * 3 + clanIndex) % eligible.length];
+
+    // Entry 1: Heartfelt Reflective Prayer (non-actionable emotional/gratitude/protection prayer — clearly labeled!)
+    const prayerOriginator = expectantOrParent ?? elder ?? child ?? rotatedPerson;
+    const isChildPrayer = prayerOriginator.ageYears < 14;
+    const isExpectant = Boolean(prayerOriginator.pregnancy);
+    const prayerTitle = isExpectant
+      ? `${prayerOriginator.name}'s Prayer for a Healthy Birth`
+      : isChildPrayer
+      ? `${prayerOriginator.name}'s Childhood Wonder Prayer`
+      : prayerOriginator.hunger > 45
+      ? `${prayerOriginator.name}'s Prayer for Kind Seasons`
+      : `${prayerOriginator.name}'s Gratitude for ${clan.name}'s Hearth`;
+    const prayerText = isExpectant
+      ? `"May our child arrive strong and warm in ${ctx.season}, surrounded by steady hands and full hearths."`
+      : isChildPrayer
+      ? `"I watched the clouds and trees today and wished for everyone in ${clan.name} to stay safe and play together."`
+      : prayerOriginator.hunger > 45
+      ? `"May the coming rains nourish our wild meadows and gardens so no table in ${clan.name} goes bare."`
+      : `"We give quiet thanks for shelter, clean water, and the neighbors who share work beside us in ${clan.name}."`;
+
+    out.push({
+      id: `prayer_c${ctx.week}_cl${clanIndex + 1}_reflective`,
+      week: ctx.week,
+      cycleId,
+      dayIssued: ctx.dayCount,
+      clanId: clan.id,
+      clanName: clan.name,
+      clanColorHex: clan.primaryHex,
+      slotIndex: 1,
+      category: 'culture',
+      urgency: 'low',
+      extraordinary: false,
+      requestType: 'prayer',
+      actionable: false,
+      originatorAgentId: prayerOriginator.id,
+      originatorName: prayerOriginator.name,
+      originatorAge: Math.floor(prayerOriginator.ageYears),
+      originatorLifeStage: prayerOriginator.lifeStage,
+      originatorHouseholdId: prayerOriginator.householdId,
+      title: prayerTitle,
+      requestText: prayerText,
+      rationale: `Reflective personal prayer originated by ${prayerOriginator.name} (age ${Math.floor(prayerOriginator.ageYears)}, ${prayerOriginator.lifeStage}) during ${ctx.season}.`,
+      involvedPeople: [prayerOriginator.name],
+      involvedHouseholdIds: prayerOriginator.householdId ? [prayerOriginator.householdId] : [],
+      location: loc,
+      resourceRequirements: 'Reflective Prayer (no material grant required)',
+      grantedItems: [],
+      interventionKind: 'resource_delivery',
+      acceptEffectText: 'Acknowledges this reflective prayer in the chronicle and uplifts clan trust gently.',
+      declineEffectText: 'Marks the reflection without blessing; no material penalty.',
+      ignoreEffectText: 'Leaves the prayer unacknowledged in the archive.',
+      estimatedCostOrTime: 'Immediate acknowledgement (0 material cost)',
+      risks: 'None — purely reflective personal expression.',
+      benefits: 'Records individual lived voices and strengthens community morale.',
+      status: 'pending',
+      respondedDay: null,
+      respondedTick: null,
+      interventionId: null,
+      outcomeEvaluated: false,
+      outcomeSummary: null,
+      decisionHistory: [{ day: ctx.dayCount, status: 'pending', note: 'Originated by resident' }],
+      templateKey: 'individual_reflective_prayer',
+    });
+
+    // Entry 2: Actionable Personal/Household/Child/Research Wish from a distinct living individual
+    const personalOriginator =
+      eligible.find((a) => a.id !== prayerOriginator.id && a.ageYears >= 5 && a.ageYears < 14) ??
+      eligible.find((a) => a.id !== prayerOriginator.id && a.personality.curiosity >= 0.65) ??
+      eligible[(ctx.week * 5 + clanIndex + 1) % eligible.length];
+
+    const isChildWish = personalOriginator.ageYears < 14;
+    const isResearchWish = !isChildWish && personalOriginator.personality.curiosity >= 0.62;
+    const reqType: WishRequestType = isResearchWish
+      ? 'research_proposal'
+      : isChildWish
+      ? 'wish'
+      : 'household_request';
+
+    out.push({
+      id: `indiv_c${ctx.week}_cl${clanIndex + 1}_personal`,
+      week: ctx.week,
+      cycleId,
+      dayIssued: ctx.dayCount,
+      clanId: clan.id,
+      clanName: clan.name,
+      clanColorHex: clan.primaryHex,
+      slotIndex: 2,
+      category: isResearchWish ? 'knowledge' : isChildWish ? 'culture' : 'shelter',
+      urgency: personalOriginator.hunger > 60 ? 'high' : 'normal',
+      extraordinary: false,
+      requestType: reqType,
+      actionable: true,
+      originatorAgentId: personalOriginator.id,
+      originatorName: personalOriginator.name,
+      originatorAge: Math.floor(personalOriginator.ageYears),
+      originatorLifeStage: personalOriginator.lifeStage,
+      originatorHouseholdId: personalOriginator.householdId,
+      title: isChildWish
+        ? `${personalOriginator.name}'s Wish for Orchard Fruit & Story Hearth`
+        : isResearchWish
+        ? `${personalOriginator.name}'s Workshop Study Materials`
+        : `${personalOriginator.name}'s Household Repair & Comfort Kit`,
+      requestText: isChildWish
+        ? `${personalOriginator.name} (age ${Math.floor(personalOriginator.ageYears)}) hopes for 3 sweet orchard fruit and 2 timber planks to build a carved play bench beside the family hearth.`
+        : isResearchWish
+        ? `${personalOriginator.name} (age ${Math.floor(personalOriginator.ageYears)}) requests 2 quartz, 2 clay, and 2 copper ore to test practical workshop ideas and record findings for ${clan.name}.`
+        : `${personalOriginator.name} (age ${Math.floor(personalOriginator.ageYears)}) asks for 3 timber planks and 2 woven cloth to mend roof drafts and furnish their family home.`,
+      rationale: `Personal ${reqType.replace('_', ' ')} grounded in ${personalOriginator.name}'s age (${Math.floor(personalOriginator.ageYears)}), role (${personalOriginator.economicRole}), and household needs.`,
+      involvedPeople: [personalOriginator.name],
+      involvedHouseholdIds: personalOriginator.householdId ? [personalOriginator.householdId] : [],
+      location: {
+        x: Math.round(personalOriginator.x),
+        y: Math.round(personalOriginator.y),
+        z: Math.round(personalOriginator.z),
+      },
+      resourceRequirements: isChildWish
+        ? '3 Fruit, 2 Timber Planks'
+        : isResearchWish
+        ? '2 Quartz, 2 Clay, 2 Copper Ore'
+        : '3 Timber Planks, 2 Cloth',
+      grantedItems: isChildWish
+        ? [
+            { materialId: MaterialId.FRUIT, quantity: 3 },
+            { materialId: MaterialId.TIMBER_PLANK, quantity: 2 },
+          ]
+        : isResearchWish
+        ? [
+            { materialId: MaterialId.QUARTZ, quantity: 2 },
+            { materialId: MaterialId.CLAY, quantity: 2 },
+            { materialId: MaterialId.COPPER_ORE, quantity: 2 },
+          ]
+        : [
+            { materialId: MaterialId.TIMBER_PLANK, quantity: 3 },
+            { materialId: MaterialId.CLOTH, quantity: 2 },
+          ],
+      interventionKind: 'resource_delivery',
+      goalFocusBias: isResearchWish ? { EXPERIMENT: 14, TEACH: 8 } : { BUILD_HOME: 10 },
+      acceptEffectText: `Delivers real conserved materials to ${clan.name} specifically in support of ${personalOriginator.name}'s request.`,
+      declineEffectText: `${personalOriginator.name} postpones this personal ambition until household surplus grows.`,
+      ignoreEffectText: 'No external materials arrive; household continues self-reliantly.',
+      estimatedCostOrTime: 'Conserved stockpile delivery; 1-2 sim days local assembly',
+      risks: 'Minor stockpile space use if camp storage is near capacity.',
+      benefits: isResearchWish
+        ? 'Accelerates empirical trials and intergenerational teaching.'
+        : 'Directly improves individual household comfort and morale.',
+      status: 'pending',
+      respondedDay: null,
+      respondedTick: null,
+      interventionId: null,
+      outcomeEvaluated: false,
+      outcomeSummary: null,
+      decisionHistory: [{ day: ctx.dayCount, status: 'pending', note: 'Originated by individual resident' }],
+      templateKey: `individual_${reqType}`,
+    });
+
+    return out;
   }
 
   private buildThreeWishesForClan(
@@ -998,46 +1292,69 @@ export class WishCouncilSystem {
     candidates.sort((a, b) => b.priority - a.priority);
     const chosen = candidates.slice(0, 3);
 
-    return chosen.map((c, idx) => ({
-      id: `wish_w${ctx.week}_c${clanIndex + 1}_s${idx + 1}`,
-      week: ctx.week,
-      dayIssued: ctx.dayCount,
-      clanId: clan.id,
-      clanName: clan.name,
-      clanColorHex: clan.primaryHex,
-      slotIndex: (idx + 1) as 1 | 2 | 3,
-      category: c.category,
-      urgency: c.urgency,
-      extraordinary: Boolean(c.extraordinary),
-      title: c.title,
-      requestText: c.requestText,
-      rationale: c.rationale,
-      involvedPeople,
-      involvedHouseholdIds,
-      location: loc,
-      resourceRequirements: c.resourceRequirements,
-      grantedItems: c.grantedItems,
-      interventionKind: c.interventionKind,
-      interventionPayload: c.interventionPayload,
-      goalFocusBias: c.goalFocusBias,
-      acceptEffectText: c.acceptEffectText,
-      declineEffectText: c.declineEffectText,
-      ignoreEffectText: c.ignoreEffectText,
-      status: 'pending',
-      respondedDay: null,
-      respondedTick: null,
-      interventionId: null,
-      outcomeEvaluated: false,
-      outcomeSummary: null,
-      clanContribution:
-        c.clanContribution ?? `${clan.name} members provide local labor, storage, and follow-through.`,
-      dependencies: c.dependencies ?? ['Available clan stockpile capacity', 'Local worker time'],
-      confidenceLevel: c.confidenceLevel ?? (c.category === 'knowledge' ? 'exploratory' : 'established'),
-      ambitionKind:
-        c.ambitionKind ??
-        (c.urgency === 'urgent' ? 'urgent' : c.category === 'exploration' ? 'exploratory' : 'routine'),
-      templateKey: c.key,
-    }));
+    return chosen.map((c, idx) => {
+      const originator = members.length > 0 ? members[(ctx.week + clanIndex + idx) % members.length] : null;
+      const requestType: WishRequestType =
+        c.category === 'knowledge'
+          ? 'research_proposal'
+          : c.category === 'community' || c.category === 'culture'
+          ? 'community_request'
+          : c.category === 'shelter'
+          ? 'household_request'
+          : 'clan_ambition';
+      return {
+        id: `wish_w${ctx.week}_c${clanIndex + 1}_s${idx + 1}`,
+        week: ctx.week,
+        cycleId: `cycle_${ctx.week}`,
+        dayIssued: ctx.dayCount,
+        clanId: clan.id,
+        clanName: clan.name,
+        clanColorHex: clan.primaryHex,
+        slotIndex: (idx + 1) as 1 | 2 | 3,
+        category: c.category,
+        urgency: c.urgency,
+        extraordinary: Boolean(c.extraordinary),
+        requestType,
+        actionable: true,
+        originatorAgentId: originator?.id ?? null,
+        originatorName: originator?.name ?? `${clan.name} Elder`,
+        originatorAge: originator ? Math.floor(originator.ageYears) : undefined,
+        originatorLifeStage: originator?.lifeStage,
+        originatorHouseholdId: originator?.householdId ?? involvedHouseholdIds[0] ?? null,
+        title: c.title,
+        requestText: c.requestText,
+        rationale: c.rationale,
+        involvedPeople: originator ? [originator.name, ...involvedPeople.filter((n) => n !== originator.name).slice(0, 3)] : involvedPeople,
+        involvedHouseholdIds,
+        location: loc,
+        resourceRequirements: c.resourceRequirements,
+        grantedItems: c.grantedItems,
+        interventionKind: c.interventionKind,
+        interventionPayload: c.interventionPayload,
+        goalFocusBias: c.goalFocusBias,
+        acceptEffectText: c.acceptEffectText,
+        declineEffectText: c.declineEffectText,
+        ignoreEffectText: c.ignoreEffectText,
+        estimatedCostOrTime: c.extraordinary ? 'Extraordinary intervention · multi-day effect' : 'Conserved material delivery + clan labor',
+        risks: c.extraordinary ? 'Shifts local environmental or economic balance.' : 'Requires storage space and local follow-through.',
+        benefits: c.acceptEffectText,
+        status: 'pending',
+        respondedDay: null,
+        respondedTick: null,
+        interventionId: null,
+        outcomeEvaluated: false,
+        outcomeSummary: null,
+        decisionHistory: [{ day: ctx.dayCount, status: 'pending', note: `Originated by ${originator?.name ?? clan.name}` }],
+        clanContribution:
+          c.clanContribution ?? `${clan.name} members provide local labor, storage, and follow-through.`,
+        dependencies: c.dependencies ?? ['Available clan stockpile capacity', 'Local worker time'],
+        confidenceLevel: c.confidenceLevel ?? (c.category === 'knowledge' ? 'exploratory' : 'established'),
+        ambitionKind:
+          c.ambitionKind ??
+          (c.urgency === 'urgent' ? 'urgent' : c.category === 'exploration' ? 'exploratory' : 'routine'),
+        templateKey: c.key,
+      };
+    });
   }
 
   /**
@@ -1067,7 +1384,30 @@ export class WishCouncilSystem {
 
     if (decision === 'accepted') {
       this.totalAccepted++;
-      this.clanTrustScores[wish.clanId] = Math.min(100, currentTrust + 6);
+      this.clanTrustScores[wish.clanId] = Math.min(100, currentTrust + (wish.actionable === false ? 3 : 6));
+      wish.decisionHistory = [...(wish.decisionHistory ?? []), { day: dayCount, status: 'accepted', note: 'Accepted by observer' }];
+
+      // Non-actionable reflective prayers are acknowledged cleanly without queueing a fake material delivery
+      if (wish.actionable === false) {
+        wish.status = 'fulfilled';
+        wish.outcomeSummary = `Day ${dayCount}: Reflective prayer from ${wish.originatorName ?? wish.clanName} acknowledged and recorded.`;
+        wish.decisionHistory.push({ day: dayCount, status: 'fulfilled', note: 'Reflective prayer acknowledged' });
+        history.record({
+          tick,
+          day: dayCount,
+          category: 'wish',
+          title: `Prayer Acknowledged (${wish.originatorName ?? wish.clanName})`,
+          description: `${wish.title} — ${wish.requestText}`,
+          involvedAgentIds: wish.originatorAgentId ? [wish.originatorAgentId] : [],
+          clanId: wish.clanId,
+          location: { ...wish.location },
+        });
+        return {
+          ok: true,
+          wish,
+          message: `Acknowledged prayer from ${wish.originatorName ?? wish.clanName}.`,
+        };
+      }
 
       // Enqueue tracked causal intervention (guaranteed unique per wishId)
       const existing = this.interventions.find((iv) => iv.wishId === wish.id);
@@ -1105,7 +1445,7 @@ export class WishCouncilSystem {
       if (wish.goalFocusBias) {
         this.activeFocusModifiers.push({
           clanId: wish.clanId,
-          expiresDay: dayCount + 7,
+          expiresDay: dayCount + 30,
           biases: { ...wish.goalFocusBias },
           sourceWishId: wish.id,
           reason: wish.title,
@@ -1131,6 +1471,7 @@ export class WishCouncilSystem {
       wish.status = 'declined';
       this.totalDeclined++;
       this.clanTrustScores[wish.clanId] = Math.max(-100, currentTrust - 4);
+      wish.decisionHistory = [...(wish.decisionHistory ?? []), { day: dayCount, status: 'declined', note: 'Declined by observer' }];
 
       if (wish.goalFocusBias) {
         const selfRelianceBias: Partial<Record<AgentGoalType, number>> = {};
@@ -1139,7 +1480,7 @@ export class WishCouncilSystem {
         }
         this.activeFocusModifiers.push({
           clanId: wish.clanId,
-          expiresDay: dayCount + 5,
+          expiresDay: dayCount + 20,
           biases: selfRelianceBias,
           sourceWishId: wish.id,
           reason: `Self-reliant response after "${wish.title}" was declined`,
@@ -1151,8 +1492,9 @@ export class WishCouncilSystem {
         tick,
         day: dayCount,
         category: 'wish',
-        title: `Wish Declined (${wish.clanName}): ${wish.title}`,
+        title: `Wish Declined (${wish.originatorName ?? wish.clanName}): ${wish.title}`,
         description: `${wish.declineEffectText}`,
+        involvedAgentIds: wish.originatorAgentId ? [wish.originatorAgentId] : [],
         clanId: wish.clanId,
         location: { ...wish.location },
       });
@@ -1164,13 +1506,15 @@ export class WishCouncilSystem {
     wish.status = 'ignored';
     this.totalIgnored++;
     this.clanTrustScores[wish.clanId] = Math.max(-100, currentTrust - 2);
+    wish.decisionHistory = [...(wish.decisionHistory ?? []), { day: dayCount, status: 'ignored', note: 'Ignored by observer' }];
     wish.outcomeSummary = `Ignored on Day ${dayCount}: ${wish.ignoreEffectText}`;
     history.record({
       tick,
       day: dayCount,
       category: 'wish',
-      title: `Wish Ignored (${wish.clanName}): ${wish.title}`,
+      title: `Wish Ignored (${wish.originatorName ?? wish.clanName}): ${wish.title}`,
       description: `${wish.ignoreEffectText}`,
+      involvedAgentIds: wish.originatorAgentId ? [wish.originatorAgentId] : [],
       clanId: wish.clanId,
       location: { ...wish.location },
     });
@@ -1180,13 +1524,15 @@ export class WishCouncilSystem {
 
   /**
    * Snapshot-safe bulk action: Accept All Pending or Decline All Pending.
-   * When `snapshotWishIds` is provided, ONLY evaluates wishes in that snapshot so newly
-   * arrived wishes generated after the snapshot are never accidentally swept in.
-   * Processes every wish individually with isolated failure handling and detailed reporting.
+   * When `snapshotWishIds` is provided, ONLY evaluates wishes/prayers in that snapshot so newly
+   * arrived entries generated after the snapshot are never accidentally swept in.
+   * Non-actionable reflective prayers are skipped cleanly (never falsely marked failed) unless explicitly included.
+   * Processes every item individually with isolated failure handling and detailed reporting.
    */
   public respondToAllPendingWishes(params: {
     decision: 'accepted' | 'declined';
     includeExtraordinary?: boolean;
+    includeNonActionablePrayers?: boolean;
     weekFilter?: number | 'all';
     snapshotWishIds?: string[];
     dayCount: number;
@@ -1198,6 +1544,7 @@ export class WishCouncilSystem {
     const {
       decision,
       includeExtraordinary = true,
+      includeNonActionablePrayers = false,
       weekFilter = 'all',
       snapshotWishIds,
       dayCount,
@@ -1222,6 +1569,13 @@ export class WishCouncilSystem {
         for (const wish of council.wishes) {
           if (wish.status === 'pending') targetIds.push(wish.id);
         }
+        if (council.prayers) {
+          for (const prayer of council.prayers) {
+            if (prayer.status === 'pending' && (prayer.actionable !== false || includeNonActionablePrayers)) {
+              targetIds.push(prayer.id);
+            }
+          }
+        }
       }
     }
 
@@ -1229,6 +1583,9 @@ export class WishCouncilSystem {
     let acceptedCount = 0;
     let alreadyResolvedCount = 0;
     let skippedExtraordinaryCount = 0;
+    let skippedNonActionableCount = 0;
+    let acknowledgedPrayersCount = 0;
+    let fulfilledCount = 0;
     let completedCount = 0;
     let partialCount = 0;
     let failedCount = 0;
@@ -1242,40 +1599,62 @@ export class WishCouncilSystem {
         alreadyResolvedCount++;
         continue;
       }
+      if (wish.actionable === false && !includeNonActionablePrayers) {
+        skippedNonActionableCount++;
+        continue;
+      }
       if (decision === 'accepted' && wish.extraordinary && !includeExtraordinary) {
         skippedExtraordinaryCount++;
         continue;
       }
-      const res = this.respondToWish({
-        wishId: wish.id,
-        decision,
-        dayCount,
-        tick,
-        deliverCarePackage,
-        handlers,
-        history,
-      });
-      if (res.ok && res.wish) {
-        processedCount++;
-        if (decision === 'accepted') acceptedCount++;
-        if (res.wish.status === 'completed' || res.wish.status === 'accepted' || res.wish.status === 'executing') {
-          completedCount++;
-        } else if (res.wish.status === 'partially_completed') {
-          partialCount++;
-        } else if (res.wish.status === 'failed') {
+      try {
+        const res = this.respondToWish({
+          wishId: wish.id,
+          decision,
+          dayCount,
+          tick,
+          deliverCarePackage,
+          handlers,
+          history,
+        });
+        if (res.ok && res.wish) {
+          processedCount++;
+          if (decision === 'accepted') acceptedCount++;
+          if (res.wish.actionable === false && decision === 'accepted') {
+            acknowledgedPrayersCount++;
+          }
+          if (
+            res.wish.status === 'completed' ||
+            res.wish.status === 'fulfilled' ||
+            res.wish.status === 'accepted' ||
+            res.wish.status === 'executing'
+          ) {
+            completedCount++;
+            if (res.wish.status === 'completed' || res.wish.status === 'fulfilled') fulfilledCount++;
+          } else if (res.wish.status === 'partially_completed' || res.wish.status === 'partially_fulfilled') {
+            partialCount++;
+          } else if (res.wish.status === 'failed') {
+            failedCount++;
+            failedWishes.push({
+              wishId: res.wish.id,
+              title: res.wish.title,
+              reason: res.wish.outcomeSummary ?? res.message,
+            });
+          }
+        } else {
           failedCount++;
           failedWishes.push({
-            wishId: res.wish.id,
-            title: res.wish.title,
-            reason: res.wish.outcomeSummary ?? res.message,
+            wishId: wish.id,
+            title: wish.title,
+            reason: res.message,
           });
         }
-      } else {
+      } catch (err: any) {
         failedCount++;
         failedWishes.push({
           wishId: wish.id,
           title: wish.title,
-          reason: res.message,
+          reason: err?.message ?? 'Isolated execution error',
         });
       }
     }
@@ -1284,15 +1663,19 @@ export class WishCouncilSystem {
     const summary =
       processedCount === 0
         ? alreadyResolvedCount > 0
-          ? `All ${alreadyResolvedCount} snapshotted wish(es) were already resolved.`
+          ? `All ${alreadyResolvedCount} snapshotted request(s) were already resolved.`
           : 'No eligible pending wishes to process.'
-        : `${actionWord} ${processedCount} pending wish(es)${
+        : `${actionWord} ${processedCount} pending request(s)${
             partialCount > 0 ? ` (${partialCount} partial)` : ''
           }${failedCount > 0 ? ` (${failedCount} failed)` : ''}${
             alreadyResolvedCount > 0 ? `; ${alreadyResolvedCount} already resolved` : ''
           }${
             skippedExtraordinaryCount > 0
               ? `; held ${skippedExtraordinaryCount} extraordinary wish(es) for review`
+              : ''
+          }${
+            skippedNonActionableCount > 0
+              ? `; left ${skippedNonActionableCount} reflective prayer(s) untouched`
               : ''
           }.`;
 
@@ -1301,6 +1684,9 @@ export class WishCouncilSystem {
       acceptedCount,
       alreadyResolvedCount,
       skippedExtraordinaryCount,
+      skippedNonActionableCount,
+      acknowledgedPrayersCount,
+      fulfilledCount,
       completedCount,
       partialCount,
       failedCount,

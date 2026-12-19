@@ -28,8 +28,9 @@ import type { BiologicalDevelopmentConfig } from './biologicalDevelopment';
 import type { SerializedModularConstructionState } from './modularConstruction';
 import type { SerializedTransportationState } from './transportation';
 import type { SerializedEnergyIndustryState } from './energyIndustry';
+import type { SerializedWaterEngineeringState } from './waterEngineering';
 
-export const SAVE_SCHEMA_VERSION = 9;
+export const SAVE_SCHEMA_VERSION = 10;
 export type WorldFormat = 'legacy_single_valley' | 'six_clans_12' | 'planetary_earth_moon';
 const DB_NAME = 'MicroverseMK2_Genesis_DB';
 const DB_VERSION = 1;
@@ -89,6 +90,9 @@ export interface WorldSaveData {
   dayCount: number;
   timeOfDay: number;
   simSpeed: number;
+  /** v10 authoritative monotonic integer simulated minutes & 10-month wish cycles */
+  canonicalSimMinutes?: number;
+  completedWishCycles?: number;
   /** v5 exact authoritative simulated clock hours & completed week counter */
   elapsedSimHours?: number;
   completedWeeks?: number;
@@ -131,6 +135,8 @@ export interface WorldSaveData {
   modularConstruction?: SerializedModularConstructionState;
   transportation?: SerializedTransportationState;
   energyIndustry?: SerializedEnergyIndustryState;
+  /** v10 Next Major Civilization Expansion: watersheds, wells, conduits, sanitation & hydraulic dams */
+  waterEngineering?: SerializedWaterEngineeringState;
 }
 
 export interface SaveSlotSummary {
@@ -215,6 +221,14 @@ export function migrateSaveData(raw: any): WorldSaveData | null {
     typeof raw.elapsedSimHours === 'number' && Number.isFinite(raw.elapsedSimHours)
       ? Math.max(0, raw.elapsedSimHours)
       : Math.max(0, (rawDay - 1) * 24 + Math.max(0, rawTime - 8.5));
+  const derivedCanonicalSimMinutes =
+    typeof raw.canonicalSimMinutes === 'number' && Number.isFinite(raw.canonicalSimMinutes)
+      ? Math.max(0, Math.round(raw.canonicalSimMinutes))
+      : Math.max(0, Math.round(derivedElapsedHours * 60));
+  const derivedCompletedWishCycles =
+    typeof raw.completedWishCycles === 'number' && Number.isFinite(raw.completedWishCycles)
+      ? Math.max(0, Math.floor(raw.completedWishCycles))
+      : Math.floor(derivedCanonicalSimMinutes / 432000);
   const derivedCompletedWeeks =
     typeof raw.completedWeeks === 'number' && Number.isFinite(raw.completedWeeks)
       ? Math.max(0, Math.floor(raw.completedWeeks))
@@ -231,6 +245,8 @@ export function migrateSaveData(raw: any): WorldSaveData | null {
     dayCount: rawDay,
     timeOfDay: rawTime,
     simSpeed: clampedSpeed,
+    canonicalSimMinutes: derivedCanonicalSimMinutes,
+    completedWishCycles: derivedCompletedWishCycles,
     elapsedSimHours: derivedElapsedHours,
     completedWeeks: derivedCompletedWeeks,
     timeDebtSec: typeof raw.timeDebtSec === 'number' ? Math.max(0, raw.timeDebtSec) : 0,
@@ -277,6 +293,7 @@ export function migrateSaveData(raw: any): WorldSaveData | null {
     modularConstruction: raw.modularConstruction ?? undefined,
     transportation: raw.transportation ?? undefined,
     energyIndustry: raw.energyIndustry ?? undefined,
+    waterEngineering: raw.waterEngineering ?? undefined,
   };
   return migrated;
 }

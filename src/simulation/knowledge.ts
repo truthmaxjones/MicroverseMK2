@@ -52,7 +52,12 @@ export type KnowledgeId =
   | 'wheel_transport'
   | 'metallurgy_smelting'
   | 'boatbuilding'
-  | 'astronomy_calendar';
+  | 'astronomy_calendar'
+  // Appended Phase F domains (all 28 originals preserved intact)
+  | 'glassmaking'
+  | 'hydraulic_engineering'
+  | 'steam_engineering'
+  | 'electrical_science';
 
 export type KnowledgeDomain =
   | 'survival'
@@ -384,6 +389,50 @@ export const KNOWLEDGE_CATALOG: Record<KnowledgeId, KnowledgeDef> = {
     description: 'Advanced ornamental masonry, landscaped gardens, and stone recreational pools.',
     applications: ['Prosperous family courtyards & ornamental pools (requires surplus wealth)'],
   },
+  glassmaking: {
+    id: 'glassmaking',
+    name: 'Kiln Silica Glassmaking',
+    domain: 'craft',
+    prerequisites: ['kiln_firing'],
+    requiredMaterials: [MaterialId.SAND, MaterialId.ASH, MaterialId.CHARCOAL],
+    difficulty: 0.68,
+    questionPrompt: 'Can kiln-melted quartz sand and wood ash be drawn into clear panes for windows and greenhouses?',
+    description: 'Fusing silica sand with ash flux in enclosed kilns to form glazed panes and lenses.',
+    applications: ['Glazed house windows', 'Frost-protected glass greenhouses', 'Optical instruments'],
+  },
+  hydraulic_engineering: {
+    id: 'hydraulic_engineering',
+    name: 'Aqueduct, Canal & Dam Hydraulics',
+    domain: 'construction',
+    prerequisites: ['irrigation', 'masonry_sanitation'],
+    requiredMaterials: [MaterialId.STONE_BRICK, MaterialId.CLAY],
+    difficulty: 0.74,
+    questionPrompt: 'How can elevated stone aqueducts, canals, and earthen/stone dams regulate watershed flow?',
+    description: 'Engineered gravity-fed aqueducts, pressurized piping, flood levees, and reservoir dams.',
+    applications: ['Stone aqueducts & water towers', 'Flood-control dams', 'Hydroelectric head'],
+  },
+  steam_engineering: {
+    id: 'steam_engineering',
+    name: 'Pressurized Steam Power & Fuel Refining',
+    domain: 'craft',
+    prerequisites: ['metallurgy_smelting', 'kiln_firing'],
+    requiredMaterials: [MaterialId.IRON_INGOT, MaterialId.COAL],
+    difficulty: 0.82,
+    questionPrompt: 'Can boiled water trapped in riveted metal boilers drive reciprocating pistons and mills?',
+    description: 'Converting thermal energy from coal, coke, and refined fuels into continuous mechanical work.',
+    applications: ['Stationary steam engines', 'Powered sawmills & pumps', 'Rail & steamship propulsion'],
+  },
+  electrical_science: {
+    id: 'electrical_science',
+    name: 'Electromagnetic Induction & Power Grids',
+    domain: 'craft',
+    prerequisites: ['steam_engineering', 'metallurgy_smelting'],
+    requiredMaterials: [MaterialId.COPPER_WIRE, MaterialId.STEEL_INGOT],
+    difficulty: 0.88,
+    questionPrompt: 'Can spinning copper coils in magnetic fields deliver wired light and motive power across town?',
+    description: 'Generating, switching, and transmitting electric current across wired settlement grids.',
+    applications: ['Dynamos & hydro turbines', 'Electric street lighting', 'Wired telegraph & radio'],
+  },
 };
 
 export const ALL_KNOWLEDGE_IDS = Object.keys(KNOWLEDGE_CATALOG) as KnowledgeId[];
@@ -545,6 +594,55 @@ export interface DiscoveryDossier {
   spreadLayers: Array<'individual' | 'household' | 'community' | 'clan' | 'inter_clan'>;
 }
 
+export type TransmissionMethod = 'discovery' | 'experiment' | 'teaching' | 'archive' | 'institution';
+
+export interface KnowledgeProvenance {
+  knowledgeId: KnowledgeId;
+  holderId: string;
+  originatorId: string;
+  learnedFromId: string | null;
+  transmissionMethod: TransmissionMethod;
+  day: number;
+}
+
+export interface LostKnowledgeEvent {
+  knowledgeId: KnowledgeId;
+  name: string;
+  clanId: string | null;
+  lastCarrierId: string;
+  lastCarrierName: string;
+  lostDay: number;
+  reason: string;
+}
+
+export interface ScientificExperiment {
+  id: string;
+  day: number;
+  researcherId: string;
+  researcherName: string;
+  clanId: string | null;
+  hypothesis: string;
+  variables: string[];
+  targetKnowledgeId: KnowledgeId;
+  outcome: 'confirmed' | 'refuted' | 'inconclusive';
+  lessonsLearned: string;
+  scientificSkillDelta: number;
+}
+
+export interface UnifiedInventionEntry {
+  id: string;
+  name: string;
+  kind: 'discovery' | 'prototype' | 'machine' | 'vehicle' | 'structure';
+  status: 'candidate' | 'prototype' | 'verified' | 'adopted' | 'operational';
+  originatorName: string;
+  clanId: string | null;
+  day: number;
+  materialsUsed: MaterialId[];
+  energyOrFuel: string;
+  verificationSummary: string;
+  visualDescriptor: string;
+}
+
 export interface SerializedKnowledgeState {
   individual: Record<string, KnowledgeId[]>;
   household: Record<string, KnowledgeId[]>;
@@ -555,6 +653,9 @@ export interface SerializedKnowledgeState {
   experiments: ExperimentRecord[];
   dossiers: DiscoveryDossier[];
   prototypes?: InventionPrototype[];
+  provenance?: KnowledgeProvenance[];
+  lostKnowledgeLog?: LostKnowledgeEvent[];
+  scientificExperiments?: ScientificExperiment[];
   teachCountByAgent: Record<string, number>;
   discoveryCountByAgent: Record<string, number>;
   nextExpSeq: number;
@@ -573,6 +674,9 @@ export class KnowledgeSystem {
   public experiments: ExperimentRecord[] = [];
   public dossiers: DiscoveryDossier[] = [];
   public prototypes: InventionPrototype[] = [];
+  public provenance: KnowledgeProvenance[] = [];
+  public lostKnowledgeLog: LostKnowledgeEvent[] = [];
+  public scientificExperiments: ScientificExperiment[] = [];
   public teachCountByAgent: Map<string, number> = new Map();
   public discoveryCountByAgent: Map<string, number> = new Map();
 
@@ -1079,6 +1183,242 @@ export class KnowledgeSystem {
     }
   }
 
+  /**
+   * Scientific Method Trial: tests a structured hypothesis with explicit variables.
+   * Refuted or inconclusive experiments STILL teach the researcher, raising `scientificThinking`
+   * and adding repeatable insight so failed trials meaningfully reduce future error.
+   */
+  public runScientificExperiment(params: {
+    researcher: Inhabitant;
+    targetKnowledgeId: KnowledgeId;
+    hypothesis: string;
+    variables: string[];
+    availableMaterials: Set<MaterialId>;
+    day: number;
+    tick: number;
+    history?: HistoryLog;
+  }): ScientificExperiment {
+    const { researcher, targetKnowledgeId, hypothesis, variables, availableMaterials, day, tick, history } = params;
+    const rec = this.runExperiment({
+      agent: researcher,
+      targetId: targetKnowledgeId,
+      availableMaterials,
+      day,
+      tick,
+      history,
+    });
+    const outcome: ScientificExperiment['outcome'] =
+      rec.outcome === 'discovered'
+        ? 'confirmed'
+        : rec.outcome === 'partial_insight'
+        ? 'inconclusive'
+        : 'refuted';
+    const skillDelta = outcome === 'confirmed' ? 0.045 : outcome === 'inconclusive' ? 0.025 : 0.02;
+    if (researcher.mentalDevelopment) {
+      const cap = Math.max(0.8, Math.min(2.0, researcher.genetics.cognitivePotential ?? 1.2));
+      researcher.mentalDevelopment.scientificThinking = Number(
+        Math.min(cap, (researcher.mentalDevelopment.scientificThinking ?? researcher.mentalDevelopment.reasoning) + skillDelta).toFixed(3)
+      );
+      researcher.mentalDevelopment.reasoning = Number(
+        Math.min(cap, researcher.mentalDevelopment.reasoning + skillDelta * 0.5).toFixed(3)
+      );
+    }
+    const exp: ScientificExperiment = {
+      id: `sci_${this.nextExpSeq++}`,
+      day,
+      researcherId: researcher.id,
+      researcherName: researcher.name,
+      clanId: researcher.clanId,
+      hypothesis,
+      variables: [...variables],
+      targetKnowledgeId,
+      outcome,
+      lessonsLearned:
+        outcome === 'confirmed'
+          ? `Hypothesis confirmed; practical principles of ${KNOWLEDGE_CATALOG[targetKnowledgeId].name} verified.`
+          : outcome === 'inconclusive'
+          ? `Partial signal observed across ${variables.join(', ')}; refined next trial (+${Math.round(rec.insightGain * 100)}% insight).`
+          : `Hypothesis refuted; eliminated dead-end variable configuration and gained empirical rigor (+${Math.round(rec.insightGain * 100)}% insight).`,
+      scientificSkillDelta: skillDelta,
+    };
+    this.scientificExperiments.unshift(exp);
+    if (this.scientificExperiments.length > 150) this.scientificExperiments.pop();
+    if (outcome === 'confirmed') {
+      this.provenance.push({
+        knowledgeId: targetKnowledgeId,
+        holderId: researcher.id,
+        originatorId: researcher.id,
+        learnedFromId: null,
+        transmissionMethod: 'experiment',
+        day,
+      });
+    }
+    return exp;
+  }
+
+  /**
+   * Mortality-Gated Intergenerational Preservation Check:
+   * When an inhabitant dies, checks every knowledge item they held.
+   * If NO other living clan member knows it AND the clan lacks a durable archive (`record_keeping`
+   * or an explicit writing archive institution), that unrecorded knowledge is genuinely LOST
+   * from living clan mastery and logged honestly in world history!
+   */
+  public handleAgentDeathKnowledgeCheck(params: {
+    deceased: Inhabitant;
+    livingInhabitants: Inhabitant[];
+    hasClanArchive: boolean;
+    day: number;
+    tick: number;
+    history?: HistoryLog;
+  }): LostKnowledgeEvent[] {
+    const { deceased, livingInhabitants, hasClanArchive, day, tick, history } = params;
+    const held = this.individual.get(deceased.id);
+    if (!held || held.size === 0) return [];
+
+    const clanId = deceased.clanId;
+    const archivePreserves =
+      hasClanArchive || (clanId ? this.hasClan(clanId, 'record_keeping') : false);
+
+    const lostNow: LostKnowledgeEvent[] = [];
+    for (const kid of held) {
+      const hasOtherLivingCarrier = livingInhabitants.some(
+        (a) =>
+          a.alive &&
+          a.id !== deceased.id &&
+          (!clanId || a.clanId === clanId) &&
+          this.hasIndividual(a.id, kid)
+      );
+      if (hasOtherLivingCarrier || archivePreserves) continue;
+
+      // Unrecorded knowledge dies with its sole living carrier!
+      if (clanId) {
+        this.community.get(clanId)?.delete(kid);
+        this.clan.get(clanId)?.delete(kid);
+      }
+      if (deceased.householdId) {
+        this.household.get(deceased.householdId)?.delete(kid);
+      }
+      const ev: LostKnowledgeEvent = {
+        knowledgeId: kid,
+        name: KNOWLEDGE_CATALOG[kid]?.name ?? kid,
+        clanId,
+        lastCarrierId: deceased.id,
+        lastCarrierName: deceased.name,
+        lostDay: day,
+        reason: `${deceased.name} passed away without teaching a successor or preserving ${KNOWLEDGE_CATALOG[kid]?.name ?? kid} in a written archive.`,
+      };
+      this.lostKnowledgeLog.unshift(ev);
+      if (this.lostKnowledgeLog.length > 120) this.lostKnowledgeLog.pop();
+      lostNow.push(ev);
+
+      history?.record({
+        tick,
+        day,
+        category: 'discovery',
+        title: `Knowledge Lost: ${ev.name}`,
+        description: ev.reason,
+        involvedAgentIds: [deceased.id],
+        clanId: clanId ?? undefined,
+        landmark: true,
+      });
+    }
+    return lostNow;
+  }
+
+  /**
+   * Authoritative Unified Invention Registry aggregating discoveries, compositional prototypes,
+   * operational machines, assembled vehicles, and greenhouses into one clean single source of truth.
+   */
+  public getUnifiedInventionRegistry(extras?: {
+    machines?: Array<{ id: string; name: string; kind: string; clanId: string; builtDay: number; operating: boolean; powered: boolean }>;
+    vehicles?: Array<{ id: string; name: string; typeId: string; clanId: string; builtDay: number; domain: string }>;
+    greenhouses?: Array<{ id: string; clanId: string; builtDay: number; frameMaterial: MaterialId; glazingMaterial: MaterialId }>;
+  }): UnifiedInventionEntry[] {
+    const entries: UnifiedInventionEntry[] = [];
+
+    for (const d of this.dossiers) {
+      entries.push({
+        id: `reg_disc_${d.knowledgeId}`,
+        name: d.name,
+        kind: 'discovery',
+        status: d.spreadLayers.includes('clan') || d.spreadLayers.includes('inter_clan') ? 'adopted' : 'verified',
+        originatorName: d.discovererName,
+        clanId: d.clanId,
+        day: d.discoveredDay,
+        materialsUsed: [...d.materialsUsed],
+        energyOrFuel: 'human_labor',
+        verificationSummary: `Mastered by ${d.learnerIds.length} resident(s); layers: ${d.spreadLayers.join(', ')}`,
+        visualDescriptor: `knowledge_tablet_${d.knowledgeId}`,
+      });
+    }
+
+    for (const p of this.prototypes) {
+      entries.push({
+        id: `reg_proto_${p.id}`,
+        name: p.name,
+        kind: 'prototype',
+        status: p.status,
+        originatorName: p.discovererName,
+        clanId: p.clanId,
+        day: p.verifiedDay ?? p.createdDay,
+        materialsUsed: [],
+        energyOrFuel: 'experimental_craft',
+        verificationSummary: `${p.successCount}/${p.trialsNeededToVerify} successful trials (${p.failuresCount} failures)`,
+        visualDescriptor: `prototype_${p.blueprintId}`,
+      });
+    }
+
+    for (const m of extras?.machines ?? []) {
+      entries.push({
+        id: `reg_mach_${m.id}`,
+        name: m.name,
+        kind: 'machine',
+        status: m.operating ? 'operational' : m.powered ? 'verified' : 'prototype',
+        originatorName: `Clan ${m.clanId} Workshop`,
+        clanId: m.clanId,
+        day: m.builtDay,
+        materialsUsed: [],
+        energyOrFuel: m.kind === 'water_mill' ? 'water_flow' : m.kind === 'steam_engine' ? 'coal_or_coke' : 'electricity',
+        verificationSummary: m.operating ? 'Actively performing conserved input->output work' : m.powered ? 'Powered standby' : 'Awaiting power',
+        visualDescriptor: `3d_machine_${m.kind}`,
+      });
+    }
+
+    for (const v of extras?.vehicles ?? []) {
+      entries.push({
+        id: `reg_veh_${v.id}`,
+        name: v.name,
+        kind: 'vehicle',
+        status: 'operational',
+        originatorName: `Clan ${v.clanId} Transport Yard`,
+        clanId: v.clanId,
+        day: v.builtDay,
+        materialsUsed: [],
+        energyOrFuel: v.domain === 'land' ? 'muscle_or_fuel' : v.domain === 'water' ? 'wind_or_steam' : 'refined_fuel',
+        verificationSummary: `Operational ${v.domain} vehicle (${v.typeId})`,
+        visualDescriptor: `3d_vehicle_${v.typeId}`,
+      });
+    }
+
+    for (const g of extras?.greenhouses ?? []) {
+      entries.push({
+        id: `reg_gh_${g.id}`,
+        name: 'Glazed Microclimate Greenhouse',
+        kind: 'structure',
+        status: 'operational',
+        originatorName: `Clan ${g.clanId} Builders`,
+        clanId: g.clanId,
+        day: g.builtDay,
+        materialsUsed: [g.frameMaterial, g.glazingMaterial],
+        energyOrFuel: 'passive_solar',
+        verificationSummary: 'Active frost protection (+9C..+14C) and moisture retention',
+        visualDescriptor: '3d_greenhouse_glazed',
+      });
+    }
+
+    return entries.sort((a, b) => b.day - a.day);
+  }
+
   public getSummary(clans: Clan[], inhabitants: Inhabitant[]) {
     let topTeacherId: string | null = null;
     let topTeachCount = 0;
@@ -1100,9 +1440,11 @@ export class KnowledgeSystem {
     return {
       totalDossiers: this.dossiers.length,
       totalExperiments: this.experiments.length,
+      totalScientificExperiments: this.scientificExperiments.length,
       totalPrototypes: this.prototypes.length,
       adoptedInventions: this.prototypes.filter((p) => p.status === 'adopted' || p.status === 'verified').length,
       failedExperiments: this.experiments.filter((e) => e.outcome === 'failed').length,
+      lostKnowledgeCount: this.lostKnowledgeLog.length,
       interClanSharedCount: this.interClanShared.size,
       topTeacher: topTeacherId ? { id: topTeacherId, name: byId(topTeacherId)!, count: topTeachCount } : null,
       topDiscoverer: topDiscovererId
@@ -1137,6 +1479,9 @@ export class KnowledgeSystem {
       experiments: JSON.parse(JSON.stringify(this.experiments)),
       dossiers: JSON.parse(JSON.stringify(this.dossiers)),
       prototypes: JSON.parse(JSON.stringify(this.prototypes)),
+      provenance: JSON.parse(JSON.stringify(this.provenance)),
+      lostKnowledgeLog: JSON.parse(JSON.stringify(this.lostKnowledgeLog)),
+      scientificExperiments: JSON.parse(JSON.stringify(this.scientificExperiments)),
       teachCountByAgent: Object.fromEntries(this.teachCountByAgent.entries()),
       discoveryCountByAgent: Object.fromEntries(this.discoveryCountByAgent.entries()),
       nextExpSeq: this.nextExpSeq,
@@ -1159,6 +1504,9 @@ export class KnowledgeSystem {
       this.experiments = [];
       this.dossiers = [];
       this.prototypes = [];
+      this.provenance = [];
+      this.lostKnowledgeLog = [];
+      this.scientificExperiments = [];
       this.nextExpSeq = 1;
       this.nextProtoSeq = 1;
       if (fallbackInhabitants) this.initializeFounders(fallbackInhabitants);
@@ -1184,6 +1532,11 @@ export class KnowledgeSystem {
     this.experiments = Array.isArray(data.experiments) ? JSON.parse(JSON.stringify(data.experiments)) : [];
     this.dossiers = Array.isArray(data.dossiers) ? JSON.parse(JSON.stringify(data.dossiers)) : [];
     this.prototypes = Array.isArray(data.prototypes) ? JSON.parse(JSON.stringify(data.prototypes)) : [];
+    this.provenance = Array.isArray(data.provenance) ? JSON.parse(JSON.stringify(data.provenance)) : [];
+    this.lostKnowledgeLog = Array.isArray(data.lostKnowledgeLog) ? JSON.parse(JSON.stringify(data.lostKnowledgeLog)) : [];
+    this.scientificExperiments = Array.isArray(data.scientificExperiments)
+      ? JSON.parse(JSON.stringify(data.scientificExperiments))
+      : [];
     for (const [k, v] of Object.entries(data.teachCountByAgent ?? {})) this.teachCountByAgent.set(k, Number(v));
     for (const [k, v] of Object.entries(data.discoveryCountByAgent ?? {})) this.discoveryCountByAgent.set(k, Number(v));
     this.nextExpSeq = Number(data.nextExpSeq ?? 1);

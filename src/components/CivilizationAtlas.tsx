@@ -269,7 +269,7 @@ export const CivilizationAtlas: React.FC<Props> = ({
               Civilization Atlas
             </h2>
             <span className="text-xs text-slate-400 font-mono-num whitespace-nowrap">
-              Year {data.year} · Wk {data.week} ({data.season}) · Day {data.dayCount} · {data.livingCount} living · {data.clans.length} clans · Supply {data.moneyAudit.actual.toFixed(0)}{sym}
+              {engine.getFormattedCanonicalDate()} ({data.season}) · {data.livingCount} living · {data.clans.length} clans · Supply {data.moneyAudit.actual.toFixed(0)}{sym}
             </span>
           </div>
           <button
@@ -555,33 +555,94 @@ export const CivilizationAtlas: React.FC<Props> = ({
                 </div>
               )}
 
-              {/* Modular Construction, Transportation & Energy/Industry Telemetry */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              {/* Civilization Survival Monitor & Population Health (No Plot Armor) */}
+              {data.survivalReport && data.survivalReport.clans.length > 0 && (
+                <div className="p-3.5 rounded bg-white/[0.025] border border-white/8 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="font-semibold text-white">Civilization Survival Monitor &amp; Population Health</h3>
+                    <span className="text-[11px] font-mono-num text-slate-400">
+                      Thriving {data.survivalReport.thrivingClans} · Strained/Critical {data.survivalReport.strainedOrCriticalClans} · Extinct {data.survivalReport.extinctClans}
+                    </span>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="border-b border-white/10 text-[10px] uppercase tracking-wider text-slate-400">
+                          <th className="py-1.5 px-2 font-medium">Clan</th>
+                          <th className="py-1.5 px-2 font-medium">Status</th>
+                          <th className="py-1.5 px-2 font-medium">Food</th>
+                          <th className="py-1.5 px-2 font-medium">Water</th>
+                          <th className="py-1.5 px-2 font-medium">Sanitation</th>
+                          <th className="py-1.5 px-2 font-medium">Disease Risk</th>
+                          <th className="py-1.5 px-2 font-medium">Top Alert</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-white/8 font-mono-num">
+                        {data.survivalReport.clans.map((sc) => {
+                          const stColor =
+                            sc.overallStatus === 'thriving'
+                              ? 'text-emerald-300'
+                              : sc.overallStatus === 'stable'
+                              ? 'text-sky-300'
+                              : sc.overallStatus === 'strained'
+                              ? 'text-amber-300'
+                              : 'text-rose-400';
+                          return (
+                            <tr key={`surv_${sc.clanId}`} className="hover:bg-white/[0.03]">
+                              <td className="py-1.5 px-2 font-sans font-medium text-white">{sc.clanName}</td>
+                              <td className={`py-1.5 px-2 uppercase text-[10px] font-semibold ${stColor}`}>{sc.overallStatus}</td>
+                              <td className="py-1.5 px-2 text-slate-200">{Math.round(sc.foodAdequacy * 100)}%</td>
+                              <td className="py-1.5 px-2 text-sky-200">{Math.round(sc.potableWaterScore * 100)}%</td>
+                              <td className="py-1.5 px-2 text-slate-200">{Math.round(sc.sanitationScore * 100)}%</td>
+                              <td className="py-1.5 px-2 text-amber-200">{Math.round(sc.diseaseRisk * 100)}%</td>
+                              <td className="py-1.5 px-2 font-sans text-[11px] text-slate-400 truncate max-w-[220px]">
+                                {sc.alerts[0] ?? 'Healthy food, potable water & shelter balance'}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              {/* Infrastructure Telemetry: Modular, Transport, Energy/Machines & Water/Sanitation */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                 <div className="p-3 rounded bg-white/[0.025] border border-white/8 space-y-1">
                   <div className="text-[10px] uppercase tracking-wider text-slate-400">Modular Structures &amp; Blueprints</div>
                   <div className="text-sm font-mono-num text-white">
-                    {data.modularConstruction?.totalComponents ?? 0} components · {data.modularConstruction?.learnedBlueprints ?? 0} blueprints
+                    {data.modularConstruction?.totalComponents ?? 0} comp · {data.modularConstruction?.learnedBlueprints ?? 0} bp
                   </div>
                   <div className="text-[11px] text-slate-400 font-mono-num">
-                    Avg condition {data.modularConstruction?.avgCondition ?? 100}% · {data.modularConstruction?.needingRepair ?? 0} needing repair
+                    Avg cond {data.modularConstruction?.avgCondition ?? 100}% · {data.modularConstruction?.needingRepair ?? 0} repair
                   </div>
                 </div>
                 <div className="p-3 rounded bg-white/[0.025] border border-white/8 space-y-1">
-                  <div className="text-[10px] uppercase tracking-wider text-slate-400">Transport, Vehicles &amp; Logistics</div>
+                  <div className="text-[10px] uppercase tracking-wider text-slate-400">Transport &amp; Logistics</div>
                   <div className="text-sm font-mono-num text-white">
-                    {data.transportation?.totalVehicles ?? 0} vehicles · {data.transportation?.infrastructureCount ?? 0} routes/hubs
+                    {data.transportation?.totalVehicles ?? 0} vehicles · {data.transportation?.infrastructureCount ?? 0} hubs
                   </div>
                   <div className="text-[11px] text-slate-400 font-mono-num">
-                    {data.transportation?.inTransitShipments ?? 0} in transit · {data.transportation?.deliveredShipments ?? 0} delivered
+                    {data.transportation?.inTransitShipments ?? 0} transit · {data.transportation?.deliveredShipments ?? 0} delivered
                   </div>
                 </div>
                 <div className="p-3 rounded bg-white/[0.025] border border-white/8 space-y-1">
-                  <div className="text-[10px] uppercase tracking-wider text-slate-400">Energy, Comms &amp; Civic Projects</div>
+                  <div className="text-[10px] uppercase tracking-wider text-slate-400">Power Grid &amp; Machines</div>
                   <div className="text-sm font-mono-num text-white">
-                    {data.energyIndustry?.totalOutputKw ?? 0} kW · {data.energyIndustry?.poweredCommCount ?? 0}/{data.energyIndustry?.commNodeCount ?? 0} comms
+                    {data.energyIndustry?.totalOutputKw ?? 0} kW · {data.energyIndustry?.operatingMachineCount ?? 0}/{data.energyIndustry?.machineCount ?? 0} mach
                   </div>
                   <div className="text-[11px] text-slate-400 font-mono-num">
-                    Stored {data.energyIndustry?.totalStoredKwh ?? 0}/{data.energyIndustry?.maxStorageKwh ?? 0} kWh · {data.energyIndustry?.completedProjects ?? 0} civic built
+                    {data.energyIndustry?.powerLinkCount ?? 0} links · {data.energyIndustry?.litLampsCount ?? 0} lit lamps · {data.energyIndustry?.blackoutEvents ?? 0} trips
+                  </div>
+                </div>
+                <div className="p-3 rounded bg-white/[0.025] border border-white/8 space-y-1">
+                  <div className="text-[10px] uppercase tracking-wider text-slate-400">Water, Sanitation &amp; Hydro</div>
+                  <div className="text-sm font-mono-num text-white">
+                    {data.waterEngineering?.operationalWells ?? 0}/{data.waterEngineering?.wells ?? 0} wells · {data.waterEngineering?.conduits ?? 0} conduits
+                  </div>
+                  <div className="text-[11px] text-slate-400 font-mono-num">
+                    {data.waterEngineering?.sanitationNodes ?? 0} sanit · {data.waterEngineering?.hydraulicStructures ?? 0} dams ({data.waterEngineering?.totalHydroKw ?? 0} kW)
                   </div>
                 </div>
               </div>
@@ -1248,9 +1309,9 @@ export const CivilizationAtlas: React.FC<Props> = ({
                   </div>
                 </div>
                 <div className="p-3 rounded bg-white/[0.03] border border-white/8">
-                  <div className="text-slate-400">Inter-Clan Shared</div>
+                  <div className="text-slate-400">Inter-Clan Shared / Lost</div>
                   <div className="text-xl font-semibold font-mono-num text-sky-300 mt-0.5">
-                    {data.knowledge.interClanSharedCount}
+                    {data.knowledge.interClanSharedCount} <span className="text-xs text-rose-300">/ {data.knowledge.lostKnowledgeCount ?? 0} lost</span>
                   </div>
                 </div>
                 <div className="p-3 rounded bg-white/[0.03] border border-white/8">
@@ -1262,6 +1323,44 @@ export const CivilizationAtlas: React.FC<Props> = ({
                   </div>
                 </div>
               </div>
+
+              {/* Authoritative Unified Invention Registry */}
+              {data.unifiedInventionRegistry && data.unifiedInventionRegistry.length > 0 && (
+                <div className="p-3.5 rounded bg-white/[0.025] border border-white/8 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="font-semibold text-white">Authoritative Unified Invention Registry</h3>
+                    <span className="text-[11px] font-mono-num text-slate-400">
+                      {data.unifiedInventionRegistry.length} registered entries (discoveries, prototypes, machines, vehicles &amp; greenhouses)
+                    </span>
+                  </div>
+                  <div className="overflow-x-auto max-h-52 overflow-y-auto border border-white/8 rounded">
+                    <table className="w-full text-left border-collapse text-[11px]">
+                      <thead className="bg-white/[0.04] text-slate-400 sticky top-0">
+                        <tr>
+                          <th className="py-1.5 px-2.5 font-medium">Entry</th>
+                          <th className="py-1.5 px-2.5 font-medium">Kind</th>
+                          <th className="py-1.5 px-2.5 font-medium">Status</th>
+                          <th className="py-1.5 px-2.5 font-medium">Originator</th>
+                          <th className="py-1.5 px-2.5 font-medium">Power / Fuel</th>
+                          <th className="py-1.5 px-2.5 font-medium">Verification</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-white/8">
+                        {data.unifiedInventionRegistry.slice(0, 24).map((entry) => (
+                          <tr key={entry.id} className="hover:bg-white/[0.03]">
+                            <td className="py-1.5 px-2.5 font-medium text-white">{entry.name}</td>
+                            <td className="py-1.5 px-2.5 capitalize text-slate-300">{entry.kind}</td>
+                            <td className="py-1.5 px-2.5 font-mono-num uppercase text-[10px] text-emerald-300">{entry.status}</td>
+                            <td className="py-1.5 px-2.5 text-slate-300">{entry.originatorName}</td>
+                            <td className="py-1.5 px-2.5 font-mono-num text-amber-200">{entry.energyOrFuel.replace(/_/g, ' ')}</td>
+                            <td className="py-1.5 px-2.5 text-slate-400 truncate max-w-[220px]">{entry.verificationSummary}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
 
               <div className="p-3.5 rounded bg-white/[0.025] border border-white/8 space-y-2">
                 <h3 className="font-semibold text-white">Clan Knowledge Layers (Organic Progression)</h3>
@@ -1571,11 +1670,11 @@ export const CivilizationAtlas: React.FC<Props> = ({
                 </div>
 
                 <div className="p-3.5 rounded bg-white/[0.025] border border-white/8 space-y-1.5">
-                  <h3 className="font-semibold text-white">Agriculture & Spoilage</h3>
+                  <h3 className="font-semibold text-white">Agriculture, Greenhouses &amp; Spoilage</h3>
                   <div className="font-mono-num text-[11px] text-slate-300 space-y-1">
                     <div className="flex justify-between">
-                      <span className="font-sans text-slate-400">Cultivated Plots (Mature)</span>
-                      <span className="text-emerald-300">{data.agriculture.totalPlots} ({data.agriculture.maturePlots})</span>
+                      <span className="font-sans text-slate-400">Plots (Mature) / Greenhouses</span>
+                      <span className="text-emerald-300">{data.agriculture.totalPlots} ({data.agriculture.maturePlots}) / {data.agriculture.totalGreenhouses ?? 0}</span>
                     </div>
                     <div className="flex justify-between">
                       <span className="font-sans text-slate-400">Harvested Food / Seeds</span>
@@ -1728,6 +1827,52 @@ export const CivilizationAtlas: React.FC<Props> = ({
                   </button>
                 </div>
               </div>
+
+              {/* Negotiated Shared Towns ("Meeting in the Middle") & Inter-Clan Agreements */}
+              {((data.sharedTowns && data.sharedTowns.length > 0) ||
+                (data.interClanAgreements && data.interClanAgreements.length > 0)) && (
+                <div className="p-3.5 rounded bg-white/[0.025] border border-white/8 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="font-semibold text-white">Negotiated Shared Towns &amp; Inter-Clan Agreements</h3>
+                    <span className="text-[11px] font-mono-num text-slate-400">
+                      {data.sharedTowns?.length ?? 0} shared towns · {data.interClanAgreements?.length ?? 0} agreements
+                    </span>
+                  </div>
+                  {data.sharedTowns && data.sharedTowns.length > 0 && (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                      {data.sharedTowns.map((town) => {
+                        const completedWorks = town.publicWorks.filter((w) => w.completed).length;
+                        const partnerNames = town.participatingClanIds
+                          .map((cid) => data.clans.find((c) => c.id === cid)?.name ?? cid)
+                          .join(' + ');
+                        return (
+                          <div key={town.id} className="p-3 rounded bg-white/[0.03] border border-white/10 space-y-1.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-semibold text-white">{town.name}</span>
+                              <button
+                                onClick={() => {
+                                  onFocusPoint(town.location.x, town.location.y + 1, town.location.z);
+                                  onClose();
+                                }}
+                                className="px-2 py-0.5 rounded bg-white/8 hover:bg-white/16 text-[11px] text-slate-200"
+                              >
+                                Locate
+                              </button>
+                            </div>
+                            <div className="text-[11px] text-emerald-300">{partnerNames}</div>
+                            <div className="text-[11px] font-mono-num text-slate-300">
+                              Stage: {town.stage} · District: {town.districtStage.replace(/_/g, ' ')} · Works {completedWorks}/{town.publicWorks.length}
+                            </div>
+                            <div className="text-[11px] text-slate-400">
+                              Site ({town.location.x}, {town.location.z}) · Fairness {Math.round(town.siteEvaluation.fairnessScore * 100)}% · Preserves clan sovereignty
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Founding & Emergent Clans */}
               {data.clans.length === 0 ? (

@@ -28,7 +28,8 @@ import {
 
 export const POPULATION_SOFT_BUDGET = 25000;
 export const HARD_POPULATION_SAFETY_CEILING = 100000;
-export const GESTATION_DAYS = 3.2;
+/** 9 canonical months = 270 simulated days (0.75 of a 360-day canonical year) */
+export const GESTATION_DAYS = 270;
 
 export interface CarryingCapacityBreakdown {
   total: number;
@@ -182,12 +183,156 @@ export interface Clan {
   carePackagesReceived: number;
 }
 
+export interface SurvivalPriorityWeights {
+  food: number;
+  water: number;
+  shelter: number;
+  sanitation: number;
+  childcare: number;
+  farming: number;
+  exploration: number;
+  trade: number;
+}
+
+export interface HouseholdSurvivalDiagnostic {
+  householdId: string;
+  householdName: string;
+  clanId: string | null;
+  livingMembers: number;
+  dependentsCount: number;
+  adultCaretakers: number;
+  hasHome: boolean;
+  spareBeds: number;
+  foodUnits: number;
+  avgHealth: number;
+  avgHydration: number;
+  riskLevel: 'healthy' | 'strained' | 'at_risk' | 'critical';
+  issues: string[];
+}
+
+export interface ClanSurvivalDiagnostic {
+  clanId: string;
+  clanName: string;
+  livingMembers: number;
+  foodAdequacy: number; // 0..1
+  potableWaterScore: number; // 0..1
+  sanitationScore: number; // 0..1
+  diseaseRisk: number; // 0..1
+  shelterCoverage: number; // 0..1
+  childcareCoverage: number; // 0..1
+  farmHealthScore: number; // 0..1
+  livestockCount: number;
+  constructionSafetyScore: number; // 0..1
+  contactedClansCount: number;
+  isolated: boolean;
+  lineageReport: ClanLineageResilienceReport;
+  priorityWeights: SurvivalPriorityWeights;
+  overallStatus: 'thriving' | 'stable' | 'strained' | 'critical' | 'extinct';
+  alerts: string[];
+}
+
+export interface CivilizationSurvivalReport {
+  day: number;
+  totalLiving: number;
+  totalClans: number;
+  thrivingClans: number;
+  strainedOrCriticalClans: number;
+  extinctClans: number;
+  clans: ClanSurvivalDiagnostic[];
+  households: HouseholdSurvivalDiagnostic[];
+}
+
+export type SharedTownStage = 'proposed' | 'agreed' | 'surveying' | 'building' | 'active';
+export type SharedTownDistrictStage =
+  | 'outpost_square'
+  | 'recurring_market'
+  | 'commercial_district'
+  | 'joint_civic_hub';
+
+export interface SharedTownSiteEvaluation {
+  x: number;
+  y: number;
+  z: number;
+  avgTravelDistanceM: number;
+  fairnessScore: number; // 0..1 (1 = equidistant midpoint)
+  terrainScore: number; // 0..1
+  waterProximityScore: number; // 0..1
+  floodSafetyScore: number; // 0..1
+  tradeConvenienceScore: number; // 0..1
+  overallScore: number; // 0..1
+  summary: string;
+}
+
+export interface SharedTownContribution {
+  clanId: string;
+  materialsContributed: number;
+  laborHours: number;
+  currencyContributed: number;
+  foodContributed: number;
+}
+
+export interface SharedTownPublicWork {
+  id: string;
+  kind: 'market_square' | 'bridge' | 'shared_cistern' | 'market_hall' | 'road_hub' | 'meeting_hall';
+  label: string;
+  requiredMaterials: number;
+  contributedMaterials: number;
+  requiredLaborHours: number;
+  completedLaborHours: number;
+  completed: boolean;
+  completedDay: number | null;
+}
+
+export interface SharedTownProposal {
+  id: string;
+  proposedName: string;
+  proposerClanId: string;
+  invitedClanIds: string[];
+  votes: Record<string, 'pending' | 'approved' | 'rejected'>;
+  site: SharedTownSiteEvaluation;
+  proposedDay: number;
+  status: 'pending' | 'approved' | 'rejected';
+}
+
+export interface SharedTown {
+  id: string;
+  name: string;
+  participatingClanIds: string[];
+  location: { x: number; y: number; z: number };
+  siteEvaluation: SharedTownSiteEvaluation;
+  stage: SharedTownStage;
+  districtStage: SharedTownDistrictStage;
+  foundedDay: number;
+  contributions: Record<string, SharedTownContribution>;
+  publicWorks: SharedTownPublicWork[];
+  marketTradeVolume: number;
+  recurringMarketDays: number;
+  /** Strictly preserves clan sovereignty: shared neutral ground, never merges clans */
+  preservesClanOwnership: true;
+}
+
+export interface InterClanAgreement {
+  id: string;
+  type: 'trade' | 'water_rights' | 'shared_town' | 'joint_infrastructure';
+  clanIds: string[];
+  title: string;
+  terms: string;
+  signedDay: number;
+  active: boolean;
+}
+
 export interface SerializedSocietyState {
   households: Household[];
   clans: Clan[];
+  sharedTowns?: SharedTown[];
+  sharedTownProposals?: SharedTownProposal[];
+  interClanAgreements?: InterClanAgreement[];
   nextChildSeq: number;
   nextHouseholdSeq: number;
   nextClanSeq: number;
+  nextSharedTownSeq?: number;
+  nextProposalSeq?: number;
+  nextAgreementSeq?: number;
   totalBirths: number;
   totalDeaths: number;
   rngState: number;
@@ -258,12 +403,18 @@ export function areCloseRelatives(a: Inhabitant, b: Inhabitant): boolean {
 export class SocietySystem {
   public households: Household[] = [];
   public clans: Clan[] = [];
+  public sharedTowns: SharedTown[] = [];
+  public sharedTownProposals: SharedTownProposal[] = [];
+  public interClanAgreements: InterClanAgreement[] = [];
   public totalBirths = 0;
   public totalDeaths = 0;
 
   private nextChildSeq = 1;
   private nextHouseholdSeq = 1;
   private nextClanSeq = 1;
+  private nextSharedTownSeq = 1;
+  private nextProposalSeq = 1;
+  private nextAgreementSeq = 1;
   private rngState: number;
   private prng: () => number;
   private householdById = new Map<string, Household>();
@@ -666,11 +817,11 @@ export class SocietySystem {
         }
       }
 
-      // Natural mortality curve past expected lifespan (avoids arbitrary sudden young deaths)
+      // Natural mortality curve past expected lifespan (year-invariant across 360-day canonical calendar)
       if (agent.ageYears >= agent.expectedLifespanYears - 4) {
         const overYears = Math.max(0, agent.ageYears - (agent.expectedLifespanYears - 4));
-        const dailyRisk = 0.004 + Math.pow(overYears / 10, 2.2) * 0.08 * (1.2 - agent.health / 160);
-        if (this.rand() < dailyRisk * dtDays) {
+        const annualRisk = 0.112 + Math.pow(overYears / 10, 2.2) * 2.24 * (1.2 - agent.health / 160);
+        if (this.rand() < annualRisk * ageDeltaYears) {
           this.handleInhabitantDeath(
             agent,
             'Old age',
@@ -777,11 +928,12 @@ export class SocietySystem {
         const clanLivingCount = a.clanId ? (livingByClan.get(a.clanId)?.length ?? 0) : 0;
         const earlyClanCohesion =
           a.clanId && a.clanId === b.clanId && clanLivingCount <= 10 && clanLivingCount >= 2 ? 1.35 : 1.0;
+        const dtSocialYearEquiv = (effSocialDtDays / DAYS_PER_YEAR) * 28;
         const bondGain =
           0.045 *
           compat *
           earlyClanCohesion *
-          effSocialDtDays *
+          dtSocialYearEquiv *
           (0.6 + (a.personality.sociability + b.personality.sociability) * 0.4);
         relAB.affinity = Number(clamp(relAB.affinity + bondGain, 0, 1).toFixed(3));
         relBA.affinity = Number(clamp(relBA.affinity + bondGain, 0, 1).toFixed(3));
@@ -802,7 +954,7 @@ export class SocietySystem {
         ) {
           // Non-coercive early-clan family stability encouragement (still requires genuine affinity,
           // unrelated partners, and eligible age — never forces pairings).
-          const partnerChance = 0.38 * earlyClanCohesion * effSocialDtDays;
+          const partnerChance = 0.38 * earlyClanCohesion * dtSocialYearEquiv;
           if (this.rand() < partnerChance) {
             this.formPartnership(a, b, dayCount, tick, history);
           }
@@ -817,6 +969,7 @@ export class SocietySystem {
       HARD_POPULATION_SAFETY_CEILING,
       Math.max(18, Math.round(carryingCapacity ?? POPULATION_SOFT_BUDGET))
     );
+    const dtYearEquiv = (dtDays / DAYS_PER_YEAR) * 28;
     if (livingCount < effectiveCap && worldFood >= Math.max(4, livingCount * 0.65)) {
       const crowdingFactor = Math.max(0.08, 1 - Math.pow(livingCount / Math.max(12, effectiveCap), 2));
       for (let i = 0; i < livingAdults.length; i++) {
@@ -828,7 +981,7 @@ export class SocietySystem {
           !mother.partnerId ||
           mother.ageYears < 18 ||
           mother.ageYears > 46 ||
-          dayCount - mother.lastBirthDay < 4.5
+          (mother.lastBirthDay > 0 && dayCount - mother.lastBirthDay < 300)
         ) {
           continue;
         }
@@ -869,7 +1022,7 @@ export class SocietySystem {
           stabilityBonus *
           earlyClanLineageCareBonus *
           crowdingFactor *
-          dtDays;
+          dtYearEquiv;
 
         if (this.rand() < conceptionProb) {
           mother.pregnancy = {
@@ -2133,13 +2286,718 @@ export class SocietySystem {
     );
   }
 
+  /**
+   * Civilization Survival Monitor & Population Health Diagnostics.
+   * Evaluates per-clan and per-household survival health from real world metrics and emits
+   * autonomous non-coercive priority weights — ZERO plot armor, ZERO forced births, ZERO resurrection.
+   */
+  public evaluateCivilizationSurvival(params: {
+    day: number;
+    inhabitants: Inhabitant[];
+    getHouseholdHousingScore?: (householdId: string) => { hasHome: boolean; spareCapacity: number };
+    getClanFoodSupply?: (clanId: string) => number;
+    getClanWaterMetrics?: (clanId: string) => { potableScore: number; sanitationScore: number; diseaseRisk: number };
+    getClanFarmHealth?: (clanId: string) => { farmHealthScore: number; livestockCount: number };
+    getClanConstructionSafety?: (clanId: string) => number;
+  }): CivilizationSurvivalReport {
+    const {
+      day,
+      inhabitants,
+      getHouseholdHousingScore,
+      getClanFoodSupply,
+      getClanWaterMetrics,
+      getClanFarmHealth,
+      getClanConstructionSafety,
+    } = params;
+
+    const agentById = new Map<string, Inhabitant>();
+    let totalLiving = 0;
+    for (let i = 0; i < inhabitants.length; i++) {
+      const a = inhabitants[i];
+      agentById.set(a.id, a);
+      if (a.alive) totalLiving++;
+    }
+
+    const householdDiags: HouseholdSurvivalDiagnostic[] = [];
+    for (const hh of this.households) {
+      let livingMembers = 0;
+      let dependentsCount = 0;
+      let adultCaretakers = 0;
+      let healthSum = 0;
+      let hydrationSum = 0;
+      for (const id of hh.memberIds) {
+        const a = agentById.get(id);
+        if (!a || !a.alive) continue;
+        livingMembers++;
+        healthSum += a.health;
+        hydrationSum += a.hydration;
+        if (a.lifeStage === 'infant' || a.lifeStage === 'child') dependentsCount++;
+        else if (a.lifeStage === 'adult' || a.lifeStage === 'elder') adultCaretakers++;
+      }
+      if (livingMembers === 0) continue;
+      const housing = getHouseholdHousingScore?.(hh.id) ?? { hasHome: Boolean(hh.homePropertyId), spareCapacity: 0 };
+      const foodUnits = getTotalEdibleCount(hh.inventory);
+      const avgHealth = Number((healthSum / livingMembers).toFixed(1));
+      const avgHydration = Number((hydrationSum / livingMembers).toFixed(1));
+      const issues: string[] = [];
+      if (!housing.hasHome) issues.push('Household lacks a finished home.');
+      if (foodUnits < livingMembers) issues.push('Low pantry food reserves.');
+      if (avgHydration < 50) issues.push('Household hydration is strained.');
+      if (avgHealth < 60) issues.push('Low average household health.');
+      if (dependentsCount > 0 && adultCaretakers === 0) issues.push('Dependents lack adult caretaker.');
+
+      const riskLevel: HouseholdSurvivalDiagnostic['riskLevel'] =
+        avgHealth < 40 || avgHydration < 30 || (dependentsCount > 0 && adultCaretakers === 0)
+          ? 'critical'
+          : issues.length >= 2
+          ? 'at_risk'
+          : issues.length === 1
+          ? 'strained'
+          : 'healthy';
+
+      householdDiags.push({
+        householdId: hh.id,
+        householdName: hh.name,
+        clanId: hh.clanId,
+        livingMembers,
+        dependentsCount,
+        adultCaretakers,
+        hasHome: housing.hasHome,
+        spareBeds: housing.spareCapacity,
+        foodUnits,
+        avgHealth,
+        avgHydration,
+        riskLevel,
+        issues,
+      });
+    }
+
+    let thrivingClans = 0;
+    let strainedOrCriticalClans = 0;
+    let extinctClans = 0;
+
+    const clanDiags: ClanSurvivalDiagnostic[] = this.clans.map((clan) => {
+      const lineage = this.evaluateClanLineageResilience(
+        clan,
+        inhabitants,
+        getHouseholdHousingScore,
+        getClanFoodSupply?.(clan.id)
+      );
+      const water = getClanWaterMetrics?.(clan.id) ?? {
+        potableScore: 0.72,
+        sanitationScore: 0.65,
+        diseaseRisk: 0.12,
+      };
+      const farm = getClanFarmHealth?.(clan.id) ?? { farmHealthScore: 0.5, livestockCount: 0 };
+      const constructionSafetyScore = Number(clamp(getClanConstructionSafety?.(clan.id) ?? 0.9, 0, 1).toFixed(2));
+      const dependents = lineage.ageDistribution.infants + lineage.ageDistribution.children;
+      const caretakers = lineage.ageDistribution.adults + lineage.ageDistribution.elders;
+      const childcareCoverage =
+        dependents === 0 ? 1.0 : Number(clamp(caretakers / Math.max(1, dependents * 0.65), 0, 1).toFixed(2));
+      const contactedClansCount = Array.isArray(clan.discoveredClanIds) ? clan.discoveredClanIds.length : 0;
+      const isolated = this.clans.length > 1 && contactedClansCount === 0;
+
+      // Autonomous priority weights derived strictly from real shortages/pressures
+      const priorityWeights: SurvivalPriorityWeights = {
+        food: Number(clamp(1.3 - lineage.foodSecurity * 0.9, 0.2, 1.5).toFixed(2)),
+        water: Number(clamp(1.35 - water.potableScore * 0.95, 0.2, 1.5).toFixed(2)),
+        shelter: Number(clamp(1.25 - lineage.shelterSecurity * 0.85, 0.2, 1.4).toFixed(2)),
+        sanitation: Number(clamp(0.3 + water.diseaseRisk * 1.1 + (1 - water.sanitationScore) * 0.5, 0.15, 1.4).toFixed(2)),
+        childcare: Number(clamp(dependents > 0 ? 1.2 - childcareCoverage * 0.7 : 0.2, 0.15, 1.35).toFixed(2)),
+        farming: Number(clamp(1.1 - farm.farmHealthScore * 0.65 + (1 - lineage.foodSecurity) * 0.4, 0.25, 1.4).toFixed(2)),
+        exploration: Number(clamp(isolated ? 0.95 : 0.45, 0.2, 1.2).toFixed(2)),
+        trade: Number(clamp(contactedClansCount > 0 ? 0.75 : 0.15, 0.1, 1.2).toFixed(2)),
+      };
+
+      const alerts: string[] = [...lineage.riskReasons];
+      if (water.potableScore < 0.45) alerts.push('Potable water scarcity detected — prioritize well or conduit.');
+      if (water.diseaseRisk > 0.35) alerts.push('Elevated sanitation/waterborne disease risk.');
+      if (childcareCoverage < 0.75) alerts.push('High dependent-to-adult ratio strains childcare.');
+      if (isolated) alerts.push('Clan remains geographically isolated without inter-clan contact.');
+      if (constructionSafetyScore < 0.65) alerts.push('Aging or damaged building components require repair.');
+
+      let overallStatus: ClanSurvivalDiagnostic['overallStatus'] = 'stable';
+      if (lineage.livingMembers === 0) {
+        overallStatus = 'extinct';
+        extinctClans++;
+      } else if (
+        lineage.extinctionRisk === 'critical' ||
+        lineage.extinctionRisk === 'endangered' ||
+        water.potableScore < 0.25 ||
+        water.diseaseRisk > 0.6
+      ) {
+        overallStatus = 'critical';
+        strainedOrCriticalClans++;
+      } else if (
+        lineage.extinctionRisk === 'fragile' ||
+        lineage.foodSecurity < 0.5 ||
+        lineage.shelterSecurity < 0.55 ||
+        water.potableScore < 0.5
+      ) {
+        overallStatus = 'strained';
+        strainedOrCriticalClans++;
+      } else if (
+        lineage.livingMembers >= 8 &&
+        lineage.foodSecurity >= 0.75 &&
+        lineage.shelterSecurity >= 0.75 &&
+        water.potableScore >= 0.7
+      ) {
+        overallStatus = 'thriving';
+        thrivingClans++;
+      }
+
+      return {
+        clanId: clan.id,
+        clanName: clan.name,
+        livingMembers: lineage.livingMembers,
+        foodAdequacy: lineage.foodSecurity,
+        potableWaterScore: Number(clamp(water.potableScore, 0, 1).toFixed(2)),
+        sanitationScore: Number(clamp(water.sanitationScore, 0, 1).toFixed(2)),
+        diseaseRisk: Number(clamp(water.diseaseRisk, 0, 1).toFixed(2)),
+        shelterCoverage: lineage.shelterSecurity,
+        childcareCoverage,
+        farmHealthScore: Number(clamp(farm.farmHealthScore, 0, 1).toFixed(2)),
+        livestockCount: farm.livestockCount,
+        constructionSafetyScore,
+        contactedClansCount,
+        isolated,
+        lineageReport: lineage,
+        priorityWeights,
+        overallStatus,
+        alerts,
+      };
+    });
+
+    return {
+      day,
+      totalLiving,
+      totalClans: this.clans.length,
+      thrivingClans,
+      strainedOrCriticalClans,
+      extinctClans,
+      clans: clanDiags,
+      households: householdDiags,
+    };
+  }
+
+  /**
+   * Evaluates a negotiated "meeting in the middle" candidate site for a Shared Town between 2+ clans.
+   */
+  public evaluateSharedTownSite(params: {
+    clanIds: string[];
+    getGroundY: (x: number, z: number) => number;
+    waterLevelY?: number;
+  }): SharedTownSiteEvaluation | null {
+    const clans = params.clanIds.map((id) => this.getClan(id)).filter((c): c is Clan => Boolean(c));
+    if (clans.length < 2) return null;
+
+    const waterY = params.waterLevelY ?? 15.5;
+    let sumX = 0;
+    let sumZ = 0;
+    for (const c of clans) {
+      sumX += c.territoryCenter.x;
+      sumZ += c.territoryCenter.z;
+    }
+    const baseMidX = sumX / clans.length;
+    const baseMidZ = sumZ / clans.length;
+
+    // Sample 9 local offsets around the true midpoint to find dry, buildable, water-accessible ground
+    const offsets = [
+      [0, 0], [8, 0], [-8, 0], [0, 8], [0, -8],
+      [14, 14], [-14, 14], [14, -14], [-14, -14],
+    ];
+
+    let best: SharedTownSiteEvaluation | null = null;
+    for (const [ox, oz] of offsets) {
+      const cx = Math.round(baseMidX + ox);
+      const cz = Math.round(baseMidZ + oz);
+      const cy = params.getGroundY(cx, cz);
+      const distances = clans.map((c) => Math.hypot(c.territoryCenter.x - cx, c.territoryCenter.z - cz));
+      const avgDist = distances.reduce((s, d) => s + d, 0) / distances.length;
+      const maxDev = Math.max(...distances) - Math.min(...distances);
+      const fairnessScore = clamp(1 - maxDev / Math.max(40, avgDist * 1.4), 0.25, 1);
+
+      // Gentle slope check
+      const slope =
+        Math.abs(params.getGroundY(cx + 3, cz) - cy) +
+        Math.abs(params.getGroundY(cx, cz + 3) - cy);
+      const aboveWater = cy - waterY;
+      const terrainScore = aboveWater < 0.8 ? 0.1 : clamp(1 - slope * 0.14, 0.25, 1);
+      const floodSafetyScore = aboveWater < 0.8 ? 0.1 : aboveWater < 2.2 ? 0.6 : 0.94;
+      const waterProximityScore = aboveWater >= 0.8 && aboveWater <= 9 ? 0.9 : 0.65;
+      const tradeConvenienceScore = clamp(1 - Math.max(0, avgDist - 35) / 260, 0.3, 1);
+
+      const overallScore = Number(
+        (
+          fairnessScore * 0.3 +
+          terrainScore * 0.22 +
+          waterProximityScore * 0.18 +
+          floodSafetyScore * 0.15 +
+          tradeConvenienceScore * 0.15
+        ).toFixed(2)
+      );
+
+      if (!best || overallScore > best.overallScore) {
+        best = {
+          x: cx,
+          y: Number(cy.toFixed(1)),
+          z: cz,
+          avgTravelDistanceM: Number(avgDist.toFixed(1)),
+          fairnessScore: Number(fairnessScore.toFixed(2)),
+          terrainScore: Number(terrainScore.toFixed(2)),
+          waterProximityScore: Number(waterProximityScore.toFixed(2)),
+          floodSafetyScore: Number(floodSafetyScore.toFixed(2)),
+          tradeConvenienceScore: Number(tradeConvenienceScore.toFixed(2)),
+          overallScore,
+          summary: `Midpoint (${cx}, ${cz}) · avg travel ${avgDist.toFixed(0)}m · fairness ${Math.round(fairnessScore * 100)}%`,
+        };
+      }
+    }
+
+    return best;
+  }
+
+  /**
+   * Proposes a Shared Town between contacted clans (requires genuine physical contact).
+   */
+  public proposeSharedTown(params: {
+    proposerClanId: string;
+    partnerClanIds: string[];
+    day: number;
+    tick: number;
+    getGroundY: (x: number, z: number) => number;
+    history: HistoryLog;
+    proposedName?: string;
+  }): SharedTownProposal | null {
+    const proposer = this.getClan(params.proposerClanId);
+    if (!proposer) return null;
+
+    const validPartners = params.partnerClanIds.filter((pid) => {
+      if (pid === proposer.id) return false;
+      const other = this.getClan(pid);
+      if (!other) return false;
+      return proposer.discoveredClanIds.includes(pid) || other.discoveredClanIds.includes(proposer.id);
+    });
+    if (validPartners.length === 0) return null;
+
+    const allClanIds = [proposer.id, ...validPartners];
+    const sortedKey = [...allClanIds].sort().join('|');
+    const alreadyExists =
+      this.sharedTowns.some((t) => [...t.participatingClanIds].sort().join('|') === sortedKey) ||
+      this.sharedTownProposals.some(
+        (p) => p.status !== 'rejected' && [p.proposerClanId, ...p.invitedClanIds].sort().join('|') === sortedKey
+      );
+    if (alreadyExists) return null;
+
+    const site = this.evaluateSharedTownSite({ clanIds: allClanIds, getGroundY: params.getGroundY });
+    if (!site || site.overallScore < 0.4) return null;
+
+    const partnerName = this.getClan(validPartners[0])?.name.split(' ')[0] ?? 'Crossroads';
+    const propName =
+      params.proposedName ??
+      `${proposer.name.split(' ')[0]}-${partnerName} Commons`;
+
+    const votes: Record<string, 'pending' | 'approved' | 'rejected'> = { [proposer.id]: 'approved' };
+    for (const pid of validPartners) votes[pid] = 'pending';
+
+    const proposal: SharedTownProposal = {
+      id: `stprop_${this.nextProposalSeq++}`,
+      proposedName: propName,
+      proposerClanId: proposer.id,
+      invitedClanIds: validPartners,
+      votes,
+      site,
+      proposedDay: params.day,
+      status: 'pending',
+    };
+    this.sharedTownProposals.push(proposal);
+
+    params.history.record({
+      tick: params.tick,
+      day: params.day,
+      category: 'clan',
+      title: `Shared Town Proposed: ${propName}`,
+      description: `${proposer.name} proposed a joint meeting-in-the-middle town (${propName}) at (${site.x}, ${site.z}) with ${validPartners.map((id) => this.getClan(id)?.name ?? id).join(', ')}.`,
+      clanId: proposer.id,
+      location: { x: site.x, y: Math.round(site.y), z: site.z },
+      landmark: true,
+    });
+
+    return proposal;
+  }
+
+  /**
+   * Records an invited clan's vote on a Shared Town proposal. When all participating clans approve,
+   * signs an InterClanAgreement and establishes the SharedTown (preserving separate clan ownership).
+   */
+  public voteOnSharedTownProposal(params: {
+    proposalId: string;
+    clanId: string;
+    approve: boolean;
+    day: number;
+    tick: number;
+    history: HistoryLog;
+  }): { proposal: SharedTownProposal; createdTown: SharedTown | null } | null {
+    const proposal = this.sharedTownProposals.find((p) => p.id === params.proposalId);
+    if (!proposal || proposal.status !== 'pending') return null;
+    if (!(params.clanId in proposal.votes)) return null;
+
+    proposal.votes[params.clanId] = params.approve ? 'approved' : 'rejected';
+
+    if (!params.approve) {
+      proposal.status = 'rejected';
+      return { proposal, createdTown: null };
+    }
+
+    const allApproved = Object.values(proposal.votes).every((v) => v === 'approved');
+    if (!allApproved) return { proposal, createdTown: null };
+
+    proposal.status = 'approved';
+    const participatingClanIds = [proposal.proposerClanId, ...proposal.invitedClanIds];
+    const contributions: Record<string, SharedTownContribution> = {};
+    for (const cid of participatingClanIds) {
+      contributions[cid] = {
+        clanId: cid,
+        materialsContributed: 0,
+        laborHours: 0,
+        currencyContributed: 0,
+        foodContributed: 0,
+      };
+    }
+
+    const town: SharedTown = {
+      id: `stown_${this.nextSharedTownSeq++}`,
+      name: proposal.proposedName,
+      participatingClanIds,
+      location: { x: proposal.site.x, y: proposal.site.y, z: proposal.site.z },
+      siteEvaluation: { ...proposal.site },
+      stage: 'agreed',
+      districtStage: 'outpost_square',
+      foundedDay: params.day,
+      contributions,
+      publicWorks: [
+        {
+          id: `pw_${this.nextSharedTownSeq}_sq`,
+          kind: 'market_square',
+          label: 'Joint Town Square & Survey Markers',
+          requiredMaterials: 12,
+          contributedMaterials: 0,
+          requiredLaborHours: 16,
+          completedLaborHours: 0,
+          completed: false,
+          completedDay: null,
+        },
+        {
+          id: `pw_${this.nextSharedTownSeq}_cistern`,
+          kind: 'shared_cistern',
+          label: 'Shared Town Cistern & Wellhead',
+          requiredMaterials: 16,
+          contributedMaterials: 0,
+          requiredLaborHours: 20,
+          completedLaborHours: 0,
+          completed: false,
+          completedDay: null,
+        },
+        {
+          id: `pw_${this.nextSharedTownSeq}_hall`,
+          kind: 'market_hall',
+          label: 'Inter-Clan Market Hall & Stalls',
+          requiredMaterials: 24,
+          contributedMaterials: 0,
+          requiredLaborHours: 32,
+          completedLaborHours: 0,
+          completed: false,
+          completedDay: null,
+        },
+        {
+          id: `pw_${this.nextSharedTownSeq}_hub`,
+          kind: 'meeting_hall',
+          label: 'Joint Civic Council & Road Hub',
+          requiredMaterials: 32,
+          contributedMaterials: 0,
+          requiredLaborHours: 40,
+          completedLaborHours: 0,
+          completed: false,
+          completedDay: null,
+        },
+      ],
+      marketTradeVolume: 0,
+      recurringMarketDays: 0,
+      preservesClanOwnership: true,
+    };
+
+    this.sharedTowns.push(town);
+
+    // Sign formal shared town agreement & raise mutual diplomatic affinity
+    this.signInterClanAgreement({
+      type: 'shared_town',
+      clanIds: participatingClanIds,
+      title: `${town.name} Joint Charter`,
+      terms: `Shared commercial & civic town at (${town.location.x}, ${town.location.z}) with conserved clan contributions; each clan retains sovereign identity and private property.`,
+      day: params.day,
+      tick: params.tick,
+      history: params.history,
+    });
+
+    for (const aId of participatingClanIds) {
+      const ca = this.getClan(aId);
+      if (!ca) continue;
+      for (const bId of participatingClanIds) {
+        if (aId === bId) continue;
+        const rel = ca.relations[bId] ?? { affinity: 0.2, status: 'neutral' as const, tradeCount: 0 };
+        rel.affinity = Number(clamp(rel.affinity + 0.18, -1, 1).toFixed(2));
+        if (rel.affinity >= 0.45) rel.status = 'allied';
+        else if (rel.affinity >= 0.2) rel.status = 'friendly';
+        ca.relations[bId] = rel;
+      }
+    }
+
+    return { proposal, createdTown: town };
+  }
+
+  /**
+   * Records a conserved contribution of materials, labor, currency, or food from a participating clan
+   * to a Shared Town's active public work and advances its town/district stage truthfully.
+   */
+  public contributeToSharedTown(params: {
+    townId: string;
+    clanId: string;
+    materials?: number;
+    laborHours?: number;
+    currency?: number;
+    food?: number;
+    day: number;
+    tick: number;
+    history?: HistoryLog;
+  }): { accepted: boolean; stageChanged: boolean; districtStageChanged: boolean; completedWorkLabel?: string } {
+    const town = this.sharedTowns.find((t) => t.id === params.townId);
+    if (!town || !town.participatingClanIds.includes(params.clanId)) {
+      return { accepted: false, stageChanged: false, districtStageChanged: false };
+    }
+    const ledger = town.contributions[params.clanId] ?? {
+      clanId: params.clanId,
+      materialsContributed: 0,
+      laborHours: 0,
+      currencyContributed: 0,
+      foodContributed: 0,
+    };
+    const mat = Math.max(0, Math.round(params.materials ?? 0));
+    const labor = Math.max(0, Number((params.laborHours ?? 0).toFixed(2)));
+    const cur = Math.max(0, Number((params.currency ?? 0).toFixed(2)));
+    const food = Math.max(0, Math.round(params.food ?? 0));
+
+    ledger.materialsContributed += mat;
+    ledger.laborHours = Number((ledger.laborHours + labor).toFixed(2));
+    ledger.currencyContributed = Number((ledger.currencyContributed + cur).toFixed(2));
+    ledger.foodContributed += food;
+    town.contributions[params.clanId] = ledger;
+
+    const prevStage = town.stage;
+    const prevDistrict = town.districtStage;
+    let completedWorkLabel: string | undefined;
+
+    if (town.stage === 'agreed') town.stage = 'surveying';
+
+    const activeWork = town.publicWorks.find((w) => !w.completed);
+    if (activeWork) {
+      activeWork.contributedMaterials = Math.min(
+        activeWork.requiredMaterials,
+        activeWork.contributedMaterials + mat
+      );
+      activeWork.completedLaborHours = Math.min(
+        activeWork.requiredLaborHours,
+        Number((activeWork.completedLaborHours + labor).toFixed(2))
+      );
+      if (town.stage === 'surveying' && (activeWork.contributedMaterials > 0 || activeWork.completedLaborHours > 0)) {
+        town.stage = 'building';
+      }
+      if (
+        activeWork.contributedMaterials >= activeWork.requiredMaterials &&
+        activeWork.completedLaborHours >= activeWork.requiredLaborHours
+      ) {
+        activeWork.completed = true;
+        activeWork.completedDay = params.day;
+        completedWorkLabel = activeWork.label;
+        params.history?.record({
+          tick: params.tick,
+          day: params.day,
+          category: 'housing',
+          title: `${town.name}: ${activeWork.label} Completed`,
+          description: `Participating clans completed ${activeWork.label} in ${town.name} through pooled contributions.`,
+          clanId: params.clanId,
+          location: { x: town.location.x, y: Math.round(town.location.y), z: town.location.z },
+          landmark: true,
+        });
+      }
+    }
+
+    const completedCount = town.publicWorks.filter((w) => w.completed).length;
+    if (completedCount >= 1) {
+      town.stage = 'active';
+    }
+    if (completedCount >= 4) {
+      town.districtStage = 'joint_civic_hub';
+    } else if (completedCount >= 3 || town.marketTradeVolume >= 120) {
+      town.districtStage = 'commercial_district';
+    } else if (completedCount >= 2 || town.recurringMarketDays >= 2) {
+      town.districtStage = 'recurring_market';
+    } else {
+      town.districtStage = 'outpost_square';
+    }
+
+    return {
+      accepted: true,
+      stageChanged: town.stage !== prevStage,
+      districtStageChanged: town.districtStage !== prevDistrict,
+      completedWorkLabel,
+    };
+  }
+
+  public signInterClanAgreement(params: {
+    type: InterClanAgreement['type'];
+    clanIds: string[];
+    title: string;
+    terms: string;
+    day: number;
+    tick: number;
+    history?: HistoryLog;
+  }): InterClanAgreement {
+    const agreement: InterClanAgreement = {
+      id: `agree_${this.nextAgreementSeq++}`,
+      type: params.type,
+      clanIds: [...params.clanIds],
+      title: params.title,
+      terms: params.terms,
+      signedDay: params.day,
+      active: true,
+    };
+    this.interClanAgreements.push(agreement);
+    params.history?.record({
+      tick: params.tick,
+      day: params.day,
+      category: 'clan',
+      title: `Inter-Clan Agreement: ${agreement.title}`,
+      description: agreement.terms,
+      clanId: params.clanIds[0],
+      landmark: true,
+    });
+    return agreement;
+  }
+
+  /**
+   * Autonomous Shared Town negotiation & public works progression when contacted clans
+   * have sufficient population, surplus construction materials, and friendly relations.
+   */
+  public stepSharedTowns(params: {
+    day: number;
+    tick: number;
+    inhabitants: Inhabitant[];
+    getGroundY: (x: number, z: number) => number;
+    consumeClanMaterials: (clanId: string, maxUnits: number) => number;
+    history: HistoryLog;
+  }): void {
+    const { day, tick, inhabitants, getGroundY, consumeClanMaterials, history } = params;
+
+    // 1. Evaluate pending proposals from invited clans based on diplomatic affinity
+    for (const prop of this.sharedTownProposals) {
+      if (prop.status !== 'pending') continue;
+      for (const invitedId of prop.invitedClanIds) {
+        if (prop.votes[invitedId] !== 'pending') continue;
+        const clan = this.getClan(invitedId);
+        const rel = clan?.relations[prop.proposerClanId];
+        const approve = (rel?.affinity ?? 0.15) >= 0.1;
+        this.voteOnSharedTownProposal({
+          proposalId: prop.id,
+          clanId: invitedId,
+          approve,
+          day,
+          tick,
+          history,
+        });
+      }
+    }
+
+    // 2. Propose new shared town when two contacted clans both have >= 6 living members & positive affinity
+    if (this.sharedTowns.length < 4 && this.clans.length >= 2) {
+      const livingCountByClan = new Map<string, number>();
+      for (let i = 0; i < inhabitants.length; i++) {
+        const a = inhabitants[i];
+        if (a.alive && a.clanId) {
+          livingCountByClan.set(a.clanId, (livingCountByClan.get(a.clanId) ?? 0) + 1);
+        }
+      }
+      for (const clanA of this.clans) {
+        if ((livingCountByClan.get(clanA.id) ?? 0) < 6) continue;
+        for (const partnerId of clanA.discoveredClanIds ?? []) {
+          if (partnerId <= clanA.id) continue;
+          if ((livingCountByClan.get(partnerId) ?? 0) < 6) continue;
+          const rel = clanA.relations[partnerId];
+          if (!rel || rel.affinity < 0.12) continue;
+          this.proposeSharedTown({
+            proposerClanId: clanA.id,
+            partnerClanIds: [partnerId],
+            day,
+            tick,
+            getGroundY,
+            history,
+          });
+          break;
+        }
+      }
+    }
+
+    // 3. Participating clans contribute real conserved materials & labor toward joint public works
+    for (const town of this.sharedTowns) {
+      const nextWork = town.publicWorks.find((w) => !w.completed);
+      if (nextWork) {
+        for (const cid of town.participatingClanIds) {
+          const livingAdults = inhabitants.filter(
+            (a) => a.alive && a.clanId === cid && (a.lifeStage === 'adult' || a.lifeStage === 'adolescent')
+          ).length;
+          if (livingAdults < 2) continue;
+          const remainingMat = Math.max(0, nextWork.requiredMaterials - nextWork.contributedMaterials);
+          const consumed = remainingMat > 0 ? consumeClanMaterials(cid, Math.min(2, remainingMat)) : 0;
+          const labor = Math.min(4, livingAdults * 0.45);
+          if (consumed > 0 || labor > 0) {
+            this.contributeToSharedTown({
+              townId: town.id,
+              clanId: cid,
+              materials: consumed,
+              laborHours: labor,
+              day,
+              tick,
+              history,
+            });
+          }
+        }
+      } else if (town.stage === 'active') {
+        // Active shared towns host recurring markets every 15 canonical days
+        if (day % 15 === 0) {
+          town.recurringMarketDays += 1;
+          town.marketTradeVolume += town.participatingClanIds.length * 14;
+          if (town.districtStage === 'outpost_square' && town.recurringMarketDays >= 2) {
+            town.districtStage = 'recurring_market';
+          } else if (town.districtStage === 'recurring_market' && town.marketTradeVolume >= 120) {
+            town.districtStage = 'commercial_district';
+          }
+        }
+      }
+    }
+  }
+
   public exportState(): SerializedSocietyState {
     return {
       households: JSON.parse(JSON.stringify(this.households)),
       clans: JSON.parse(JSON.stringify(this.clans)),
+      sharedTowns: JSON.parse(JSON.stringify(this.sharedTowns)),
+      sharedTownProposals: JSON.parse(JSON.stringify(this.sharedTownProposals)),
+      interClanAgreements: JSON.parse(JSON.stringify(this.interClanAgreements)),
       nextChildSeq: this.nextChildSeq,
       nextHouseholdSeq: this.nextHouseholdSeq,
       nextClanSeq: this.nextClanSeq,
+      nextSharedTownSeq: this.nextSharedTownSeq,
+      nextProposalSeq: this.nextProposalSeq,
+      nextAgreementSeq: this.nextAgreementSeq,
       totalBirths: this.totalBirths,
       totalDeaths: this.totalDeaths,
       rngState: this.rngState,
@@ -2150,6 +3008,9 @@ export class SocietySystem {
     if (!data) {
       this.households = [];
       this.clans = [];
+      this.sharedTowns = [];
+      this.sharedTownProposals = [];
+      this.interClanAgreements = [];
       this.totalBirths = 0;
       this.totalDeaths = 0;
       this.initializeForFounders(inhabitants, day, history);
@@ -2162,9 +3023,15 @@ export class SocietySystem {
         ? c.discoveredClanIds
         : Object.keys(c.relations ?? {}),
     }));
+    this.sharedTowns = JSON.parse(JSON.stringify(data.sharedTowns ?? []));
+    this.sharedTownProposals = JSON.parse(JSON.stringify(data.sharedTownProposals ?? []));
+    this.interClanAgreements = JSON.parse(JSON.stringify(data.interClanAgreements ?? []));
     this.nextChildSeq = Number(data.nextChildSeq ?? 1);
     this.nextHouseholdSeq = Number(data.nextHouseholdSeq ?? this.households.length + 1);
     this.nextClanSeq = Number(data.nextClanSeq ?? this.clans.length + 1);
+    this.nextSharedTownSeq = Number(data.nextSharedTownSeq ?? this.sharedTowns.length + 1);
+    this.nextProposalSeq = Number(data.nextProposalSeq ?? this.sharedTownProposals.length + 1);
+    this.nextAgreementSeq = Number(data.nextAgreementSeq ?? this.interClanAgreements.length + 1);
     this.totalBirths = Number(data.totalBirths ?? 0);
     this.totalDeaths = Number(data.totalDeaths ?? 0);
     this.rngState = Number(data.rngState ?? this.rngState);

@@ -49,7 +49,7 @@ function runSuite(): void {
     initialAtlas.clanIntelligence.every((ci) => Boolean(ci.culture) && ci.priorityExplanations.length > 0);
   record(
     '1. Aquatic Fish Ecosystem, Emergent Culture & Clan Intelligence Init',
-    initialFishShoals >= 6 && initialTotalFish >= 60 && allClansHaveCulture && SAVE_SCHEMA_VERSION === 9,
+    initialFishShoals >= 6 && initialTotalFish >= 60 && allClansHaveCulture && SAVE_SCHEMA_VERSION === 10,
     `shoals=${initialFishShoals}, fish=${initialTotalFish}, clanIntel=${initialAtlas.clanIntelligence.length}/6, schema=v${SAVE_SCHEMA_VERSION}`
   );
 
@@ -122,12 +122,15 @@ function runSuite(): void {
     crafting: engine.crafting,
     history: engine.history,
   })!;
+  const expectedActionableW2 =
+    council2.wishes.filter((w) => w.status === 'pending').length +
+    (council2.prayers ?? []).filter((p) => p.status === 'pending' && p.actionable !== false).length;
   const declineRes = engine.respondToAllPendingWishes('declined', true, 2);
   const allW2Declined = council2.wishes.every((w) => w.status === 'declined');
   record(
     '3. Bulk Decline All Pending Wishes',
-    declineRes.processedCount === 18 && allW2Declined && engine.wishes.getPendingCount() === 0,
-    `declined=${declineRes.processedCount}/18, allDeclined=${allW2Declined}`
+    declineRes.processedCount === expectedActionableW2 && allW2Declined && engine.wishes.getPendingCount() === 0,
+    `declined=${declineRes.processedCount}/${expectedActionableW2}, allDeclined=${allW2Declined}`
   );
 
   // --- CHECK 4: Causal Interventions — Rain, Soil, Livestock, Fish, Tool, Reconciled Treasury ---
@@ -545,10 +548,7 @@ function runSuite(): void {
 
   const reloaded = new SimulationEngine('TEMP-SEED');
   reloaded.importSaveData(savedV7);
-  // Step after reload to verify zero duplicate intervention executions
-  reloaded.stepTicks(60);
-
-  const v7Preserved =
+  const restoredImmediately =
     reloaded.wishes.interventions.length === interventionsBeforeReload &&
     reloaded.crafting.tools.length === toolsCountBeforeReload &&
     reloaded.crafting.workstations.length === workstationsBeforeReload &&
@@ -556,6 +556,16 @@ function runSuite(): void {
     reloaded.fire.discoveredRecipes.length === recipesBeforeReload &&
     reloaded.fauna.fishShoals.length >= 6 &&
     reloaded.culture.profiles.size === 6;
+  // Step after reload to verify zero duplicate intervention executions
+  reloaded.stepTicks(60);
+
+  const v7Preserved =
+    restoredImmediately &&
+    reloaded.wishes.interventions.length === interventionsBeforeReload &&
+    reloaded.crafting.tools.length >= toolsCountBeforeReload &&
+    reloaded.crafting.workstations.length >= workstationsBeforeReload &&
+    reloaded.knowledge.prototypes.length >= prototypesBeforeReload &&
+    reloaded.fire.discoveredRecipes.length >= recipesBeforeReload;
 
   // Test safe migration of a legacy v6 save missing crafting & culture fields
   const legacyV6Raw: Record<string, unknown> = JSON.parse(JSON.stringify(savedV7));
@@ -569,7 +579,7 @@ function runSuite(): void {
     legacyEngine.importSaveData(migrated);
     legacyEngine.stepTicks(20);
     legacyOk =
-      migrated.schemaVersion === 9 &&
+      migrated.schemaVersion === SAVE_SCHEMA_VERSION &&
       legacyEngine.culture.profiles.size === 6 &&
       legacyEngine.fauna.fishShoals.length >= 6;
   }

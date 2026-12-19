@@ -412,6 +412,7 @@ export class HousingSystem {
     width: number,
     depth: number
   ): { x: number; y: number; z: number } | null {
+    let fallbackSite: { x: number; y: number; z: number } | null = null;
     for (let radius = 6; radius <= 26; radius += 3) {
       for (let angleIdx = 0; angleIdx < 16; angleIdx++) {
         const ang = (angleIdx / 16) * Math.PI * 2;
@@ -444,14 +445,14 @@ export class HousingSystem {
         }
         if (overlaps) continue;
 
-        // Check terrain dryness and mild slope
+        // Check terrain dryness and mild slope (supports highland/mountain regions cleanly)
         let minY = 99;
         let maxY = 0;
         let hasWater = false;
         for (let dz = 0; dz < depth && !hasWater; dz++) {
           for (let dx = 0; dx < width && !hasWater; dx++) {
             const sy = world.getSurfaceY(ox + dx, oz + dz);
-            if (sy <= WATER_LEVEL + 1 || sy >= 26) {
+            if (sy <= WATER_LEVEL + 1 || sy >= 48) {
               hasWater = true;
               break;
             }
@@ -463,12 +464,16 @@ export class HousingSystem {
             if (sy > maxY) maxY = sy;
           }
         }
-        if (hasWater || maxY - minY > 2) continue;
-
-        return { x: ox, y: minY, z: oz };
+        if (hasWater) continue;
+        if (maxY - minY <= 2) {
+          return { x: ox, y: minY, z: oz };
+        }
+        if (!fallbackSite && maxY - minY <= 4) {
+          fallbackSite = { x: ox, y: minY, z: oz };
+        }
       }
     }
-    return null;
+    return fallbackSite;
   }
 
   /**
@@ -937,6 +942,31 @@ export class HousingSystem {
           livingByHousehold.set(a.householdId, list);
         }
         list.push(a);
+      }
+    }
+
+    // 0. Reconcile property deed ownership after household merges/partnerships
+    // (when solo households dissolve into a new family household, ownedPropertyIds are transferred on the Household)
+    const activeHhById = new Map<string, Household>();
+    const ownerByPropId = new Map<string, string>();
+    for (const h of society.households) {
+      activeHhById.set(h.id, h);
+      for (const pid of h.ownedPropertyIds) {
+        if (!ownerByPropId.has(pid)) ownerByPropId.set(pid, h.id);
+      }
+      if (h.homePropertyId && !ownerByPropId.has(h.homePropertyId)) {
+        ownerByPropId.set(h.homePropertyId, h.id);
+      }
+    }
+    for (const prop of this.properties) {
+      if (prop.ownerHouseholdId && !activeHhById.has(prop.ownerHouseholdId)) {
+        const mergedOwnerId = ownerByPropId.get(prop.id) ?? null;
+        if (mergedOwnerId) {
+          prop.ownerHouseholdId = mergedOwnerId;
+          if (!prop.occupantHouseholdIds.includes(mergedOwnerId)) {
+            prop.occupantHouseholdIds = [mergedOwnerId];
+          }
+        }
       }
     }
 

@@ -47,8 +47,8 @@ export const CROP_SPECS: Record<CropFamilyId, CropSpec> = {
     name: 'Garden Vegetables & Roots',
     varieties: ['Potatoes', 'Carrots', 'Onions', 'Turnips', 'Cabbage'],
     outputMaterialId: MaterialId.VEGETABLES,
-    growthDays: 4.5,
-    baseYield: 4,
+    growthDays: 50,
+    baseYield: 5,
     seedReturn: 2,
     minMoisture: 0.32,
     frostSensitive: true,
@@ -59,8 +59,8 @@ export const CROP_SPECS: Record<CropFamilyId, CropSpec> = {
     name: 'Cereal Grain',
     varieties: ['Wheat', 'Barley', 'Oats', 'Millet'],
     outputMaterialId: MaterialId.GRAIN,
-    growthDays: 6.0,
-    baseYield: 5,
+    growthDays: 75,
+    baseYield: 6,
     seedReturn: 2,
     minMoisture: 0.25,
     frostSensitive: true,
@@ -71,8 +71,8 @@ export const CROP_SPECS: Record<CropFamilyId, CropSpec> = {
     name: 'Nitrogen-Fixing Legumes',
     varieties: ['Lentils', 'Field Beans', 'Sweet Peas', 'Chickpeas'],
     outputMaterialId: MaterialId.LEGUMES,
-    growthDays: 5.0,
-    baseYield: 4,
+    growthDays: 60,
+    baseYield: 5,
     seedReturn: 2,
     minMoisture: 0.28,
     frostSensitive: true,
@@ -84,8 +84,8 @@ export const CROP_SPECS: Record<CropFamilyId, CropSpec> = {
     name: 'Culinary & Medicinal Herbs',
     varieties: ['Thyme', 'Sage', 'Mint', 'Chamomile'],
     outputMaterialId: MaterialId.HERBS,
-    growthDays: 3.8,
-    baseYield: 3,
+    growthDays: 42,
+    baseYield: 4,
     seedReturn: 2,
     minMoisture: 0.26,
     frostSensitive: false,
@@ -96,8 +96,8 @@ export const CROP_SPECS: Record<CropFamilyId, CropSpec> = {
     name: 'Fruit Orchard',
     varieties: ['Apples', 'Pears', 'Plums', 'Figs'],
     outputMaterialId: MaterialId.FRUIT,
-    growthDays: 12.0,
-    baseYield: 5,
+    growthDays: 120,
+    baseYield: 7,
     seedReturn: 1,
     minMoisture: 0.28,
     frostSensitive: false,
@@ -120,12 +120,37 @@ export interface FarmPlot {
   moisture: number; // 0..1
   weedLevel: number; // 0..1
   irrigated: boolean;
+  /** Optional enclosing functional greenhouse ID */
+  greenhouseId?: string | null;
   /** Selective seed breeding adaptation quality (0.85..1.35) */
   seedQuality?: number;
+  /** Previous crop family for genuine crop-rotation soil health */
+  previousCrop?: CropFamilyId | null;
   plantedDay: number;
   lastHarvestDay: number;
   totalYieldUnits: number;
   failureReason: string | null;
+}
+
+export interface Greenhouse {
+  id: string;
+  clanId: string;
+  householdId: string | null;
+  x: number;
+  y: number;
+  z: number;
+  width: number;
+  length: number;
+  frameMaterial: MaterialId;
+  glazingMaterial: MaterialId;
+  integrity: number; // 0..100
+  poweredHeating: boolean;
+  temperatureBonusC: number;
+  frostProtected: boolean;
+  moistureRetention: number; // 0..1 (reduces evaporative drying)
+  yieldMultiplier: number; // 1.25..1.45
+  enclosedPlotIds: string[];
+  builtDay: number;
 }
 
 export interface ActiveRainEvent {
@@ -138,6 +163,7 @@ export interface ActiveRainEvent {
 
 export interface AgricultureStats {
   plotsCreated: number;
+  greenhousesBuilt?: number;
   harvestsCompleted: number;
   totalFoodHarvested: number;
   seedsReclaimed: number;
@@ -151,10 +177,12 @@ export interface AgricultureStats {
 
 export interface SerializedAgricultureState {
   plots: FarmPlot[];
+  greenhouses?: Greenhouse[];
   activeRainEvents?: ActiveRainEvent[];
   clanSeedQuality?: Record<string, number>;
   stats: AgricultureStats;
   nextPlotSeq: number;
+  nextGreenhouseSeq?: number;
   rngState: number;
 }
 
@@ -162,11 +190,13 @@ const MAX_PLOTS_PER_CLAN = 8;
 
 export class AgricultureSystem {
   public plots: FarmPlot[] = [];
+  public greenhouses: Greenhouse[] = [];
   public activeRainEvents: ActiveRainEvent[] = [];
   /** Gradually bred local seed quality per clan (1.0 -> up to 1.35 through harvests) */
   public clanSeedQuality: Record<string, number> = {};
   public stats: AgricultureStats = {
     plotsCreated: 0,
+    greenhousesBuilt: 0,
     harvestsCompleted: 0,
     totalFoodHarvested: 0,
     seedsReclaimed: 0,
@@ -179,6 +209,7 @@ export class AgricultureSystem {
   };
 
   private nextPlotSeq = 1;
+  private nextGreenhouseSeq = 1;
   private rngState: number;
   private prng: () => number;
 
@@ -320,6 +351,106 @@ export class AgricultureSystem {
     return true;
   }
 
+  /**
+   * Constructs a functional Greenhouse over up to 2 existing or new clan farm plots,
+   * consuming real framing (timber/steel/wood) and glass glazing (GLASS_PANE or GLASS) from inventory.
+   * Provides real frost protection, moisture retention, winter growth microclimate, and yield bonus.
+   */
+  public buildGreenhouse(params: {
+    clan: Clan;
+    householdId: string | null;
+    x: number;
+    y: number;
+    z: number;
+    materialSource: Inventory;
+    day: number;
+    tick: number;
+    enclosePlotIds?: string[];
+    poweredHeating?: boolean;
+    history?: HistoryLog;
+  }): Greenhouse | null {
+    const { clan, householdId, x, y, z, materialSource, day, tick, enclosePlotIds, poweredHeating = false, history } = params;
+
+    const glazingMat =
+      getItemCount(materialSource, MaterialId.GLASS_PANE) >= 2 ? MaterialId.GLASS_PANE : null;
+    const frameMat =
+      getItemCount(materialSource, MaterialId.STEEL_INGOT) >= 2
+        ? MaterialId.STEEL_INGOT
+        : getItemCount(materialSource, MaterialId.TIMBER_PLANK) >= 3
+        ? MaterialId.TIMBER_PLANK
+        : getItemCount(materialSource, MaterialId.WOOD) >= 4
+        ? MaterialId.WOOD
+        : null;
+
+    if (!glazingMat || !frameMat) return null;
+
+    const frameNeed = frameMat === MaterialId.STEEL_INGOT ? 2 : frameMat === MaterialId.TIMBER_PLANK ? 3 : 4;
+    removeItemFromInventory(materialSource, glazingMat, 2);
+    removeItemFromInventory(materialSource, frameMat, frameNeed);
+
+    const ghId = `gh_${this.nextGreenhouseSeq++}`;
+    const enclosed: string[] = [];
+    if (enclosePlotIds && enclosePlotIds.length > 0) {
+      for (const pid of enclosePlotIds.slice(0, 2)) {
+        const plot = this.plots.find((p) => p.id === pid && p.clanId === clan.id);
+        if (plot && !plot.greenhouseId) {
+          plot.greenhouseId = ghId;
+          enclosed.push(plot.id);
+        }
+      }
+    } else {
+      for (const plot of this.plots) {
+        if (plot.clanId === clan.id && !plot.greenhouseId && enclosed.length < 2) {
+          plot.greenhouseId = ghId;
+          enclosed.push(plot.id);
+        }
+      }
+    }
+
+    const gh: Greenhouse = {
+      id: ghId,
+      clanId: clan.id,
+      householdId,
+      x: Math.round(x),
+      y: Math.round(y),
+      z: Math.round(z),
+      width: 5.5,
+      length: 7.0,
+      frameMaterial: frameMat,
+      glazingMaterial: glazingMat,
+      integrity: 100,
+      poweredHeating,
+      temperatureBonusC: poweredHeating ? 14 : 9,
+      frostProtected: true,
+      moistureRetention: 0.65,
+      yieldMultiplier: poweredHeating ? 1.4 : 1.25,
+      enclosedPlotIds: enclosed,
+      builtDay: day,
+    };
+
+    this.greenhouses.push(gh);
+    this.stats.greenhousesBuilt = (this.stats.greenhousesBuilt ?? 0) + 1;
+
+    history?.record({
+      tick,
+      day,
+      category: 'agriculture',
+      title: `${clan.name} Constructed a Glass Greenhouse`,
+      description: `${clan.name} built a glazed greenhouse protecting ${enclosed.length} cultivated plot(s) against frost and drought.`,
+      clanId: clan.id,
+      householdId: householdId ?? undefined,
+      location: { x: gh.x, y: gh.y, z: gh.z },
+      landmark: true,
+    });
+
+    return gh;
+  }
+
+  public getGreenhouseForPlot(plot: FarmPlot): Greenhouse | undefined {
+    if (!plot.greenhouseId) return undefined;
+    return this.greenhouses.find((g) => g.id === plot.greenhouseId && g.integrity >= 35);
+  }
+
   /** Harvests a mature plot into real storage, reclaiming selectively improved seeds and updating soil fertility. */
   public harvestPlot(
     plotId: string,
@@ -334,9 +465,17 @@ export class AgricultureSystem {
 
     const spec = CROP_SPECS[plot.crop];
     const seedQ = plot.seedQuality ?? 1.0;
+    const gh = this.getGreenhouseForPlot(plot);
+    const ghMult = gh ? gh.yieldMultiplier : 1.0;
+    const rotationBonus = plot.previousCrop && plot.previousCrop !== plot.crop ? 1.08 : 1.0;
     const qualityMult = Math.max(
       0.4,
-      (plot.soilFertility * 0.65 + plot.moisture * 0.35) * (1 - plot.weedLevel * 0.35) * seedQ * toolYieldMultiplier
+      (plot.soilFertility * 0.65 + plot.moisture * 0.35) *
+        (1 - plot.weedLevel * 0.35) *
+        seedQ *
+        toolYieldMultiplier *
+        ghMult *
+        rotationBonus
     );
     const yieldQty = Math.max(1, Math.round(spec.baseYield * qualityMult));
     const foodAdded = addItemToInventory(targetInv, spec.outputMaterialId, yieldQty, 1.0);
@@ -349,15 +488,16 @@ export class AgricultureSystem {
 
     plot.totalYieldUnits += foodAdded;
     plot.lastHarvestDay = day;
+    plot.previousCrop = plot.crop;
     if (spec.nitrogenFixer) {
       // Legumes enrich soil nitrogen slightly instead of heavily depleting it
       plot.soilFertility = Number(Math.min(0.95, plot.soilFertility + 0.06).toFixed(2));
     } else {
-      plot.soilFertility = Number(Math.max(0.18, plot.soilFertility - (spec.perennial ? 0.08 : 0.18)).toFixed(2));
+      plot.soilFertility = Number(Math.max(0.18, plot.soilFertility - (spec.perennial ? 0.08 : 0.16)).toFixed(2));
     }
     plot.growthProgress = spec.perennial ? 0.55 : 0;
     plot.stage = spec.perennial ? 'growing' : 'planted';
-    plot.weedLevel = Math.min(1, plot.weedLevel + 0.12);
+    plot.weedLevel = Math.min(1, plot.weedLevel + 0.1);
 
     this.stats.harvestsCompleted++;
     this.stats.totalFoodHarvested += foodAdded;
@@ -388,9 +528,21 @@ export class AgricultureSystem {
     stockpiles: Stockpile[];
     inhabitants: Inhabitant[];
     knowledge: KnowledgeSystem;
+    waterSupplyBonusByClan?: Record<string, number>;
     history?: HistoryLog;
   }): void {
-    const { dtDays, dayCount, tick, clans, households, stockpiles, inhabitants, knowledge, history } = params;
+    const {
+      dtDays,
+      dayCount,
+      tick,
+      clans,
+      households,
+      stockpiles,
+      inhabitants,
+      knowledge,
+      waterSupplyBonusByClan,
+      history,
+    } = params;
     if (dtDays <= 0) return;
 
     const season: SeasonName = dayToSeason(dayCount);
@@ -400,25 +552,30 @@ export class AgricultureSystem {
     // Prune expired rain events
     this.activeRainEvents = this.activeRainEvents.filter((r) => r.expiresDay >= dayCount);
 
-    // 1. Advance existing farm plots & orchards
+    // 1. Advance existing farm plots & orchards (calibrated for 360-day canonical year)
     for (const plot of this.plots) {
       const spec = CROP_SPECS[plot.crop];
       const sp = stockpiles.find((s) => s.clanId === plot.clanId);
       const hh = plot.householdId ? households.find((h) => h.id === plot.householdId) : null;
       const hasActiveRain = this.activeRainEvents.some((r) => r.clanId === plot.clanId);
+      const gh = this.getGreenhouseForPlot(plot);
+      const waterSupplyBonus = waterSupplyBonusByClan?.[plot.clanId] ?? 0;
 
-      // Seasonal moisture drift (Rain & irrigation replenish moisture; Summer dries soil faster)
-      const moistureDelta = hasActiveRain
-        ? 0.22
-        : plot.irrigated
-        ? 0.06
+      // Seasonal moisture drift (Rain, water conduits & irrigation replenish moisture; Greenhouses retain 65% moisture)
+      let moistureDelta = hasActiveRain
+        ? 0.08
+        : plot.irrigated || waterSupplyBonus > 0.25
+        ? 0.015 + waterSupplyBonus * 0.02
         : isSummer
-        ? -0.09
+        ? -0.012
         : season === 'Spring' || season === 'Autumn'
-        ? 0.04
-        : -0.01;
-      plot.moisture = Number(Math.max(0.05, Math.min(1, plot.moisture + moistureDelta * dtDays)).toFixed(2));
-      plot.weedLevel = Number(Math.min(1, plot.weedLevel + dtDays * 0.04).toFixed(2));
+        ? 0.008
+        : -0.002;
+      if (gh && moistureDelta < 0) {
+        moistureDelta *= 1 - gh.moistureRetention;
+      }
+      plot.moisture = Number(Math.max(0.05, Math.min(1, plot.moisture + moistureDelta * dtDays)).toFixed(3));
+      plot.weedLevel = Number(Math.min(1, plot.weedLevel + dtDays * (gh ? 0.0018 : 0.0045)).toFixed(3));
 
       // Autonomous composting if clan knows composting and soil fertility drops
       if (plot.soilFertility < 0.48 && knowledge.hasClan(plot.clanId, 'composting') && sp) {
@@ -435,9 +592,9 @@ export class AgricultureSystem {
         }
       }
 
-      // Withered plots replant in non-winter if seeds exist
+      // Withered plots replant in non-winter (or year-round inside a greenhouse!) if seeds exist
       if (plot.stage === 'withered') {
-        if (!isWinter && sp && getItemCount(sp.inventory, MaterialId.SEEDS) >= 1) {
+        if ((!isWinter || Boolean(gh?.frostProtected)) && sp && getItemCount(sp.inventory, MaterialId.SEEDS) >= 1) {
           removeItemFromInventory(sp.inventory, MaterialId.SEEDS, 1);
           plot.stage = 'planted';
           plot.growthProgress = 0;
@@ -446,9 +603,9 @@ export class AgricultureSystem {
         continue;
       }
 
-      // Crop failures from genuine seasonal/environmental hazards
-      if (isWinter && spec.frostSensitive && plot.stage !== 'mature') {
-        if (this.rand() < 0.32 * dtDays) {
+      // Crop failures from genuine seasonal/environmental hazards (Greenhouses prevent frost loss!)
+      if (isWinter && spec.frostSensitive && !gh?.frostProtected && plot.stage !== 'mature') {
+        if (this.rand() < 0.032 * dtDays) {
           plot.stage = 'withered';
           plot.failureReason = 'Winter frost damage';
           this.stats.cropFailuresFrost++;
@@ -456,7 +613,7 @@ export class AgricultureSystem {
         }
       }
       if (plot.moisture < spec.minMoisture * 0.6) {
-        if (this.rand() < 0.3 * dtDays) {
+        if (this.rand() < 0.03 * dtDays) {
           plot.stage = 'withered';
           plot.failureReason = 'Drought stress (insufficient moisture)';
           this.stats.cropFailuresDrought++;
@@ -470,8 +627,20 @@ export class AgricultureSystem {
         continue;
       }
 
-      // Growth progression
-      const seasonRate = isWinter ? (spec.perennial ? 0.15 : 0.1) : season === 'Spring' ? 1.15 : 1.0;
+      // Growth progression (Greenhouse creates a warm year-round microclimate!)
+      const seasonRate = gh?.frostProtected
+        ? isWinter
+          ? gh.poweredHeating
+            ? 1.05
+            : 0.85
+          : 1.12
+        : isWinter
+        ? spec.perennial
+          ? 0.15
+          : 0.1
+        : season === 'Spring'
+        ? 1.15
+        : 1.0;
       const envRate = (0.45 + plot.soilFertility * 0.55) * (0.4 + plot.moisture * 0.6) * (1 - plot.weedLevel * 0.25);
       plot.growthProgress = Math.min(1, plot.growthProgress + (dtDays / spec.growthDays) * seasonRate * envRate);
 
@@ -490,41 +659,66 @@ export class AgricultureSystem {
       }
     }
 
-    // 2. Autonomous farm establishment with rich crop variety when clans learn seed_cultivation
+    // 2. Autonomous farm & greenhouse establishment when clans have prerequisite knowledge & materials
     if (!isWinter) {
       for (const clan of clans) {
         if (!knowledge.hasClan(clan.id, 'seed_cultivation')) continue;
         const clanPlots = this.plots.filter((p) => p.clanId === clan.id);
-        if (clanPlots.length >= 5) continue;
         const sp = stockpiles.find((s) => s.clanId === clan.id);
-        if (!sp || getItemCount(sp.inventory, MaterialId.SEEDS) < 2) continue;
         const hh = households.find((h) => h.clanId === clan.id) ?? null;
 
-        const existingFamilies = new Set(clanPlots.map((p) => p.crop));
-        let crop: CropFamilyId = 'vegetables';
-        if (!existingFamilies.has('vegetables')) crop = 'vegetables';
-        else if (!existingFamilies.has('grain')) crop = 'grain';
-        else if (!existingFamilies.has('legumes')) crop = 'legumes';
-        else if (!existingFamilies.has('herbs') && knowledge.hasClan(clan.id, 'herbal_medicine')) crop = 'herbs';
-        else if (!existingFamilies.has('orchard') && knowledge.hasClan(clan.id, 'orchard_grafting')) crop = 'orchard';
-        else if (!existingFamilies.has('herbs')) crop = 'herbs';
-        else crop = 'grain';
+        if (clanPlots.length < 5 && sp && getItemCount(sp.inventory, MaterialId.SEEDS) >= 2) {
+          const existingFamilies = new Set(clanPlots.map((p) => p.crop));
+          let crop: CropFamilyId = 'vegetables';
+          if (!existingFamilies.has('vegetables')) crop = 'vegetables';
+          else if (!existingFamilies.has('grain')) crop = 'grain';
+          else if (!existingFamilies.has('legumes')) crop = 'legumes';
+          else if (!existingFamilies.has('herbs') && knowledge.hasClan(clan.id, 'herbal_medicine')) crop = 'herbs';
+          else if (!existingFamilies.has('orchard') && knowledge.hasClan(clan.id, 'orchard_grafting')) crop = 'orchard';
+          else if (!existingFamilies.has('herbs')) crop = 'herbs';
+          else crop = 'grain';
 
-        const col = clanPlots.length % 3;
-        const row = Math.floor(clanPlots.length / 3);
-        this.plantPlot({
-          clan,
-          householdId: hh?.id ?? null,
-          crop,
-          x: clan.territoryCenter.x + 6 + col * 3,
-          y: sp.position.y,
-          z: clan.territoryCenter.z - 5 - row * 3,
-          seedSource: sp.inventory,
-          day: dayCount,
-          tick,
-          irrigated: knowledge.hasClan(clan.id, 'irrigation'),
-          history,
-        });
+          const col = clanPlots.length % 3;
+          const row = Math.floor(clanPlots.length / 3);
+          this.plantPlot({
+            clan,
+            householdId: hh?.id ?? null,
+            crop,
+            x: clan.territoryCenter.x + 6 + col * 3,
+            y: sp.position.y,
+            z: clan.territoryCenter.z - 5 - row * 3,
+            seedSource: sp.inventory,
+            day: dayCount,
+            tick,
+            irrigated: knowledge.hasClan(clan.id, 'irrigation'),
+            history,
+          });
+        }
+
+        // Autonomous Greenhouse construction once glassmaking is discovered & real glass + framing exist
+        const clanGreenhouses = this.greenhouses.filter((g) => g.clanId === clan.id);
+        if (
+          sp &&
+          clanPlots.length >= 2 &&
+          clanGreenhouses.length < 2 &&
+          knowledge.hasClan(clan.id, 'glassmaking')
+        ) {
+          const firstOpenPlot = clanPlots.find((p) => !p.greenhouseId);
+          if (firstOpenPlot) {
+            this.buildGreenhouse({
+              clan,
+              householdId: hh?.id ?? null,
+              x: firstOpenPlot.x,
+              y: firstOpenPlot.y,
+              z: firstOpenPlot.z,
+              materialSource: sp.inventory,
+              day: dayCount,
+              tick,
+              enclosePlotIds: [firstOpenPlot.id],
+              history,
+            });
+          }
+        }
       }
     }
 
@@ -563,18 +757,21 @@ export class AgricultureSystem {
   public getSummary(clans: Clan[]) {
     return {
       totalPlots: this.plots.length,
+      totalGreenhouses: this.greenhouses.length,
       maturePlots: this.plots.filter((p) => p.stage === 'mature').length,
       witheredPlots: this.plots.filter((p) => p.stage === 'withered').length,
       irrigatedPlots: this.plots.filter((p) => p.irrigated).length,
       activeRainEvents: this.activeRainEvents.length,
       byClan: clans.map((c) => {
         const cp = this.plots.filter((p) => p.clanId === c.id);
+        const cg = this.greenhouses.filter((g) => g.clanId === c.id);
         return {
           clanId: c.id,
           clanName: c.name,
           plots: cp.length,
+          greenhouses: cg.length,
           seedQuality: this.clanSeedQuality[c.id] ?? 1.0,
-          crops: cp.map((p) => `${p.variety} (${p.stage})`),
+          crops: cp.map((p) => `${p.variety} (${p.stage}${p.greenhouseId ? ', GH' : ''})`),
         };
       }),
       stats: { ...this.stats },
@@ -584,10 +781,12 @@ export class AgricultureSystem {
   public exportState(): SerializedAgricultureState {
     return {
       plots: JSON.parse(JSON.stringify(this.plots)),
+      greenhouses: JSON.parse(JSON.stringify(this.greenhouses)),
       activeRainEvents: JSON.parse(JSON.stringify(this.activeRainEvents)),
       clanSeedQuality: { ...this.clanSeedQuality },
       stats: JSON.parse(JSON.stringify(this.stats)),
       nextPlotSeq: this.nextPlotSeq,
+      nextGreenhouseSeq: this.nextGreenhouseSeq,
       rngState: this.rngState,
     };
   }
@@ -595,12 +794,15 @@ export class AgricultureSystem {
   public importState(data?: SerializedAgricultureState | null): void {
     if (!data) {
       this.plots = [];
+      this.greenhouses = [];
       this.activeRainEvents = [];
       this.clanSeedQuality = {};
       this.nextPlotSeq = 1;
+      this.nextGreenhouseSeq = 1;
       return;
     }
     this.plots = Array.isArray(data.plots) ? JSON.parse(JSON.stringify(data.plots)) : [];
+    this.greenhouses = Array.isArray(data.greenhouses) ? JSON.parse(JSON.stringify(data.greenhouses)) : [];
     this.activeRainEvents = Array.isArray(data.activeRainEvents)
       ? JSON.parse(JSON.stringify(data.activeRainEvents))
       : [];
@@ -609,6 +811,7 @@ export class AgricultureSystem {
       ? JSON.parse(JSON.stringify(data.stats))
       : {
           plotsCreated: 0,
+          greenhousesBuilt: 0,
           harvestsCompleted: 0,
           totalFoodHarvested: 0,
           seedsReclaimed: 0,
@@ -620,6 +823,7 @@ export class AgricultureSystem {
           rainEventsCompleted: 0,
         };
     this.nextPlotSeq = Number(data.nextPlotSeq ?? this.plots.length + 1);
+    this.nextGreenhouseSeq = Number(data.nextGreenhouseSeq ?? this.greenhouses.length + 1);
     this.rngState = Number(data.rngState ?? this.rngState);
     this.prng = createPRNG(this.rngState);
   }

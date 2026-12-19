@@ -12,6 +12,7 @@
  */
 
 import { MaterialId } from './materials';
+import { Inventory, addItemToInventory, getItemCount, removeItemFromInventory } from './inventory';
 
 export type EnergyNodeKind =
   | 'muscle_mill'
@@ -298,26 +299,86 @@ export interface CivicProject {
   completedDay: number | null;
 }
 
+export type MachineKind =
+  | 'water_mill'
+  | 'grain_mill'
+  | 'sawmill'
+  | 'powered_pump'
+  | 'steam_engine'
+  | 'electric_motor'
+  | 'electric_lamp'
+  | 'forge_bellows'
+  | 'fuel_refinery';
+
+export interface MachineUnit {
+  id: string;
+  clanId: string;
+  kind: MachineKind;
+  name: string;
+  x: number;
+  y: number;
+  z: number;
+  powerDemandKw: number;
+  requiresElectricity: boolean;
+  powered: boolean;
+  operating: boolean;
+  /** Emissive light state for electric_lamp — true ONLY when powered && !blackout */
+  lit?: boolean;
+  condition: number; // 0..100
+  cyclesCompleted: number;
+  builtDay: number;
+}
+
+export interface PowerGridLink {
+  id: string;
+  clanId: string;
+  fromNodeId: string;
+  toTargetId: string;
+  conductorMaterial: MaterialId;
+  lengthM: number;
+  capacityKw: number;
+  resistanceLossFrac: number; // 0.02..0.18
+  switchClosed: boolean;
+  currentLoadKw: number;
+  overloaded: boolean;
+  blackoutActive: boolean;
+  builtDay: number;
+}
+
 export interface SerializedEnergyIndustryState {
   energyNodes: EnergyNodeInstance[];
   commNodes: CommNodeInstance[];
   civicProjects: CivicProject[];
+  machines?: MachineUnit[];
+  powerLinks?: PowerGridLink[];
   totalGeneratedKwh: number;
   totalConsumedKwh: number;
+  totalTransmissionLossKwh?: number;
+  blackoutEvents?: number;
   nextEnergySeq: number;
   nextCommSeq: number;
   nextProjectSeq: number;
+  nextMachineSeq?: number;
+  nextLinkSeq?: number;
 }
 
 export class EnergyAndIndustrySystem {
   public energyNodes: EnergyNodeInstance[] = [];
   public commNodes: CommNodeInstance[] = [];
   public civicProjects: CivicProject[] = [];
+  public machines: MachineUnit[] = [];
+  public powerLinks: PowerGridLink[] = [];
   public totalGeneratedKwh = 0;
   public totalConsumedKwh = 0;
+  public totalTransmissionLossKwh = 0;
+  public blackoutEvents = 0;
+  public poweredClans = new Set<string>();
+  public blackoutClans = new Set<string>();
   private nextEnergySeq = 1;
   private nextCommSeq = 1;
   private nextProjectSeq = 1;
+  private nextMachineSeq = 1;
+  private nextLinkSeq = 1;
 
   public constructEnergyNode(params: {
     clanId: string;
@@ -388,29 +449,225 @@ export class EnergyAndIndustrySystem {
   }
 
   /**
-   * Steps physical energy generation, fuel consumption, battery storage, and power-gated
-   * communication nodes strictly conserving kWh (generated >= consumed + net stored).
+   * Builds a functional MachineUnit (water mill, grain mill, sawmill, powered pump,
+   * steam engine, electric motor, electric lamp, forge bellows, or fuel refinery).
+   */
+  public buildMachine(params: {
+    clanId: string;
+    kind: MachineKind;
+    x: number;
+    y?: number;
+    z: number;
+    day: number;
+    name?: string;
+  }): MachineUnit {
+    const demandMap: Record<MachineKind, { kw: number; electric: boolean; label: string }> = {
+      water_mill: { kw: 0, electric: false, label: 'Water-Driven Mill' },
+      grain_mill: { kw: 1.5, electric: false, label: 'Rotary Grain Mill' },
+      sawmill: { kw: 3.0, electric: false, label: 'Timber Sawmill' },
+      powered_pump: { kw: 2.2, electric: true, label: 'Electric Water Pump' },
+      steam_engine: { kw: 0, electric: false, label: 'Stationary Steam Engine' },
+      electric_motor: { kw: 4.0, electric: true, label: 'Electric Workshop Motor' },
+      electric_lamp: { kw: 0.4, electric: true, label: 'Electric Street Lamp' },
+      forge_bellows: { kw: 1.2, electric: false, label: 'Mechanized Forge Bellows' },
+      fuel_refinery: { kw: 5.0, electric: true, label: 'Fuel Cracking Refinery' },
+    };
+    const spec = demandMap[params.kind];
+    const unit: MachineUnit = {
+      id: `mach_${this.nextMachineSeq++}`,
+      clanId: params.clanId,
+      kind: params.kind,
+      name: params.name ?? spec.label,
+      x: Math.round(params.x),
+      y: Math.round(params.y ?? 18),
+      z: Math.round(params.z),
+      powerDemandKw: spec.kw,
+      requiresElectricity: spec.electric,
+      powered: spec.kw <= 0,
+      operating: false,
+      lit: params.kind === 'electric_lamp' ? false : undefined,
+      condition: 100,
+      cyclesCompleted: 0,
+      builtDay: params.day,
+    };
+    this.machines.push(unit);
+    return unit;
+  }
+
+  /**
+   * Connects an energy generator node to a machine or settlement load via a physical wired PowerGridLink.
+   * Resistance losses scale with conductor material (copper wire < steel < iron) and line length.
+   */
+  public connectPowerLink(params: {
+    clanId: string;
+    fromNodeId: string;
+    toTargetId: string;
+    conductorMaterial?: MaterialId;
+    lengthM?: number;
+    capacityKw?: number;
+    day: number;
+  }): PowerGridLink {
+    const mat = params.conductorMaterial ?? MaterialId.COPPER_WIRE;
+    const len = Math.max(5, Math.round(params.lengthM ?? 24));
+    const baseLossPer100m =
+      mat === MaterialId.COPPER_WIRE ? 0.04 : mat === MaterialId.STEEL_INGOT ? 0.11 : 0.14;
+    const resistanceLossFrac = Number(Math.min(0.32, Math.max(0.015, (len / 100) * baseLossPer100m)).toFixed(3));
+    const link: PowerGridLink = {
+      id: `plink_${this.nextLinkSeq++}`,
+      clanId: params.clanId,
+      fromNodeId: params.fromNodeId,
+      toTargetId: params.toTargetId,
+      conductorMaterial: mat,
+      lengthM: len,
+      capacityKw: Math.max(1, params.capacityKw ?? (mat === MaterialId.COPPER_WIRE ? 45 : 22)),
+      resistanceLossFrac,
+      switchClosed: true,
+      currentLoadKw: 0,
+      overloaded: false,
+      blackoutActive: false,
+      builtDay: params.day,
+    };
+    this.powerLinks.push(link);
+    return link;
+  }
+
+  public setPowerLinkSwitch(linkId: string, closed: boolean): boolean {
+    const link = this.powerLinks.find((l) => l.id === linkId);
+    if (!link) return false;
+    link.switchClosed = closed;
+    if (!closed) {
+      link.currentLoadKw = 0;
+      link.overloaded = false;
+      link.blackoutActive = false;
+    }
+    return true;
+  }
+
+  /**
+   * Executes conserved physical input -> output work for operating machines using a clan's stockpile.
+   * E.g., grain_mill turns GRAIN -> COOKED_MEAL, sawmill turns WOOD -> TIMBER_PLANK,
+   * fuel_refinery turns CRUDE_OIL -> REFINED_FUEL or COAL -> COKE.
+   */
+  public stepMachines(params: {
+    clanInventories: Map<string, Inventory>;
+    dtDays: number;
+  }): { processedCycles: number } {
+    let processedCycles = 0;
+    if (params.dtDays <= 0) return { processedCycles };
+
+    for (const m of this.machines) {
+      if (m.condition < 20) {
+        m.operating = false;
+        if (m.kind === 'electric_lamp') m.lit = false;
+        continue;
+      }
+      if (m.kind === 'electric_lamp') {
+        m.lit = m.powered && !this.blackoutClans.has(m.clanId);
+        m.operating = Boolean(m.lit);
+        continue;
+      }
+      if (!m.powered) {
+        m.operating = false;
+        continue;
+      }
+      const inv = params.clanInventories.get(m.clanId);
+      if (!inv) {
+        m.operating = false;
+        continue;
+      }
+
+      let didWork = false;
+      if (m.kind === 'grain_mill' || m.kind === 'water_mill') {
+        if (getItemCount(inv, MaterialId.GRAIN) >= 2) {
+          removeItemFromInventory(inv, MaterialId.GRAIN, 2);
+          addItemToInventory(inv, MaterialId.COOKED_MEAL, 2, 1.0);
+          didWork = true;
+        }
+      } else if (m.kind === 'sawmill') {
+        if (getItemCount(inv, MaterialId.WOOD) >= 2) {
+          removeItemFromInventory(inv, MaterialId.WOOD, 2);
+          addItemToInventory(inv, MaterialId.TIMBER_PLANK, 3, 1.0);
+          didWork = true;
+        }
+      } else if (m.kind === 'fuel_refinery') {
+        if (getItemCount(inv, MaterialId.CRUDE_OIL) >= 2) {
+          removeItemFromInventory(inv, MaterialId.CRUDE_OIL, 2);
+          addItemToInventory(inv, MaterialId.REFINED_FUEL, 2, 1.0);
+          didWork = true;
+        } else if (getItemCount(inv, MaterialId.COAL) >= 2) {
+          removeItemFromInventory(inv, MaterialId.COAL, 2);
+          addItemToInventory(inv, MaterialId.COKE, 2, 1.0);
+          didWork = true;
+        }
+      } else if (m.kind === 'forge_bellows' || m.kind === 'electric_motor' || m.kind === 'powered_pump' || m.kind === 'steam_engine') {
+        didWork = true;
+      }
+
+      m.operating = didWork;
+      if (didWork) {
+        m.cyclesCompleted += 1;
+        processedCycles += 1;
+        m.condition = Number(Math.max(15, m.condition - 0.03 * params.dtDays).toFixed(2));
+      }
+    }
+    return { processedCycles };
+  }
+
+  /**
+   * Steps physical energy generation, fuel consumption, hydroelectric dam coupling,
+   * wired power-grid resistance losses & overload blackouts, battery storage,
+   * and power-gated machines & communication nodes strictly conserving kWh.
    */
   public stepEnergy(params: {
     dtDays: number;
     sunlightFactor: number; // 0..1
     windFactor: number; // 0..1
     demandByClanKw?: Map<string, number>;
-  }): { generatedKwh: number; consumedKwh: number; unmetDemandKwh: number } {
+    hydroBonusKwByClan?: Map<string, number>;
+    clanFuelInventories?: Map<string, Inventory>;
+  }): { generatedKwh: number; consumedKwh: number; unmetDemandKwh: number; transmissionLossKwh: number } {
     const { dtDays, sunlightFactor, windFactor } = params;
-    if (dtDays <= 0) return { generatedKwh: 0, consumedKwh: 0, unmetDemandKwh: 0 };
+    if (dtDays <= 0) return { generatedKwh: 0, consumedKwh: 0, unmetDemandKwh: 0, transmissionLossKwh: 0 };
     const dtHours = dtDays * 24;
 
     const generatedByClanKwh = new Map<string, number>();
     let stepGeneratedKwh = 0;
+    let stepLossKwh = 0;
 
-    // 1. Generate energy strictly from real generators & fuel availability
+    // 1. Generate energy strictly from real generators & conserved fuel availability
     for (let i = 0; i < this.energyNodes.length; i++) {
       const node = this.energyNodes[i];
       const spec = ENERGY_NODE_CATALOG[node.kind];
       if (node.condition < 20 || spec.ratedOutputKw <= 0) {
         node.currentOutputKw = 0;
         continue;
+      }
+
+      // Auto-refuel thermal generators from clan stockpile using industrial fuel chain
+      if (spec.fuelMaterialId && node.fuelBuffer < spec.fuelPerDayAtFullLoad * 2 && params.clanFuelInventories) {
+        const inv = params.clanFuelInventories.get(node.clanId);
+        if (inv) {
+          const fuelCandidates = [
+            MaterialId.COKE,
+            MaterialId.REFINED_FUEL,
+            MaterialId.NATURAL_GAS,
+            MaterialId.COAL,
+            MaterialId.CHARCOAL,
+          ];
+          for (const fmat of fuelCandidates) {
+            if (getItemCount(inv, fmat) >= 1) {
+              const pulled = removeItemFromInventory(inv, fmat, Math.min(3, getItemCount(inv, fmat)));
+              const energyWeight =
+                fmat === MaterialId.REFINED_FUEL || fmat === MaterialId.NATURAL_GAS
+                  ? 1.5
+                  : fmat === MaterialId.COKE
+                  ? 1.3
+                  : 1.0;
+              node.fuelBuffer = Number((node.fuelBuffer + pulled * energyWeight).toFixed(3));
+              break;
+            }
+          }
+        }
       }
 
       let availFactor = Math.max(0.3, node.condition / 100);
@@ -440,42 +697,104 @@ export class EnergyAndIndustrySystem {
       node.condition = Number(Math.max(15, node.condition - 0.04 * dtDays).toFixed(2));
     }
 
-    // 2. Compute clan power demand (external workshops + communication infrastructure)
-    const demandByClanKwh = new Map<string, number>();
+    // Add real hydroelectric output from operational dams in WaterEngineeringSystem
+    if (params.hydroBonusKwByClan) {
+      for (const [cid, hydroKw] of params.hydroBonusKwByClan.entries()) {
+        if (hydroKw > 0) {
+          const hydroKwh = hydroKw * dtHours;
+          stepGeneratedKwh += hydroKwh;
+          generatedByClanKwh.set(cid, (generatedByClanKwh.get(cid) ?? 0) + hydroKwh);
+        }
+      }
+    }
+
+    // 2. Compute clan power demand (external workshops + communication + machines)
+    const demandByClanKw = new Map<string, number>();
     if (params.demandByClanKw) {
       for (const [cid, kw] of params.demandByClanKw.entries()) {
-        if (kw > 0) demandByClanKwh.set(cid, kw * dtHours);
+        if (kw > 0) demandByClanKw.set(cid, kw);
       }
     }
     for (const comm of this.commNodes) {
       const spec = COMM_NODE_CATALOG[comm.kind];
       if (spec.requiredPowerKw > 0 && comm.condition >= 25) {
-        demandByClanKwh.set(comm.clanId, (demandByClanKwh.get(comm.clanId) ?? 0) + spec.requiredPowerKw * dtHours);
+        demandByClanKw.set(comm.clanId, (demandByClanKw.get(comm.clanId) ?? 0) + spec.requiredPowerKw);
+      }
+    }
+    for (const m of this.machines) {
+      if (m.powerDemandKw > 0 && m.condition >= 20) {
+        demandByClanKw.set(m.clanId, (demandByClanKw.get(m.clanId) ?? 0) + m.powerDemandKw);
       }
     }
 
-    // 3. Allocate generated kWh -> demand -> battery storage (or discharge battery if deficit)
+    // 3. Evaluate wired PowerGridLinks (switch state, resistive losses, overload blackout protection)
+    const clanLinks = new Map<string, PowerGridLink[]>();
+    for (const link of this.powerLinks) {
+      let arr = clanLinks.get(link.clanId);
+      if (!arr) {
+        arr = [];
+        clanLinks.set(link.clanId, arr);
+      }
+      arr.push(link);
+    }
+
+    // 4. Allocate generated kWh -> transmission loss -> demand -> battery storage
     let stepConsumedKwh = 0;
     let unmetDemandKwh = 0;
+    this.poweredClans.clear();
+    this.blackoutClans.clear();
 
     const allClanIds = new Set<string>([
       ...generatedByClanKwh.keys(),
-      ...demandByClanKwh.keys(),
+      ...demandByClanKw.keys(),
       ...this.energyNodes.map((n) => n.clanId),
       ...this.commNodes.map((n) => n.clanId),
+      ...this.machines.map((m) => m.clanId),
     ]);
 
     for (const clanId of allClanIds) {
       let availableKwh = generatedByClanKwh.get(clanId) ?? 0;
-      const demandKwh = demandByClanKwh.get(clanId) ?? 0;
+      const demandKw = demandByClanKw.get(clanId) ?? 0;
+      const demandKwh = demandKw * dtHours;
+
+      // Apply wired transmission links if present for this clan
+      const links = clanLinks.get(clanId) ?? [];
+      let gridBlackout = false;
+      if (links.length > 0) {
+        const closedLinks = links.filter((l) => l.switchClosed);
+        if (closedLinks.length === 0) {
+          // All switches intentionally opened -> disconnected grid
+          availableKwh = 0;
+        } else {
+          const totalLinkCapKw = closedLinks.reduce((s, l) => s + l.capacityKw, 0);
+          const avgLoss = closedLinks.reduce((s, l) => s + l.resistanceLossFrac, 0) / closedLinks.length;
+          const lossKwh = availableKwh * avgLoss;
+          availableKwh = Math.max(0, availableKwh - lossKwh);
+          stepLossKwh += lossKwh;
+
+          for (const l of closedLinks) {
+            l.currentLoadKw = Number((demandKw * (l.capacityKw / Math.max(1, totalLinkCapKw))).toFixed(2));
+            l.overloaded = l.currentLoadKw > l.capacityKw;
+            l.blackoutActive = l.overloaded;
+            if (l.overloaded) gridBlackout = true;
+          }
+          if (gridBlackout) {
+            // Circuit breaker tripped due to overload!
+            this.blackoutEvents++;
+            this.blackoutClans.add(clanId);
+            availableKwh = 0;
+          }
+        }
+      }
+
       const batteries = this.energyNodes.filter((n) => n.clanId === clanId && n.maxStorageKwh > 0 && n.condition >= 20);
 
-      let servedKwh = Math.min(availableKwh, demandKwh);
+      let servedKwh = gridBlackout ? 0 : Math.min(availableKwh, demandKwh);
       availableKwh -= servedKwh;
       let remainingDemand = demandKwh - servedKwh;
 
-      // Discharge batteries if needed
-      if (remainingDemand > 0 && batteries.length > 0) {
+      // Discharge batteries if needed (when grid is not tripped by overload)
+      if (!gridBlackout && remainingDemand > 0 && batteries.length > 0) {
         for (const bat of batteries) {
           if (remainingDemand <= 0) break;
           const draw = Math.min(bat.storedKwh, remainingDemand);
@@ -499,22 +818,41 @@ export class EnergyAndIndustrySystem {
       stepConsumedKwh += servedKwh;
       unmetDemandKwh += remainingDemand;
 
+      const fullyPowered = !gridBlackout && (demandKwh <= 0 ? (generatedByClanKwh.get(clanId) ?? 0) > 0 : remainingDemand <= 0.01);
+      if (fullyPowered) this.poweredClans.add(clanId);
+
       // Update powered state on this clan's communication nodes
-      const fullyPowered = demandKwh <= 0 || remainingDemand <= 0.01;
       for (const comm of this.commNodes) {
         if (comm.clanId !== clanId) continue;
         const spec = COMM_NODE_CATALOG[comm.kind];
         comm.powered = comm.condition >= 25 && (spec.requiredPowerKw <= 0 || fullyPowered);
       }
+
+      // Update powered state on this clan's machines & electric lamps
+      for (const m of this.machines) {
+        if (m.clanId !== clanId) continue;
+        // Check if an explicit link targets this machine and its switch is open
+        const directLink = links.find((l) => l.toTargetId === m.id);
+        const switchBlocked = directLink ? !directLink.switchClosed || directLink.blackoutActive : false;
+        m.powered =
+          m.condition >= 20 &&
+          !switchBlocked &&
+          (m.powerDemandKw <= 0 || (fullyPowered && !gridBlackout));
+        if (m.kind === 'electric_lamp') {
+          m.lit = m.powered;
+        }
+      }
     }
 
     this.totalGeneratedKwh = Number((this.totalGeneratedKwh + stepGeneratedKwh).toFixed(2));
     this.totalConsumedKwh = Number((this.totalConsumedKwh + stepConsumedKwh).toFixed(2));
+    this.totalTransmissionLossKwh = Number((this.totalTransmissionLossKwh + stepLossKwh).toFixed(2));
 
     return {
       generatedKwh: Number(stepGeneratedKwh.toFixed(2)),
       consumedKwh: Number(stepConsumedKwh.toFixed(2)),
       unmetDemandKwh: Number(unmetDemandKwh.toFixed(2)),
+      transmissionLossKwh: Number(stepLossKwh.toFixed(2)),
     };
   }
 
@@ -648,6 +986,12 @@ export class EnergyAndIndustrySystem {
       maxStorageKwh: Number(maxStorageKwh.toFixed(1)),
       totalGeneratedKwh: this.totalGeneratedKwh,
       totalConsumedKwh: this.totalConsumedKwh,
+      totalTransmissionLossKwh: this.totalTransmissionLossKwh,
+      machineCount: this.machines.length,
+      operatingMachineCount: this.machines.filter((m) => m.operating).length,
+      litLampsCount: this.machines.filter((m) => m.kind === 'electric_lamp' && m.lit).length,
+      powerLinkCount: this.powerLinks.length,
+      blackoutEvents: this.blackoutEvents,
       commNodeCount: this.commNodes.length,
       poweredCommCount: this.commNodes.filter((c) => c.powered).length,
       activeProjects: this.civicProjects.filter((p) => p.stage !== 'completed').length,
@@ -660,33 +1004,53 @@ export class EnergyAndIndustrySystem {
       energyNodes: JSON.parse(JSON.stringify(this.energyNodes)),
       commNodes: JSON.parse(JSON.stringify(this.commNodes)),
       civicProjects: JSON.parse(JSON.stringify(this.civicProjects)),
+      machines: JSON.parse(JSON.stringify(this.machines)),
+      powerLinks: JSON.parse(JSON.stringify(this.powerLinks)),
       totalGeneratedKwh: this.totalGeneratedKwh,
       totalConsumedKwh: this.totalConsumedKwh,
+      totalTransmissionLossKwh: this.totalTransmissionLossKwh,
+      blackoutEvents: this.blackoutEvents,
       nextEnergySeq: this.nextEnergySeq,
       nextCommSeq: this.nextCommSeq,
       nextProjectSeq: this.nextProjectSeq,
+      nextMachineSeq: this.nextMachineSeq,
+      nextLinkSeq: this.nextLinkSeq,
     };
   }
 
   public importState(data: SerializedEnergyIndustryState | null | undefined): void {
+    this.poweredClans.clear();
+    this.blackoutClans.clear();
     if (!data) {
       this.energyNodes = [];
       this.commNodes = [];
       this.civicProjects = [];
+      this.machines = [];
+      this.powerLinks = [];
       this.totalGeneratedKwh = 0;
       this.totalConsumedKwh = 0;
+      this.totalTransmissionLossKwh = 0;
+      this.blackoutEvents = 0;
       this.nextEnergySeq = 1;
       this.nextCommSeq = 1;
       this.nextProjectSeq = 1;
+      this.nextMachineSeq = 1;
+      this.nextLinkSeq = 1;
       return;
     }
     this.energyNodes = JSON.parse(JSON.stringify(data.energyNodes ?? []));
     this.commNodes = JSON.parse(JSON.stringify(data.commNodes ?? []));
     this.civicProjects = JSON.parse(JSON.stringify(data.civicProjects ?? []));
+    this.machines = JSON.parse(JSON.stringify(data.machines ?? []));
+    this.powerLinks = JSON.parse(JSON.stringify(data.powerLinks ?? []));
     this.totalGeneratedKwh = Number(data.totalGeneratedKwh ?? 0);
     this.totalConsumedKwh = Number(data.totalConsumedKwh ?? 0);
+    this.totalTransmissionLossKwh = Number(data.totalTransmissionLossKwh ?? 0);
+    this.blackoutEvents = Number(data.blackoutEvents ?? 0);
     this.nextEnergySeq = Number(data.nextEnergySeq ?? this.energyNodes.length + 1);
     this.nextCommSeq = Number(data.nextCommSeq ?? this.commNodes.length + 1);
     this.nextProjectSeq = Number(data.nextProjectSeq ?? this.civicProjects.length + 1);
+    this.nextMachineSeq = Number(data.nextMachineSeq ?? this.machines.length + 1);
+    this.nextLinkSeq = Number(data.nextLinkSeq ?? this.powerLinks.length + 1);
   }
 }

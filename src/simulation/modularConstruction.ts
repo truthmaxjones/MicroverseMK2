@@ -53,6 +53,24 @@ export interface ModularComponent {
   investedMaterialQty: number;
   builtDay: number;
   lastMaintainedDay: number;
+  /** Vertical story level (0 = ground/foundation, 1 = ground story, 2+ = upper stories) */
+  storyLevel?: number;
+  /** Architectural style tag derived from clan craft culture or post-contact hybridization */
+  architecturalStyle?: string;
+}
+
+export interface StructuralValidationResult {
+  valid: boolean;
+  reason: string;
+  missingSupportKinds: ModularComponentKind[];
+}
+
+export interface HouseholdUpgradeRecommendation {
+  propertyId: string;
+  neededKind: ModularComponentKind;
+  recommendedMaterial: MaterialId;
+  reason: string;
+  priority: number; // 0..1
 }
 
 export interface BlueprintComponentSpec {
@@ -68,6 +86,8 @@ export interface LearnedBlueprint {
   name: string;
   originClanId: string;
   knownByClanIds: string[];
+  /** Clan IDs whose architectural traditions merged into this hybridized blueprint */
+  hybridizedFromClanIds?: string[];
   authorAgentId: string | null;
   category: 'housing' | 'civic' | 'workshop' | 'storage' | 'landmark';
   culturalStyle: string;
@@ -137,7 +157,16 @@ export class ModularConstructionSystem {
     lengthM?: number;
     investedMaterialQty?: number;
     lockedByHouseholdId?: string | null;
+    storyLevel?: number;
+    architecturalStyle?: string;
+    enforceStructuralSupport?: boolean;
   }): ModularComponent {
+    if (params.enforceStructuralSupport) {
+      const check = this.validateComponentPlacement(params.propertyId, params.kind, params.storyLevel ?? 1);
+      if (!check.valid) {
+        throw new Error(`Structural placement rejected: ${check.reason}`);
+      }
+    }
     const defaults = DEFAULT_COMPONENT_MATERIALS[params.kind];
     const quality = params.quality ?? 'ordinary';
     const eng = getMaterialEngineeringProperties(params.materialId, quality);
@@ -160,10 +189,175 @@ export class ModularConstructionSystem {
       investedMaterialQty: Math.max(1, Math.round(params.investedMaterialQty ?? defaults.units)),
       builtDay: params.day,
       lastMaintainedDay: params.day,
+      storyLevel: params.storyLevel ?? (params.kind === 'foundation' ? 0 : 1),
+      architecturalStyle: params.architecturalStyle,
     };
 
     this.components.push(comp);
     return comp;
+  }
+
+  /**
+   * Validates physical structural support & attachment before placing a modular component.
+   * Rejects floating roofs, upper-story walls without lower load-bearing support, or doors/windows without walls.
+   */
+  public validateComponentPlacement(
+    propertyId: string,
+    kind: ModularComponentKind,
+    storyLevel = 1
+  ): StructuralValidationResult {
+    const existing = this.getPropertyComponents(propertyId);
+    const hasFoundation = existing.some((c) => c.kind === 'foundation' && c.condition > 15);
+    const hasLowerLoadBearing = existing.some(
+      (c) =>
+        (c.kind === 'wall_section' || c.kind === 'beam_column' || c.kind === 'foundation') &&
+        (c.storyLevel ?? 1) >= Math.max(0, storyLevel - 1) &&
+        c.condition > 20
+    );
+    const hasWall = existing.some((c) => c.kind === 'wall_section' && c.condition > 20);
+
+    if (kind === 'foundation' || kind === 'scaffolding') {
+      return { valid: true, reason: 'Ground-anchored structural element.', missingSupportKinds: [] };
+    }
+    if (!hasFoundation && kind !== 'ladder_ramp') {
+      return {
+        valid: false,
+        reason: `Cannot place floating ${kind} without an intact ground foundation.`,
+        missingSupportKinds: ['foundation'],
+      };
+    }
+    if ((kind === 'roof_truss' || kind === 'door_hinged' || kind === 'window_glazed') && !hasWall) {
+      return {
+        valid: false,
+        reason: `Cannot attach ${kind} without load-bearing wall support.`,
+        missingSupportKinds: ['wall_section'],
+      };
+    }
+    if (storyLevel >= 2 && !hasLowerLoadBearing) {
+      return {
+        valid: false,
+        reason: `Upper-story ${kind} (story ${storyLevel}) lacks supporting lower-story walls or columns.`,
+        missingSupportKinds: ['wall_section', 'beam_column'],
+      };
+    }
+    if (kind === 'staircase' && !hasFoundation) {
+      return {
+        valid: false,
+        reason: 'Staircase requires structural floor or foundation anchorage.',
+        missingSupportKinds: ['foundation'],
+      };
+    }
+    return { valid: true, reason: 'Structural load path verified.', missingSupportKinds: [] };
+  }
+
+  /**
+   * Evaluates concrete autonomous home upgrade needs for a household (growing families,
+   * larger occupant size, weatherproofing, glazing, storage, and multi-story expansion).
+   */
+  public evaluateHouseholdUpgradeNeeds(params: {
+    propertyId: string;
+    livingHouseholdMembers: number;
+    maxMemberSizeMultiplier: number;
+    hasGlassmaking: boolean;
+    hasJoinery: boolean;
+  }): HouseholdUpgradeRecommendation[] {
+    const comps = this.getPropertyComponents(params.propertyId);
+    const recs: HouseholdUpgradeRecommendation[] = [];
+
+    const beds = comps.filter((c) => c.kind === 'furniture_bed');
+    if (beds.length < Math.min(6, Math.ceil(params.livingHouseholdMembers * 0.75))) {
+      recs.push({
+        propertyId: params.propertyId,
+        neededKind: 'furniture_bed',
+        recommendedMaterial: MaterialId.TIMBER_PLANK,
+        reason: `Household has ${params.livingHouseholdMembers} members but only ${beds.length} bed(s).`,
+        priority: 0.9,
+      });
+    }
+
+    const doors = comps.filter((c) => c.kind === 'door_hinged');
+    const needsLargerDoor = doors.some(
+      (d) => !this.checkDoorAccess(d, params.maxMemberSizeMultiplier, null).canPass
+    );
+    if (doors.length === 0 || needsLargerDoor) {
+      recs.push({
+        propertyId: params.propertyId,
+        neededKind: 'door_hinged',
+        recommendedMaterial: MaterialId.TIMBER_PLANK,
+        reason: needsLargerDoor
+          ? 'Existing doorway clearance is too small for adult occupant stature.'
+          : 'Structure lacks a hinged weatherproof doorway.',
+        priority: 0.85,
+      });
+    }
+
+    const windows = comps.filter((c) => c.kind === 'window_glazed');
+    if (params.hasGlassmaking && windows.length < 2) {
+      recs.push({
+        propertyId: params.propertyId,
+        neededKind: 'window_glazed',
+        recommendedMaterial: MaterialId.GLASS_PANE,
+        reason: 'Install glazed windows for daylight and thermal shelter comfort.',
+        priority: 0.65,
+      });
+    }
+
+    const chests = comps.filter((c) => c.kind === 'storage_chest');
+    if (params.hasJoinery && chests.length < 1) {
+      recs.push({
+        propertyId: params.propertyId,
+        neededKind: 'storage_chest',
+        recommendedMaterial: MaterialId.TIMBER_PLANK,
+        reason: 'Add household storage chest for tools and preserved food.',
+        priority: 0.6,
+      });
+    }
+
+    const stairs = comps.filter((c) => c.kind === 'staircase');
+    if (params.livingHouseholdMembers >= 4 && stairs.length === 0) {
+      recs.push({
+        propertyId: params.propertyId,
+        neededKind: 'staircase',
+        recommendedMaterial: MaterialId.TIMBER_STAIR,
+        reason: 'Growing family benefits from an upper loft/second story via staircase.',
+        priority: 0.72,
+      });
+    }
+
+    return recs.sort((a, b) => b.priority - a.priority);
+  }
+
+  /**
+   * Creates a post-contact hybridized architectural blueprint blending two contacted clans' styles.
+   */
+  public hybridizeBlueprint(params: {
+    blueprintAId: string;
+    blueprintBId: string;
+    hostClanId: string;
+    day: number;
+  }): LearnedBlueprint | null {
+    const bpA = this.blueprints.find((b) => b.id === params.blueprintAId);
+    const bpB = this.blueprints.find((b) => b.id === params.blueprintBId);
+    if (!bpA || !bpB || bpA.originClanId === bpB.originClanId) return null;
+
+    const mergedComponents: BlueprintComponentSpec[] = [
+      ...bpA.components.slice(0, Math.ceil(bpA.components.length / 2)),
+      ...bpB.components.slice(Math.floor(bpB.components.length / 2)),
+    ];
+    const hybrid = this.recordLearnedBlueprint({
+      name: `${bpA.culturalStyle.split(' ')[0]}-${bpB.culturalStyle.split(' ')[0]} Hybrid Hall`,
+      originClanId: params.hostClanId,
+      category: bpA.category,
+      culturalStyle: `${bpA.culturalStyle} × ${bpB.culturalStyle}`,
+      targetSizeScale: Math.max(bpA.targetSizeScale, bpB.targetSizeScale),
+      components: mergedComponents.length > 0 ? mergedComponents : bpA.components,
+      requiredKnowledgeIds: Array.from(new Set([...bpA.requiredKnowledgeIds, ...bpB.requiredKnowledgeIds])),
+      day: params.day,
+    });
+    hybrid.hybridizedFromClanIds = Array.from(new Set([bpA.originClanId, bpB.originClanId]));
+    if (!hybrid.knownByClanIds.includes(bpA.originClanId)) hybrid.knownByClanIds.push(bpA.originClanId);
+    if (!hybrid.knownByClanIds.includes(bpB.originClanId)) hybrid.knownByClanIds.push(bpB.originClanId);
+    return hybrid;
   }
 
   /**
@@ -345,8 +539,8 @@ export class ModularConstructionSystem {
       const moisturePenalty = c.kind === 'roof_truss' || c.kind === 'wall_section' || c.kind === 'scaffolding'
         ? (1.25 - eng.waterResistance * 0.6)
         : 0.55;
-      // Very gentle light wear: ~0.12 to 0.45 condition points per day (~6-20 months before major repair)
-      const loss = 0.16 * durabilityFactor * moisturePenalty * weatherMult * dtDays;
+      // Very gentle light wear calibrated for 360-day canonical year (~6-14 condition/year)
+      const loss = 0.022 * durabilityFactor * moisturePenalty * weatherMult * dtDays;
       const nextCond = Math.max(12, Number((c.condition - loss).toFixed(2)));
       if (nextCond < c.condition) degradedCount++;
       c.condition = nextCond;

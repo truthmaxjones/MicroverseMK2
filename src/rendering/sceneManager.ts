@@ -11,6 +11,7 @@ import {
   createInhabitantRig,
   updateInhabitantRig,
 } from './inhabitantRenderer';
+import { CivilizationPropsRenderer } from './civilizationPropsRenderer';
 
 import {
   CubeSpherePlanetRenderer,
@@ -172,6 +173,7 @@ export class MicroverseSceneManager {
   private fireInstanced: THREE.InstancedMesh;
   private stationInstanced: THREE.InstancedMesh;
   private rainInstanced: THREE.InstancedMesh;
+  private civPropsRenderer: CivilizationPropsRenderer;
   private worldAnimTime = 0;
 
   // Construction blueprint subtle wireframe markers (shelter + family homes + market stalls)
@@ -443,6 +445,9 @@ export class MicroverseSceneManager {
     this.rainInstanced.count = 0;
     this.rainInstanced.frustumCulled = false;
     this.localStageGroup.add(this.rainInstanced);
+
+    this.civPropsRenderer = new CivilizationPropsRenderer();
+    this.localStageGroup.add(this.civPropsRenderer.group);
 
     // Subtle construction blueprint outline markers
     this.blueprintGroup = new THREE.Group();
@@ -1817,6 +1822,9 @@ export class MicroverseSceneManager {
       if (this.farmInstanced.instanceColor) this.farmInstanced.instanceColor.needsUpdate = true;
     }
 
+    // 3b. Grounded 3D Civilization Props (Greenhouses, Wells, Water Towers, Dams, Generators, Machines, Lit/Unlit Lamps, Vehicles, Shared Towns)
+    this.civPropsRenderer.sync(this.engine, performance.now(), t);
+
     // 4. Lit Hearths & Wildfires (flickering flame core + rising smoke puff)
     let fireIdx = 0;
     const fires = this.engine.fire.fires;
@@ -2580,6 +2588,7 @@ export class MicroverseSceneManager {
     (this.fishInstanced.material as THREE.Material).dispose();
     (this.fireInstanced.material as THREE.Material).dispose();
     (this.rainInstanced.material as THREE.Material).dispose();
+    this.civPropsRenderer.dispose();
     this.blueprintEdgeGeo.dispose();
     this.blueprintLineMat.dispose();
     this.cloudMesh.geometry.dispose();

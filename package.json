@@ -14,7 +14,8 @@
     "test:invention": "tsx scripts/verify-civilization-invention.ts",
     "test:scale": "tsx scripts/verify-population-scale.ts",
     "test:perf": "tsx scripts/perf-laboratory.ts",
-    "test:unified": "tsx scripts/verify-unified-expansion.ts"
+    "test:unified": "tsx scripts/verify-unified-expansion.ts",
+    "test:expansion": "tsx scripts/verify-next-major-expansion.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

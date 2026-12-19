@@ -52,6 +52,16 @@ export interface MentalDevelopmentProfile {
   concentration: number;
   /** 0.2..2.0 analytical & inventive reasoning */
   reasoning: number;
+  /** 0.2..2.0 inventive combination & artistic synthesis (strictly decoupled from size) */
+  creativity?: number;
+  /** 0.2..2.0 structural, architectural & navigation reasoning (strictly decoupled from size) */
+  spatialThinking?: number;
+  /** 0.2..2.0 hypothesis testing & empirical verification (strictly decoupled from size) */
+  scientificThinking?: number;
+  /** 0.2..2.0 teaching, negotiation & diplomacy aptitude (strictly decoupled from size) */
+  socialIntelligence?: number;
+  /** 0.2..2.0 accumulated practical judgment & wisdom over lifetime (strictly decoupled from size) */
+  practicalJudgment?: number;
 }
 
 export interface BiologicalDevelopmentState {
@@ -205,6 +215,11 @@ export function createInitialMentalDevelopment(
     learningRate: Number((0.72 + curiosity * 0.38 + diligence * 0.15).toFixed(3)),
     concentration: Number((0.7 + diligence * 0.35 + patience * 0.2).toFixed(3)),
     reasoning: Number((0.72 + curiosity * 0.32 + diligence * 0.2).toFixed(3)),
+    creativity: Number((0.68 + curiosity * 0.4 + patience * 0.12).toFixed(3)),
+    spatialThinking: Number((0.7 + diligence * 0.32 + curiosity * 0.18).toFixed(3)),
+    scientificThinking: Number((0.66 + curiosity * 0.36 + patience * 0.18).toFixed(3)),
+    socialIntelligence: Number((0.7 + patience * 0.3 + diligence * 0.15).toFixed(3)),
+    practicalJudgment: Number((0.68 + diligence * 0.28 + patience * 0.24).toFixed(3)),
   };
 }
 
@@ -371,9 +386,10 @@ export function stepBiologicalDevelopment(params: {
   bio.jointLoadFactor = scaled.jointLoadFactor;
   bio.planetaryScaleMm = scaled.planetaryScaleMm;
 
-  // 4. Separate Mental Development (NEVER coupled to sizeMultiplier!)
+  // 4. Separate Lifelong Mental Development (NEVER coupled to sizeMultiplier!)
+  // Scales gently for 360-day canonical calendar while continuing across adulthood & elderhood.
   const mentalGain =
-    (isLearningOrResearching ? 0.0032 : 0.0005) *
+    (isLearningOrResearching ? 0.0016 : 0.00025) *
     (0.5 + bio.healthStabilityScore * 0.3 + bio.recoveryScore * 0.2) *
     dtDays;
   const mCap = Math.max(0.8, Math.min(2.0, cognitivePotential));
@@ -381,6 +397,20 @@ export function stepBiologicalDevelopment(params: {
   mental.learningRate = Number(Math.min(mCap, mental.learningRate + mentalGain).toFixed(3));
   mental.concentration = Number(Math.min(mCap, mental.concentration + mentalGain * 0.85).toFixed(3));
   mental.reasoning = Number(Math.min(mCap, mental.reasoning + mentalGain * 0.95).toFixed(3));
+  mental.creativity = Number(Math.min(mCap, (mental.creativity ?? mental.reasoning) + mentalGain * 0.9).toFixed(3));
+  mental.spatialThinking = Number(
+    Math.min(mCap, (mental.spatialThinking ?? mental.reasoning) + (isPhysicallyActive ? mentalGain * 0.95 : mentalGain * 0.5)).toFixed(3)
+  );
+  mental.scientificThinking = Number(
+    Math.min(mCap, (mental.scientificThinking ?? mental.reasoning) + (isLearningOrResearching ? mentalGain * 1.15 : mentalGain * 0.35)).toFixed(3)
+  );
+  mental.socialIntelligence = Number(
+    Math.min(mCap, (mental.socialIntelligence ?? 0.85) + mentalGain * 0.7).toFixed(3)
+  );
+  const experienceBonus = ageYears >= 25 ? 1.2 : 0.85;
+  mental.practicalJudgment = Number(
+    Math.min(mCap, (mental.practicalJudgment ?? 0.8) + mentalGain * 0.85 * experienceBonus).toFixed(3)
+  );
 }
 
 /**

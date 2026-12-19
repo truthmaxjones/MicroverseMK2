@@ -82,10 +82,10 @@ console.log('=== MICROVERSE MK2 MASTER CIVILIZATION VERIFICATION SUITE ===\n');
     for (let d = 0; d < 200 && e.getDiagnostics().backlog.pendingTimeDebtSec >= 0.049999; d++) {
       e.advanceFrame(0);
     }
-    const errHours = Math.abs(e.elapsedSimHours - HOURS_PER_WEEK);
-    const ok = e.completedWeeks === 1 && errHours < 0.15;
+    const errHours = Math.abs(e.elapsedSimHours - 7200);
+    const ok = e.completedWishCycles === 1 && errHours < 0.15;
     if (!ok) allSpeedsExact = false;
-    speedDetails.push(`${spd}x:${targetSec}s->${e.elapsedSimHours.toFixed(2)}h(wk${e.completedWeeks})`);
+    speedDetails.push(`${spd}x:${targetSec}s->${e.elapsedSimHours.toFixed(2)}h(cyc${e.completedWishCycles})`);
   }
 
   // Verify Pause completely freezes simulation
@@ -94,14 +94,14 @@ console.log('=== MICROVERSE MK2 MASTER CIVILIZATION VERIFICATION SUITE ===\n');
   const t0 = ep.tick;
   const h0 = ep.elapsedSimHours;
   advanceRealSeconds(ep, 10, 0.05);
-  const pauseFrozen = ep.tick === t0 && ep.elapsedSimHours === h0 && ep.completedWeeks === 0;
+  const pauseFrozen = ep.tick === t0 && ep.elapsedSimHours === h0 && ep.completedWishCycles === 0;
 
   // Verify 2.5s frame stall AND extreme 240s (4-minute) suspension are 100% preserved (ZERO silently dropped!)
   const es = new SimulationEngine('STALL-TEST-01');
   es.setSpeed(1);
   es.advanceFrame(2.5); // single 2.5s stall -> 50 fixed ticks owed
   for (let i = 0; i < 30; i++) es.advanceFrame(0); // drain owed time debt
-  const expectedStallHours = (HOURS_PER_WEEK / REAL_SECONDS_PER_WEEK_AT_1X) * 2.5;
+  const expectedStallHours = (7200 / 300) * 2.5;
   const backlog = es.getDiagnostics().backlog;
   const stallPreserved =
     Math.abs(es.elapsedSimHours - expectedStallHours) < 0.05 &&
@@ -125,7 +125,7 @@ console.log('=== MICROVERSE MK2 MASTER CIVILIZATION VERIFICATION SUITE ===\n');
     eLongRestored.advanceFrame(0);
   }
   const endBacklog = eLongRestored.getDiagnostics().backlog;
-  const expected240Hours = (HOURS_PER_WEEK / REAL_SECONDS_PER_WEEK_AT_1X) * 240;
+  const expected240Hours = (7200 / 300) * 240;
   const longDebtDrainedOk =
     Math.abs(eLongRestored.elapsedSimHours - expected240Hours) < 0.2 &&
     endBacklog.retainedDebtSec < 0.05 &&
@@ -211,14 +211,19 @@ console.log('=== MICROVERSE MK2 MASTER CIVILIZATION VERIFICATION SUITE ===\n');
   const noDupAfterReload =
     eLoaded.wishes.councils.length === 1 && eLoaded.wishes.getPendingCount() === 15;
 
-  // Finish Week 2 -> appends Week 2 council (18 new wishes), preserves Week 1 archive & pending wishes (never auto-decides!)
+  // Finish Cycle 2 -> appends Cycle 2 council (18 new clan wishes + individual prayers), preserves Cycle 1 archive (never auto-decides!)
   eLoaded.stepTicks(5000);
+  const w1UnresolvedOrCancelled = eLoaded.wishes.councils[0].wishes.filter(
+    (w) => w.status === 'pending' || w.status === 'cancelled'
+  ).length;
+  const w2Pending = eLoaded.wishes.councils[1]?.wishes.filter((w) => w.status === 'pending').length ?? 0;
   const week2ArchiveOk =
     eLoaded.wishes.councils.length === 2 &&
     eLoaded.wishes.councils[0].week === 1 &&
     eLoaded.wishes.councils[1].week === 2 &&
     eLoaded.wishes.councils[1].wishes.length === 18 &&
-    eLoaded.wishes.getPendingCount() === 15 + 18;
+    w1UnresolvedOrCancelled === 15 &&
+    w2Pending === 18;
 
   record(
     2,
@@ -474,19 +479,21 @@ console.log('=== MICROVERSE MK2 MASTER CIVILIZATION VERIFICATION SUITE ===\n');
     history: e.history,
   });
 
-  // Step fauna over 4 days so chickens lay EGGS and produce MANURE
-  addItemToInventory(hh.inventory, MaterialId.SEEDS, 12, 1.0);
-  e.fauna.stepFauna({
-    dtDays: 4,
-    dayFloat: 8,
-    dayCount: 8,
-    tick: 400,
-    clans: e.society.clans,
-    households: e.society.households,
-    stockpiles: e.stockpiles,
-    knowledge: e.knowledge,
-    history: e.history,
-  });
+  // Step fauna over 36 days (360-day canonical calendar: chicken eggs=14d, manure=32d) so chickens lay EGGS and produce MANURE
+  addItemToInventory(hh.inventory, MaterialId.SEEDS, 48, 1.0);
+  for (let d = 4; d <= 40; d += 4) {
+    e.fauna.stepFauna({
+      dtDays: 4,
+      dayFloat: d,
+      dayCount: d,
+      tick: d * 100,
+      clans: e.society.clans,
+      households: e.society.households,
+      stockpiles: e.stockpiles,
+      knowledge: e.knowledge,
+      history: e.history,
+    });
+  }
   const eggsCount = getItemCount(hh.inventory, MaterialId.EGGS) + getItemCount(sp.inventory, MaterialId.EGGS);
   const manureCount = getItemCount(hh.inventory, MaterialId.MANURE) + getItemCount(sp.inventory, MaterialId.MANURE);
 
@@ -528,8 +535,8 @@ console.log('=== MICROVERSE MK2 MASTER CIVILIZATION VERIFICATION SUITE ===\n');
   });
   const seedConsumed = Boolean(plot) && getItemCount(inv, MaterialId.SEEDS) === 5;
 
-  // Mature plot across Spring days (autonomous clan harvest runs when mature, or manual fallback)
-  for (let d = 2; d <= 7; d++) {
+  // Mature plot across Spring days (360-day canonical calendar: vegetables mature in ~48 days)
+  for (let d = 2; d <= 60; d++) {
     e.agriculture.stepAgricultureAndSpoilage({
       dtDays: 1,
       dayCount: d,
@@ -543,13 +550,13 @@ console.log('=== MICROVERSE MK2 MASTER CIVILIZATION VERIFICATION SUITE ===\n');
     });
   }
   if (plot && plot.stage === 'mature') {
-    e.agriculture.harvestPlot(plot.id, inv, 7, 700, e.history);
+    e.agriculture.harvestPlot(plot.id, inv, 60, 6000, e.history);
   }
   const harvestedFood = e.agriculture.stats.totalFoodHarvested;
   const reclaimedSeeds = e.agriculture.stats.seedsReclaimed;
   const harvestOk = harvestedFood > 0 && reclaimedSeeds > 0;
 
-  // Winter frost failure + food spoilage accounting test
+  // Winter frost failure + food spoilage accounting test (Winter in 360-day calendar = Days 271..360)
   addItemToInventory(sp.inventory, MaterialId.RAW_MEAT, 6, 1.0);
   const plot2 = e.agriculture.plantPlot({
     clan,
@@ -558,12 +565,12 @@ console.log('=== MICROVERSE MK2 MASTER CIVILIZATION VERIFICATION SUITE ===\n');
     x: clan.territoryCenter.x + 4,
     y: e.world.getSurfaceY(clan.territoryCenter.x + 4, clan.territoryCenter.z + 2),
     z: clan.territoryCenter.z + 2,
-    day: 24, // Winter!
-    tick: 700,
+    day: 290, // Canonical Deep Winter!
+    tick: 7000,
     seedSource: inv,
     history: e.history,
   });
-  for (let d = 24; d <= 28; d++) {
+  for (let d = 275; d <= 355; d++) {
     e.agriculture.stepAgricultureAndSpoilage({
       dtDays: 1.5,
       dayCount: d,
@@ -825,16 +832,16 @@ console.log('=== MICROVERSE MK2 MASTER CIVILIZATION VERIFICATION SUITE ===\n');
         ? loader.wishes.councils.length === (legacy.wishes?.councils?.length ?? 0)
         : loader.wishes.councils.length === 0 && loader.wishes.lastGeneratedWeek === loader.completedWeeks;
     const popPreserved = loader.inhabitants.length === legacy.inhabitants.length;
-    const upgradedToV9 = reExport.schemaVersion === SAVE_SCHEMA_VERSION && SAVE_SCHEMA_VERSION === 9;
+    const upgradedToV10 = reExport.schemaVersion === SAVE_SCHEMA_VERSION && SAVE_SCHEMA_VERSION === 10;
     const goalsHydrated = loader.inhabitants.every((a) => Boolean(a.longTermGoal) && Boolean(a.activePlan));
-    const ok = speedClamped && noDuplicateSpam && popPreserved && upgradedToV9 && goalsHydrated;
+    const ok = speedClamped && noDuplicateSpam && popPreserved && upgradedToV10 && goalsHydrated;
     if (!ok) allMigratedCleanly = false;
     details.push(`v${v}->v${reExport.schemaVersion}(spd=${loader.simSpeed},pop=${loader.inhabitants.length})`);
   }
 
   record(
     12,
-    'Save Schema v9 Migration (v1..v8 -> v9)',
+    'Save Schema v10 Migration (v1..v9 -> v10)',
     allMigratedCleanly,
     details.join(' | ')
   );

@@ -711,8 +711,8 @@ async function runSuite() {
 
     record(
       'H',
-      'Save/Load & Legacy Schema Migration (v1..v8 -> v9)',
-      allMigOk && SAVE_SCHEMA_VERSION === 9,
+      'Save/Load & Legacy Schema Migration (v1..v9 -> v10)',
+      allMigOk && SAVE_SCHEMA_VERSION === 10,
       migSummary.join(', ')
     );
   }

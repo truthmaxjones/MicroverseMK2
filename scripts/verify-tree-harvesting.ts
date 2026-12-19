@@ -730,9 +730,10 @@ console.log('=== MICROVERSE MK2: Tree Harvesting, Timber Recovery & Navigation V
     let maxDynamicObjs = 0;
     let totalRealTicks = 0;
 
-    // 3 full simulated years: 36 cycles of (120 real ticks + 1.0 macro day) -> 4,320 real physics/AI ticks + 36 sim days (3 years at 12 days/year)
+    // 3 full canonical 360-day simulated years: 36 monthly cycles of (120 real ticks + 30 macro days) -> 4,320 real physics/AI ticks + 1,080 sim days
+    const SOAK_MONTHS = 36;
     const SOAK_DAYS = DAYS_PER_YEAR * 3;
-    for (let dayStep = 0; dayStep < SOAK_DAYS; dayStep++) {
+    for (let monthStep = 0; monthStep < SOAK_MONTHS; monthStep++) {
       for (let t = 0; t < 120; t++) {
         soakEng.stepTicks(1);
         totalRealTicks++;
@@ -747,8 +748,8 @@ console.log('=== MICROVERSE MK2: Tree Harvesting, Timber Recovery & Navigation V
           if (soakEng.world.getVoxel(bx, by, bz) === MaterialId.LEAVES) soakCanopyTicks++;
         }
       }
-      soakEng.dayCount += 1;
-      soakEng.stepMacroSystems(1.0);
+      soakEng.dayCount += 30;
+      soakEng.stepMacroSystems(30.0);
     }
 
     const d = soakEng.getDiagnostics();

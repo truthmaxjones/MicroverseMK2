@@ -1,0 +1,809 @@
+MICROVERSE MK2 — NEXT MAJOR IMPLEMENTATION PROMPT
+Civilization Time Rework, Individual Wishes & Prayers, Inter-Clan Cooperation, Shared Towns, Functional Agriculture, Creative Construction, Water Engineering, Continuous Learning, Invention, Industry, Vehicles, Fuels & Electricity
+
+TARGET REPOSITORY
+truthmaxjones/MicroverseMK2
+
+IMPLEMENTATION CONTEXT
+The current repository already contains substantial systems. The latest known commit is:
+57de89d3e5861af47f609c2ac8b9a7195a870491
+“feat(simulation): implement unified expansion and material systems”
+It advanced the save schema to v9 and added or expanded 24 founders, lineage reporting, biological development, modular construction, materials, transportation, energy industry, expanded wishes, and a unified verification script.
+
+This prompt is an incremental expansion and integration task. It is NOT permission to rebuild the project from scratch, replace working systems, discard the existing simulation architecture, or create duplicate systems. Inspect the actual current default branch before editing; the commit above is a reference point and the branch may have advanced.
+
+MANDATORY FIRST STEP — AUDIT BEFORE IMPLEMENTATION
+1. Inspect the current repository, branch, latest commit, project architecture, package scripts, simulation engine, persistence, event scheduler, three simulation tiers, population governor, rendering, and all relevant systems.
+2. Verify the actual current implementation of:
+   - 24 founders and six separated clans.
+   - Lineage survival, births, deaths, household formation and child care.
+   - Simulation clock and speed controls.
+   - Weekly Wish Council and snapshot-safe Accept All.
+   - Agriculture, crops, seed progression, livestock and animal care.
+   - Modular construction, doors, stairs, rooms, furniture and learned blueprints.
+   - Materials, tools, crafting, inventions and physical object rendering.
+   - Economy, markets, trade, clan relations and inter-clan knowledge exchange.
+   - Transportation, vehicles, logistics, energy generation, storage and communications.
+   - Water simulation, rivers, water access and existing hydrology.
+3. Classify each requested feature as WORKING, PARTIAL, PLACEHOLDER, VISUAL-ONLY, SIMULATION-ONLY, MISSING, or BROKEN.
+4. Identify the authoritative source of truth for each system. Extend it instead of adding parallel registries or duplicate state.
+5. Inspect existing tests and run the existing suite before changes when feasible. Record exact commands, output, and failures. Do not state tests passed unless actually run.
+6. Produce a short audit report and implementation plan, then implement the work in coherent phases.
+7. Preserve all working features and existing user design decisions. Do not delete or simplify existing simulation systems to make the new features easier.
+
+CORE PROJECT PRINCIPLES
+- MICROVERSE MK2 is a persistent autonomous civilization simulation on the existing Earth/Moon world.
+- The player is primarily an observer and limited benefactor. The player does not directly command individual jobs, place buildings, edit terrain, or manually manage inventories.
+- Humans autonomously make decisions, form families, learn, experiment, build, farm, trade, migrate, invent, cooperate and sometimes disagree.
+- Preserve individual identity, personality, memory, genetics, family relationships, household, skills, knowledge, goals, plans, possessions, health and meaningful life history.
+- Every major invention or infrastructure project must have both a functioning simulation implementation and an appropriate visible in-world representation.
+- Avoid scripted civilization outcomes. Use needs, resources, geography, knowledge, social relationships, economics and individual agency to produce emergent behavior.
+- Respect physical constraints, conservation of resources and energy, material requirements, engineering prerequisites and causal consequences.
+- No arbitrary deletion, merging into anonymous headcounts, resurrection, forced reproduction or invisible replacement of people.
+- Preserve canonical Earth/Moon scale and existing 1:1000 world design. Do not solve scale or rendering issues by silently distorting planetary dimensions.
+
+SYSTEM 1 — NEW SIMULATION CLOCK: TEN SIMULATED YEARS PER REAL HOUR AT 1X
+
+The requested time scale:
+- 1x: 10 simulated years per real hour.
+- 2x: 20 simulated years per real hour.
+- 3x: 30 simulated years per real hour.
+- 4x: 40 simulated years per real hour.
+- 5x: 50 simulated years per real hour.
+
+At 1x, one real minute is 1/6 of a simulated year (approximately two simulated months); five real minutes are 5/6 of a simulated year (approximately ten simulated months).
+At 5x, one real minute is also approximately 5/6 of a simulated year.
+The exact implementation must use a documented canonical calendar conversion, not rounded per-frame additions that accumulate drift.
+
+Implementation requirements:
+1. Keep canonical simulation time in a monotonic, high-precision unit (prefer integer simulation ticks or fixed-point simulation seconds/minutes) with explicit calendar conversion.
+2. Real-time speed controls the rate at which canonical simulation time advances. Pause stops simulation advancement without corrupting event queues.
+3. Keep the user-facing speed options exactly Pause and 1x–5x unless the existing UI has a compatible equivalent.
+4. Replace the existing one-week-per-five-real-minutes rate with the new mapping. Search all code for old constants, comments, UI labels, wish cadence assumptions, catch-up logic, tests and save fields. Remove stale assumptions or migrate them deliberately.
+5. Persist enough clock state to resume accurately after save/load. Handle offline time only according to existing product behavior; do not unexpectedly simulate elapsed offline time unless the existing game already does so and the behavior is documented.
+6. Do not let a large real-time delta skip births, pregnancies, aging, child development, deaths, harvests, animal births, crop stages, construction milestones, shipments, fuel use, machine operation, market activity, relationship changes or other causal events.
+7. Use event scheduling and bounded substeps. Process exact event boundaries in chronological order. When multiple events share a timestamp, use deterministic ordering and idempotency.
+8. Use analytical/batched advancement for systems where appropriate, but preserve individual identity and exact resource conservation. Nearby physical simulation may use bounded substeps; regional and distant tiers must advance causally and consistently.
+9. Do not pass a single enormous dt into physics, pathfinding, fluid simulation or fragile systems. Split work into safe bounded intervals or use validated analytical transitions.
+10. Maintain consistent outcomes across nearby, regional and distant tiers and across 1x–5x speeds. Changing speed or camera position must not create, erase or arbitrarily alter people, births, deaths, harvests, inventories, trades or inventions.
+11. Show the player the current simulated date, year, season and elapsed simulation time. Provide a clear speed indicator.
+12. Test long-run clock precision, pause/resume, speed changes, save/load, event ordering, no duplicate events and no dropped simulation time.
+
+Important implication: at this acceleration, decades pass quickly. The game must make aging and generational change visible, but it must not kill founding clans through skipped needs, missed childcare, coarse dt or incorrect event ordering. Keep life expectancy and biological outcomes governed by the existing biological model, not by rendering frame rate.
+
+SYSTEM 2 — INDIVIDUAL WISHES AND PRAYERS
+
+Expand the current clan-based weekly Wish Council into an Individual Wish & Prayer system. Preserve the existing clan wish generation and intervention infrastructure where possible, but do not keep the old fixed limit of three wishes per clan as the only source of player requests.
+
+Every living person must be eligible to express a meaningful wish or prayer. This is an opportunity to submit a request, not a requirement that every person generates a new request at every cycle. A person may have no new request, maintain an existing request, or update a request when circumstances materially change.
+
+Cycle cadence:
+- One request opportunity cycle every five real minutes at 1x.
+- The cycle interval scales inversely with speed: 2m30s at 2x, 1m40s at 3x, 1m15s at 4x, and 1m at 5x.
+- This corresponds to approximately ten simulated months per cycle at every speed.
+- Prefer a canonical simulation-time cadence equivalent to ten simulated months so changing speed does not alter the simulated interval.
+- Use the existing simulation calendar if it has a reliable month/year model; document leap-year and calendar assumptions.
+
+Who can submit:
+- Every living person, with age-appropriate expression for children.
+- Individuals can express personal, household, community, clan, inter-clan, scientific, creative or long-term ambitions.
+- A person’s knowledge, age, personality, memory, culture, health, relationships, resources, needs, experiences and goals must shape what they can ask for.
+- People cannot request or describe technologies they have no plausible knowledge of. They may ask exploratory questions or request research if they recognize a problem but do not know the solution.
+- Distinguish actionable wishes from prayers that are primarily emotional, reflective, grateful, fearful or aspirational. A prayer must not magically alter reality. If it contains a concrete request for assistance, it can be actionable and enter the same validation path as a wish.
+
+Wish/prayer examples:
+- A child wishes for a safe bed, a toy, a lesson or help for a family member.
+- A household requests another room, better roofing, furniture, heating, a well, sanitation or food storage.
+- A farmer requests seeds, tools, irrigation, livestock, greenhouse materials or help repairing a failed crop.
+- A craftsperson requests better tools, a workshop, materials or time to test a design.
+- An inventor asks for experimental materials, instruments or a research facility.
+- A community asks for a bridge, market, school, clinic, drainage, water supply or public works.
+- A clan requests a trade expedition, shared town, diplomatic meeting, road, harbor, dam, power facility or research project.
+- Advanced requests for engines, electricity, aircraft, spacecraft or lunar infrastructure require the relevant knowledge and prerequisites.
+- Wishes can be ambitious, beautiful, funny, creative or unexpected when grounded in the person’s circumstances.
+
+Wish record:
+- Stable unique ID.
+- Person/originator ID and name.
+- Household, settlement and clan IDs where applicable.
+- Type: wish, prayer, household request, community request, clan ambition or research proposal.
+- Title and natural-language text in the person’s voice.
+- Why now / context / need or ambition.
+- Requested support.
+- What the person or group will contribute.
+- Required materials, labor, knowledge, facilities and dependencies where known.
+- Estimated time/cost only when grounded; otherwise mark unknown.
+- Risks, benefits, urgency, confidence and knowledge level.
+- Creation time, cycle ID and history.
+- Status and decision history.
+
+Statuses must distinguish at minimum:
+pending, accepted, declined, ignored/deferred, executing/in-progress, fulfilled, partially fulfilled, failed, cancelled and expired where applicable.
+- Accepted does not mean fulfilled.
+- Ignore is not decline.
+- Preserve every request and decision in persistent history.
+- Suppress repetitive duplicates without deleting the original record.
+- People can revise or withdraw their own pending requests if their circumstances change, with history retained.
+
+ACCEPT ALL:
+- Add a clear Accept All control to the Wish & Prayer Council.
+- At click time, take an immutable snapshot of all currently pending actionable requests eligible for acceptance.
+- Process only IDs in that snapshot. Requests arriving after the click must remain pending.
+- Confirm the number of requests being accepted when the batch is large or the action is consequential.
+- Process every request through the same validation and intervention path as individual Accept.
+- Report accepted, already resolved, skipped, partial, failed and fulfilled counts separately.
+- Isolate per-request failures so one failure does not abort the entire batch.
+- Repeated clicks, retries, save/load and catch-up must not duplicate resources, money, projects, construction, knowledge, or interventions.
+- An accepted prayer or wish is approval of an appropriate opportunity or assistance, not a supernatural guarantee or automatic success.
+- Decline All may be included if consistent with existing UI and decision model, but must also use snapshot semantics.
+- Keep individual Accept, Decline and Ignore available.
+
+SCALE AND UI:
+- At large populations, do not create a massive unbounded UI list or one expensive model call per person per frame.
+- Generate candidates through event-driven evaluation when a meaningful need, ambition or cycle occurs.
+- Use deterministic, bounded candidate generation and deduplication.
+- Preserve each originator and individual record even when related requests are grouped visually.
+- Virtualize, paginate, filter and group by person, household, settlement, clan, category, urgency and status.
+- Provide a count of people who submitted, requests grouped and pending actionable requests.
+- Do not silently discard requests because of population size.
+- Persist queues, cycle IDs, snapshot IDs, decision records and intervention outcomes.
+
+SYSTEM 3 — CIVILIZATION SURVIVAL AND POPULATION HEALTH
+
+The user has observed clans dying out early. Do not hide the problem by adding plot armor or forced reproduction. Diagnose and address causal failures.
+
+Create a Civilization Survival Monitor with per-clan and per-household diagnostics:
+- Food availability, nutritional quality, food access and seasonal reliability.
+- Potable water access and contamination.
+- Shelter quality, weather exposure, occupancy and household safety.
+- Illness, injury, recovery, sanitation and care access.
+- Infant/child care, feeding, protection, beds and supervision.
+- Family formation opportunities, relationships and lineage branches.
+- Work allocation, resource access, stockpiles and travel.
+- Isolation, lack of contact, missed trade and failed expeditions.
+- Farm productivity, crop failure, livestock health and food preservation.
+- Construction failures and unsafe buildings.
+
+When a clan is vulnerable, prioritize survival and family continuity in scheduling and planning. Preserve autonomy:
+- No forced pairings or reproduction.
+- No guaranteed pregnancies or births.
+- No spawning replacement founders or resurrecting dead founders.
+- No artificial immunity from mortality.
+- No coercive social behavior.
+- Prioritize food, water, shelter, health, child care, family support and multiple viable branches.
+- Support descendants forming independent households.
+- Maintain lineage risk telemetry and explanations.
+
+Do not confuse the requested accelerated clock with permission to compress all life events into unrealistic instantaneous transitions. Process gestation, infant care, childhood, adolescence, adult life and old age using canonical simulation time and the existing biological model.
+
+SYSTEM 4 — INTER-CLAN CONTACT, COOPERATION, TRADE AND SHARED TOWN
+
+Six clans must not behave as six isolated simulations forever. Preserve initial geographic separation and initial lack of awareness. Contact should emerge through exploration, migration, trade, travel, environmental traces and discovery.
+
+Before contact:
+- Clans explore and map their own regions.
+- Discover resources, routes, rivers, passes and neighboring territories.
+- Find signs of other people.
+- Develop navigation and communication knowledge.
+- Decide whether to send scouts or expeditions based on goals, resources, curiosity and risk.
+
+First contact:
+- Cautious approaches, observation and communication.
+- Language and cultural barriers that can gradually be overcome.
+- Gifts, hospitality, demonstrations, negotiation and exchange.
+- Relationship formation based on individual interactions and outcomes.
+- Do not instantly set all clans to friendly or hostile.
+
+After contact:
+- Person-to-person and household-to-household trade.
+- Clan trade agreements and recurring trade routes.
+- Shared markets and neutral meeting places.
+- Cultural, agricultural, engineering and scientific exchange.
+- Diplomacy, alliances, rivalries, disagreements and conflict resolution.
+- Migration and inter-clan families where individuals choose and social systems support it.
+- Knowledge and blueprint sharing through actual teaching, contact, trade or institutions; no instantaneous global knowledge teleportation.
+
+Trade must be real:
+- Ownership, quantities, inventory, prices, barter, currency, quality and demand.
+- Transport capacity, route, distance, risk, travel time and delivery.
+- Goods are removed from the sender and arrive at the receiver exactly once.
+- Failed or interrupted shipments retain correct ownership/location and can be recovered.
+- Market prices respond to supply, demand, scarcity, quality, transport costs, purchasing power and competition.
+- Avoid creating goods, currency or knowledge from nothing.
+- Use existing economy and transportation systems.
+
+SHARED TOWN / MEETING IN THE MIDDLE:
+Allow two or more clans to negotiate and establish a neutral or jointly governed settlement at a practical location between their territories.
+- Evaluate travel distance, terrain, water, flood risk, food potential, resources, safety, accessibility and environmental impact.
+- Clans can propose, negotiate, accept, reject or defer a site.
+- No town appears instantly. Surveying, planning, land agreements, funding, labor, materials, roads and construction are required.
+- Clans contribute materials, labor, skills, money, food, tools, transport and maintenance.
+- Preserve contribution records, property rights, access, ownership, governance, maintenance duties and dispute history.
+- A shared town does not automatically erase clan identity, home territories, cultures or governments.
+- Not all clans must join. Cooperation can be partial and reversible.
+
+TOWN SQUARE AND COMMERCE:
+- Begin with a neutral meeting/gathering ground.
+- Repeated exchanges can lead to temporary stalls and a recurring market.
+- With sufficient trade, resources and agreement, people build a permanent market square.
+- Add stalls, shops, workshops, storage, granaries, inns, public wells, roads, bridges, market halls, seating, public spaces, town hall and later banks or other institutions if knowledge and economy support them.
+- Merchants, farmers, craftspeople, transporters and inventors physically bring goods to market.
+- Goods are displayed or stored using actual inventories and visible objects.
+- Purchases and barter update real ownership, stock, balances and trade records.
+- Markets can grow into commercial districts and towns through actual demand and construction.
+- Market formation must not be hardcoded solely to population count. Use repeated trade, clustered activity, accessible location, demand and physical construction.
+- People can disagree about fees, ownership, access, market rules and public responsibilities.
+
+SHARED PUBLIC PROJECTS:
+Roads, bridges, wells, water networks, sewage, schools, libraries, clinics, granaries, warehouses, forges, workshops, power facilities, ports and other infrastructure can be jointly financed and built.
+Use multi-stage projects: proposal, site survey, design, approvals/agreements, funding, material procurement, labor, construction, inspection, commissioning, maintenance.
+No stage should complete without its real prerequisites.
+
+SYSTEM 5 — VISIBLE, FUNCTIONAL AGRICULTURE AND LIVESTOCK
+
+The player must be able to observe real agricultural work, not only crop statistics or static green patches.
+
+Farming progression:
+- Foraging and seed collection.
+- Seed selection and cultivation experiments.
+- Land clearing and soil preparation.
+- Digging, hoeing, plowing and field layout.
+- Planting, watering, weeding, fertilizing and crop care.
+- Crop rotation, compost, irrigation, drainage and soil restoration.
+- Orchards, vineyards, gardens, grain fields, specialized farms and greenhouses.
+- Mechanized agriculture when tools, power and vehicles become available.
+
+Crops:
+- Support diverse regionally appropriate grains, vegetables, legumes, fruits, roots, herbs, oil crops and other plausible varieties.
+- Each crop has growth stages, season and climate suitability, soil requirements, moisture needs, nutrients, yield, seed reproduction, spoilage and storage requirements.
+- Include planting, sprouting, growing, maturity, harvest, seed saving and replanting.
+- Allow selective breeding and improved varieties through multiple generations of seed selection and experimentation.
+- Failed harvests must have understandable causes such as drought, flood, frost, pests, disease, depleted soil or poor methods.
+- Farms require land, seeds, labor, tools, water, storage and maintenance.
+
+VISIBLE AGRICULTURAL ACTIONS:
+- Show people preparing soil, digging, plowing, sowing, watering, tending, harvesting, carrying produce and storing food.
+- Show crop growth changing visually over time.
+- Show farm tools in use.
+- Show harvest goods as physical inventory and transported objects where nearby.
+- Show fields, orchards, barns, irrigation channels, fences, compost areas and greenhouses being physically constructed.
+- Distant simulation must retain exact crop stages, yields, seed stocks, soil effects and harvest outcomes without requiring full animations.
+
+GREENHOUSES:
+- People can invent and construct greenhouses when they understand suitable materials and methods.
+- Use frames, glass or other transparent materials, glazing, doors, ventilation, shading, heating and water systems where available.
+- Model light, temperature, humidity, ventilation, water and energy requirements.
+- A greenhouse must alter crop growth conditions and produce real harvests; it is not merely a decorative building.
+- Advanced climate control requires appropriate energy, sensors, knowledge and maintenance.
+
+LIVESTOCK AND ANIMAL AGRICULTURE:
+- Domestication, breeding, feeding, watering, shelter, pasture, animal health, veterinary care and population management.
+- Animals age, reproduce, get sick, recover and die according to the existing fauna/livestock model.
+- Support eggs, milk, wool, hides, manure, meat and other plausible outputs.
+- People can raise, breed, care for, trade, transport and humanely slaughter livestock as part of the simulation’s food economy.
+- Animals used for food must actually enter food inventories and be prepared/cooked/consumed through existing food systems.
+- Preserve breeding stock and avoid unsustainable depletion.
+- Show animal care, feeding, milking, egg collection, shearing, herding, breeding and food processing when nearby.
+- Do not spawn livestock products or animals without causal production.
+
+SYSTEM 6 — CREATIVE CONSTRUCTION, DOORS, STAIRS, FURNITURE AND ARCHITECTURE
+
+Extend the existing modularConstruction and housing systems. Do not replace them.
+
+People should be able to create varied functional structures using modular components and learned blueprints. Avoid identical box-shaped houses or one rigid prefab per building type.
+
+Components:
+- Foundations, floors, joists, walls, partitions, beams, columns, braces, arches, roof frames, rafters, trusses, shingles, tiles and thatch.
+- Single/double doors, sliding/folding doors, gates, shutters, hinges, locks, handles and frames.
+- Straight stairs, spiral stairs, ladders, ramps, bridges, walkways, platforms, balconies, porches and railings.
+- Windows, glass panes, skylights, chimneys, fireplaces, ventilation openings, gutters and drainage.
+- Furniture: beds, cradles, tables, chairs, benches, shelves, chests, cabinets, counters, workbenches, stoves, lighting, fixtures and storage.
+- More advanced components as knowledge and materials develop.
+
+FUNCTIONALITY:
+- Doors open/close, can be locked where appropriate, have clearance and block or permit passage.
+- Stairs connect floors, have valid geometry, headroom, collision, walkability and support.
+- Ladders and ramps are traversable.
+- Windows affect light, visibility and ventilation.
+- Roofs protect interiors and route rainwater where appropriate.
+- Floors and structures support occupants and furniture according to material strength and load.
+- Furniture has real dimensions, use cases, access and capacity.
+- Storage has finite capacity, access rules and ownership.
+- Components must visually match their material, dimensions, condition and construction quality.
+
+CREATIVE DESIGN:
+- People can plan different room layouts, elevations, roof shapes, facades, windows, entrances, porches, balconies, internal stairs, courtyards, workshops and decorative details.
+- Architecture is influenced by climate, geography, culture, available materials, wealth, personality, skills, knowledge, household needs and inspiration from other clans.
+- Clans can develop recognizable architectural styles, but styles evolve and hybridize after contact.
+- Creative design must still obey structural support, material limits, construction skills and available resources.
+- Do not generate unsupported floating pieces, impossible cantilevers or decorative geometry that has no physical attachment.
+- Allow experimental structures to fail or need reinforcement when designs exceed known engineering.
+- People can learn from successful and failed buildings and improve their blueprints.
+
+HOUSEHOLD IMPROVEMENT INCENTIVES:
+People should autonomously want to improve homes for comfort, safety, family growth, productivity, wealth, social status and cultural expression.
+- Add bedrooms and child spaces as families grow.
+- Improve roofing, walls, foundations, doors, stairs, insulation, ventilation and weather protection.
+- Manufacture and acquire furniture.
+- Add kitchens, hearths, workshops, storage, washrooms and other rooms when knowledge supports them.
+- Upgrade materials when available and economically sensible.
+- Maintain, repair, renovate, expand, sell, rent or inherit properties where supported.
+- Do not make upgrades happen instantly or without resources.
+- Show construction and furniture placement in the world.
+
+SYSTEM 7 — WATER ENGINEERING, SANITATION AND HYDROLOGY
+
+The existing voxel water simulation and rivers are not enough. Add a coherent water engineering layer integrated with terrain, hydrology, buildings, agriculture, health, industry and economy.
+
+Hydrological foundation:
+- Model water bodies, groundwater, springs, wells, rivers, streams, watersheds, drainage basins, lakes, floodplains, wetlands and coastal connections at a resolution appropriate to the existing multiresolution world.
+- Water follows terrain and gravity.
+- Represent flow direction, approximate flow rate, elevation, water volume, infiltration, groundwater recharge, evaporation, precipitation, seasonal variability and drainage.
+- Keep simulation efficient with local detailed fluid simulation and regional/distant causal hydrology.
+- Engineering modifications must alter a consistent hydrological state, not just draw a visual channel.
+- Do not attempt expensive full-planet fluid simulation at voxel resolution. Use a hierarchical hydrology model and local detail where needed.
+
+WELLS AND GROUNDWATER:
+- People can survey potential groundwater locations using observation, terrain, geology, vegetation, springs and later instruments.
+- Dig shallow and deeper wells using suitable tools and methods.
+- Construct unlined, timber-lined, stone-lined, brick-lined and reinforced wells as technologies allow.
+- Add covers, lifting mechanisms, buckets, pulleys, hand pumps and later powered pumps.
+- Model well depth, groundwater availability, drawdown, recharge, contamination, access and maintenance.
+- Over-pumping can deplete local groundwater; pollution can make wells unsafe.
+- Show actual excavation and construction stages, not instant well placement.
+
+WATER SUPPLY:
+- Build ditches, channels, aqueducts, troughs, cisterns, reservoirs, water towers and pipelines.
+- Use plausible materials by era: wood, clay, ceramic, stone channels, copper, iron, steel, concrete and modern piping.
+- Add valves, joints, pressure, gravity flow, pumps, filters and storage.
+- Connect homes, farms, workshops, public buildings and factories.
+- Model source, capacity, flow, pressure/head, elevation, leakage, contamination, demand, energy use, maintenance and failures.
+- Water must actually move from source through connected infrastructure to destination. No infinite water or teleporting supply.
+
+SANITATION AND SEWAGE:
+- Progress from latrines, covered pits and drainage ditches to household drains, sewers, septic systems, pumping stations and wastewater treatment.
+- Model gravity gradients, pipe capacity, blockages, leaks, overflow, contamination and maintenance.
+- Wastewater treatment can progress through screening, settling, filtration, biological treatment and disinfection as knowledge and facilities develop.
+- Safe discharge and water reuse require appropriate treatment.
+- Sanitation must affect disease risk, household health, water quality, settlement suitability and public welfare.
+- Do not allow untreated sewage to silently vanish or reappear as clean water.
+- Show pipes, drains, inspection chambers, treatment facilities and workers where visible.
+
+RIVERS, CANALS AND DAMS:
+- People can survey, excavate and maintain irrigation channels, canals and drainage routes.
+- Support controlled diversion of suitable streams or river branches only after engineering, land, water and ecological assessment.
+- Build levees, embankments, weirs, spillways, reservoirs, canal locks and dams.
+- Dams alter upstream water level/storage and downstream flow. Model filling, evaporation, overflow, controlled release, sedimentation and maintenance.
+- Dam and levee failure can cause flooding and damage. Failure should be physically and causally grounded, not random drama.
+- River diversion can affect downstream communities, ecosystems, agriculture, navigation and water rights.
+- Add disputes and inter-clan agreements about water allocation.
+- Later, hydroelectric dams can feed the energy system through real turbines and generators.
+
+CONSTRUCTION AND GOVERNANCE:
+- Major water projects require surveying, plans, knowledge, labor, materials, funding, transport, permissions/agreements where applicable, construction, inspection and maintenance.
+- Multi-clan water infrastructure can be jointly built and managed.
+- Water access and sanitation should create strong incentives for shared towns and public works.
+- Test mass/volume conservation, flow continuity, leakage, pressure, contamination, drainage, dam storage, overflow, flooding and save/load persistence.
+
+SYSTEM 8 — CONTINUOUS LEARNING, COGNITIVE DEVELOPMENT AND SCIENTIFIC DISCOVERY
+
+Humans should keep learning throughout life. Do not let knowledge progression stop when a predefined list of technologies is exhausted.
+
+Keep mental development separate from body size and physical development. Extend the existing biologicalDevelopment and knowledge systems rather than introducing a duplicate intelligence model.
+
+Individual cognitive attributes can include:
+- Reasoning and problem solving.
+- Creativity and idea generation.
+- Memory and recall.
+- Curiosity and willingness to investigate.
+- Spatial thinking and construction planning.
+- Scientific thinking and hypothesis formation.
+- Social intelligence and communication.
+- Practical judgment and applying knowledge.
+- Concentration, diligence and learning rate.
+These are distinct capabilities, not a single “IQ” score. They should have individual variation and be affected by development, education, nutrition, health, experience, opportunity and age. Avoid deterministic stereotypes or treating intelligence as a measure of human worth.
+
+Learning pathways:
+- Observation, practice, experimentation, mistakes and correction.
+- Teaching, mentoring, apprenticeships and collaboration.
+- Reading, writing, maps, drawings, blueprints and recorded knowledge.
+- Schools, libraries, workshops, laboratories and research institutions.
+- Conversations, trade, migration and inter-clan contact.
+- Study of the environment, animals, plants, materials, weather, water and celestial objects.
+
+Continuous learning:
+- Individuals can improve skills and knowledge throughout life.
+- People can specialize and become experts, but retain the ability to learn adjacent fields.
+- Skills can decay slowly with disuse where appropriate, but core learned knowledge should not vanish arbitrarily.
+- People can forget details, make mistakes and revise beliefs.
+- Learning requires time, attention, health, teaching, practice and resources.
+- Distant simulation must preserve learning outcomes and causal prerequisites.
+
+INTERGENERATIONAL KNOWLEDGE:
+- A discovery can be remembered by its discoverer, taught to others, recorded, embodied in blueprints, maintained by institutions and spread through trade/contact.
+- When an expert dies, knowledge survives only if recorded, taught or institutionalized; do not automatically erase it or magically preserve undocumented knowledge.
+- Track provenance: who discovered, tested, verified, improved and taught a technique.
+- Support competing designs and cultural variants.
+- Knowledge exchange across clans requires actual contact or communication channels and must obey communication/power prerequisites.
+
+SCIENTIFIC METHOD:
+People can identify a problem, ask a question, form a hypothesis, plan an experiment, obtain materials/instruments, perform the experiment, record observations, compare results, revise theories and repeat.
+- Experiments can fail or yield uncertain results.
+- Failed experiments can still produce learning.
+- New hypotheses can be speculative but must not instantly grant capability.
+- Successful knowledge is verified by repeatable evidence and practical demonstration.
+- Avoid a fixed finite technology tree as the only progression mechanism. A foundational catalog is allowed, but compositional experimentation should permit plausible new combinations.
+
+SYSTEM 9 — TOOLS, MACHINES, INDUSTRY AND FUNCTIONAL INVENTIONS
+
+Extend the existing crafting, materials, knowledge, modular construction, transportation and energy systems.
+
+Tool progression includes:
+- Primitive stone axes, knives, scrapers, hammers and digging sticks.
+- Saws, chisels, adzes, mallets, drills, planes and measuring tools.
+- Hoes, sickles, scythes, rakes, plows, seed drills, irrigation and harvesting equipment.
+- Masonry tools, levels, trowels, lifting gear, scaffolding, pulleys and winches.
+- Forges, anvils, tongs, files, molds, bellows and casting/shaping tools.
+- Levers, gears, wheels, axles, bearings, pulleys, cranks, presses, pumps and mills.
+- Steam machinery, machine tools, powered saws, drill presses and engines.
+- Electric drills, motors, generators, welding, precision instruments and computers.
+- Robotics, sensors and advanced fabrication tools when prerequisites exist.
+
+Machines:
+- Water-powered mills, grain grinders, sawmills, presses, pumps, lifting equipment, textile machinery, furnaces, kilns, steam engines, boilers, turbines, combustion engines, electric motors, generators, industrial machinery and automated equipment.
+- A machine has components, input/output, energy requirements, capacity, operating conditions, wear, maintenance and failure modes.
+- A machine must perform its advertised function. A flour mill converts grain to flour; a pump moves water; a sawmill processes timber; a generator produces electrical energy.
+- Machines require workers/operators or automation knowledge as appropriate.
+- Production chains need actual materials, energy, labor, facilities, transport and storage.
+
+INVENTION LIFECYCLE:
+1. Identify a need or opportunity.
+2. Research existing knowledge and observe relevant phenomena.
+3. Propose a design or hypothesis.
+4. Create drawings or a blueprint.
+5. Acquire and process materials.
+6. Manufacture components.
+7. Assemble a prototype.
+8. Test it in the real simulation.
+9. Record measured results and failures.
+10. Improve the design.
+11. Verify function.
+12. Teach, reproduce, trade or manufacture it.
+- An invention may fail, work partially or succeed.
+- No instant unlocking of a finished object.
+- A successful invention must have a physical model or suitable visual representation, functional simulation behavior, material/component recipe, knowledge prerequisites, maintenance and persistent record.
+- If the engine cannot support a fully simulated novel design, constrain it to a validated component grammar rather than inventing unsupported functionality.
+- Every visible invention must map to a real simulation entity, and every major simulated invention should have an appropriate visible representation when in view.
+
+INVENTION REGISTRY:
+Create or extend a single authoritative registry linking:
+- Stable invention ID and version.
+- Designer/discoverer and provenance.
+- Required knowledge and skills.
+- Components, materials and quantities.
+- Manufacturing and assembly steps.
+- Functional capabilities and limits.
+- Energy/fuel requirements.
+- Visual/model representation.
+- Maintenance, repair and failure modes.
+- Test results and verification status.
+- Blueprint availability, ownership and teaching/trade history.
+Do not create a second competing catalog if an existing registry can be extended.
+
+SYSTEM 10 — FUELS, ENERGY DISCOVERY AND REAL ELECTRICITY
+
+The repository already has an EnergyAndIndustrySystem with energy nodes, storage, power demand and powered communications. Extend and integrate it; do not create a competing energy simulation.
+
+Energy progression:
+A. Biological and fire energy:
+- Human/animal labor, firewood, branches, charcoal, hearths, kilns and furnaces.
+- Fuels have energy content, burn rate, ignition conditions, emissions, storage and practical applications.
+B. Mechanical/natural energy:
+- Water wheels, windmills, mechanical transmission, animal power and later turbines.
+- Output depends on available water flow, head, wind conditions, mechanical efficiency and maintenance.
+C. Industrial fuels:
+- Coal mining, sorting and processing; coke production.
+- Oil discovery, extraction, transport and refining.
+- Natural gas discovery, extraction, storage and distribution.
+- Fuel types have distinct energy density, handling, emissions, cost and infrastructure.
+- Do not make advanced fuels available before people can discover and extract them.
+D. Steam and combustion:
+- Boilers, steam engines, turbines, internal combustion engines, fuel systems, generators and industrial machinery.
+- Require materials, pressure/thermal engineering, controls, safety, maintenance and suitable fuel.
+E. Electricity:
+- Study static electricity and electrical phenomena.
+- Develop scientific instruments and experiments.
+- Discover electromagnetic principles.
+- Experiment with magnets, coils and conductors.
+- Build primitive generators and test induction.
+- Develop batteries and electrical storage.
+- Develop insulators, wires, switches, fuses, connectors and safe circuits.
+- Build electric motors, lighting and useful electrical equipment.
+- Establish local generation and distribution networks.
+- Later build grids, transformers, substations, meters and advanced power systems.
+
+FUNCTIONAL ENERGY REQUIREMENTS:
+- Generators produce energy only from a real available source: mechanical input, flowing water, wind, solar, fuel or other validated generation.
+- Batteries store and release finite energy with capacity, efficiency, degradation and charging constraints.
+- Wires and distribution systems transmit energy with capacity, losses, resistance and failure/maintenance.
+- Switches control circuits; protective systems prevent unsafe overloads where known.
+- Motors convert electricity to mechanical work with efficiency and limits.
+- Lights consume electricity and visibly illuminate spaces.
+- Buildings and machines require actual connections and power.
+- Power plants require fuel or environmental energy, operators, maintenance, cooling and infrastructure.
+- Energy is conserved across generation, storage, transmission and consumption within documented conversion losses.
+- No infinite power, free fuel or powered devices with no connection.
+- Grid demand, outages, blackouts, repairs, load shedding and expansion should have causal effects.
+- Electricity should measurably improve manufacturing, communication, lighting, pumping, refrigeration, transport and research when equipment exists.
+
+VISUAL REQUIREMENTS:
+- Show fuel extraction, processing, storage, delivery and consumption.
+- Show furnaces, boilers, engines, water wheels, windmills, generators, batteries, wires, poles, substations, power stations and connected equipment as appropriate to era.
+- Show machines operating, not just sitting as decorative props.
+- Show lights switching on only when powered.
+- Show smoke/heat/exhaust where appropriate, with environmental consequences kept proportionate.
+- Distant simulation may batch power flows but must conserve energy and preserve outages and consequences.
+
+SYSTEM 11 — VEHICLES AND TRANSPORTATION
+
+Extend the existing TransportationSystem and its component-based vehicle catalog.
+
+Progression:
+Land: walking, dragging, sledges, wheelbarrows, carts, animal-drawn wagons, carriages, bicycles, motorcycles, cars, trucks, buses, trains, tractors, construction/mining/agricultural vehicles.
+Water: rafts, canoes, boats, fishing/cargo vessels, sailing ships, steamships, motorboats, passenger/cargo ships, submarines and advanced vessels.
+Air: gliders, balloons, airships, propeller aircraft, helicopters, jets, passenger/cargo aircraft and advanced aviation.
+Space: rockets, launch vehicles, orbital spacecraft, cargo/passenger spacecraft, lunar landers, space stations, orbital construction vehicles, reusable launch vehicles and interplanetary spacecraft.
+
+Vehicles must:
+- Be assembled from real components and materials.
+- Require relevant knowledge, facilities, skills, labor, energy/fuel and infrastructure.
+- Have dimensions, collision, mass, capacity, load limits, speed, acceleration, range, reliability and terrain/medium constraints.
+- Have chassis/frame, wheels, axles, bearings, suspension, steering, brakes, hull, sails, engine, wings, propulsion, controls and other applicable components.
+- Need operators, crew and training.
+- Consume fuel/energy and require maintenance, spare parts and repairs.
+- Support private ownership and public/shared/commercial services.
+- Support passenger and cargo logistics with conserved shipments.
+- Have accidents and damage only through physically and causally grounded simulation.
+- Respect different body sizes and vehicle compartment/boarding compatibility.
+- Be visible and usable in the world when nearby; distant travel remains causally simulated.
+
+Infrastructure:
+Trails, roads, bridges, tunnels, railways, stations, docks, harbors, canals, airports, runways, fuel depots, repair facilities, logistics hubs, spaceports and launch/off-world infrastructure.
+- Infrastructure emerges from repeated use, demand, trade, settlement growth and public projects.
+- Travel time and carrying capacity should improve when infrastructure is actually built and maintained.
+- Do not teleport goods or people.
+
+SYSTEM 12 — AUTONOMOUS CIVILIZATION IMPROVEMENT AND ECONOMIC INCENTIVES
+
+People should have persistent reasons to improve their homes, farms, tools, workshops, vehicles and communities without player micromanagement.
+
+Motivations may include:
+- Safety and comfort.
+- Family growth and child care.
+- Productivity and convenience.
+- Wealth and business success.
+- Reputation, status and craftsmanship.
+- Curiosity, creativity and learning.
+- Community pride and cultural identity.
+- Environmental resilience and preparedness.
+- Competition and cooperation.
+
+Economic behavior:
+- Households and businesses can save, purchase, sell, rent, hire, invest and commission work where supported.
+- Producers respond to demand, prices, shortages, competition and available resources.
+- Better tools and machines can increase productivity but require capital, training, maintenance and inputs.
+- Farms can invest in irrigation, greenhouses, livestock, storage and machinery.
+- Workshops can specialize and produce goods for trade.
+- Towns can develop service industries and public infrastructure.
+- Avoid unlimited money, free materials or unsupported loans.
+- Preserve finite supply and atomic transactions.
+
+SYSTEM 13 — PERFORMANCE AND POPULATION SCALE MUST BE PRESERVED
+
+The previous architecture remains mandatory:
+- Event-driven simulation scheduler.
+- Three detail tiers: nearby full fidelity, regional batched/simplified, distant causal/statistical/event simulation.
+- Hierarchical planetary/regional/local spatial partitioning.
+- Persistent individual goals and multi-step plans.
+- Separate simulation from rendering.
+- Data-oriented/ECS-style processing where useful.
+- Adaptive quality governor and target-device profiling.
+- Camera-independent outcomes.
+- No silent population deletion, arbitrary population cap, dropped simulation time or anonymous replacement of individual lives.
+
+The current repository has a 25,000 soft population budget and a 100,000 safety ceiling. Do not silently raise/remove these or claim unlimited scale. Audit the population governor and identify whether these are warnings, capacity limits or actual hard stops. The goal is to increase sustainable capacity through architecture and measured optimization, not by changing a number.
+
+At high population:
+- Render only visible/nearby people in full detail.
+- Use instancing, pooling, LOD and streaming.
+- Keep all individuals persistent in data and simulation.
+- Batch routine calculations while preserving family, health, work, resource, relationship and event outcomes.
+- Avoid per-person expensive AI model calls or UI components every frame.
+- Do not reduce birth rates, increase death rates or change historical outcomes when simulation quality switches between high/balanced/eco.
+- Keep wish/prayer submissions individually attributable and persistent while grouping/virtualizing the UI.
+
+SYSTEM 14 — CHRONICLE, INSPECTION AND OBSERVABILITY
+
+Make the evolution understandable to the player.
+- Chronicle significant births, deaths, family milestones, discoveries, inventions, failed experiments, new farms, first harvests, animal domestication, building upgrades, new doors/stairs/furniture, market formation, first inter-clan contact, trade agreements, shared town proposals, public works, wells, water networks, sewage systems, dams, energy discoveries, first generator, first powered building, vehicle inventions and new infrastructure.
+- Record who did what, where, when, with which materials/knowledge and what happened.
+- Provide inspection views for individuals, households, farms, animals, buildings, machines, vehicles, markets, towns, water infrastructure, power networks, inventions and knowledge.
+- Distinguish observed facts, recorded history, forecasts and speculative AI explanations.
+- Keep UI scalable and useful on desktop and mobile.
+
+SYSTEM 15 — SAVE MIGRATION, DATA INTEGRITY AND COMPATIBILITY
+
+- Preserve all existing v1–v9 save compatibility.
+- Introduce the next schema version only when necessary, with explicit migration and round-trip tests.
+- Do not rewrite old worlds as though they had always contained 24 founders. Existing saves preserve their actual original founders and historical population.
+- New worlds use 24 founders as already implemented.
+- Persist the new clock, cycle cadence, wish/prayer queues, snapshots, statuses, intervention IDs, shared-town projects, ownership, trade routes, water infrastructure, hydrology modifications, crops, livestock, inventions, energy nodes, grids, vehicles, knowledge provenance and construction state.
+- Use stable IDs and idempotent event IDs.
+- Rebuild transient caches and spatial indexes after load.
+- Do not duplicate births, harvests, trade shipments, wish interventions, fuel consumption, power generation, construction work or project contributions on reload.
+- Validate malformed/old save data and fail safely with clear diagnostics.
+- Do not silently discard unknown but valid historical data during migration.
+
+SYSTEM 16 — IMPLEMENTATION PHASES
+
+Phase A — Audit and clock foundation
+- Audit current implementation and tests.
+- Implement precise 10 simulated years per real hour at 1x and linear 1x–5x scaling.
+- Replace stale weekly time assumptions.
+- Add bounded event processing and deterministic catch-up.
+- Preserve all existing life, crop, livestock, construction, trade, transport and energy events.
+- Add clock UI and persistence.
+
+Phase B — Individual Wish & Prayer Council
+- Expand request records to individual originators.
+- Add personal, household, community, clan, creative, research and prayer types.
+- Add canonical 10-simulated-month request cycles.
+- Add scalable UI grouping, filtering and virtualization.
+- Add snapshot-safe Accept All and individual actions.
+- Ensure requests are validated and interventions are idempotent.
+
+Phase C — Survival, social contact and shared towns
+- Diagnose early clan mortality.
+- Improve causal survival planning and lineage support.
+- Improve exploration, contact, relationships, trade, logistics and inter-clan knowledge exchange.
+- Implement negotiated shared settlement proposals and joint construction projects.
+- Grow real markets into town squares and commercial districts.
+
+Phase D — Living agriculture and household upgrades
+- Audit and complete visible farming actions.
+- Expand crops, seed saving, selective breeding, greenhouse simulation and agricultural equipment.
+- Complete livestock lifecycle and visible husbandry.
+- Improve household upgrade incentives, furniture manufacture/use, doors, stairs and creative architecture.
+- Ensure physical and simulated states remain synchronized.
+
+Phase E — Water and sanitation engineering
+- Add hydrology model extensions, wells, groundwater, water supply, pipes, sewage, treatment, canals, river engineering, dams and reservoirs.
+- Integrate health, agriculture, economy, public projects and shared-town systems.
+- Add conservation and flood/contamination tests.
+
+Phase F — Learning, inventions, industry, fuel and electricity
+- Improve continuous cognitive development, research and intergenerational teaching.
+- Complete invention lifecycle and registry.
+- Integrate materials, tools, machines, energy, electricity and vehicles.
+- Ensure every major invention has real function and visible implementation.
+- Add power-grid and industrial feedback.
+
+Phase G — Integration, profiling and verification
+- Run all existing and new tests.
+- Profile the target low-end Android device class and desktop.
+- Test population scaling and accelerated simulation.
+- Fix regressions before adding more features.
+- Report exact implemented/partial/missing status and actual test output.
+
+SYSTEM 17 — REQUIRED TESTS AND ACCEPTANCE CRITERIA
+
+CLOCK:
+- Verify exact 10 simulated years per real hour at 1x.
+- Verify 2x, 3x, 4x, 5x linear rates.
+- Verify five real minutes at 1x and one real minute at 5x advance approximately ten simulated months.
+- Verify pause, resume, speed changes and save/load.
+- Verify no clock drift over long simulated durations.
+- Verify event ordering and no skipped/duplicated events under large deltas.
+- Verify the same canonical outcomes across speed settings and simulation tiers.
+
+FOUNDERS AND SURVIVAL:
+- New worlds still begin with exactly 24 founders, six clans × four, two males and two females, all 18.
+- Legacy worlds preserve their actual founder counts.
+- No forced reproduction, resurrection or replacement founders.
+- Test multi-generation family formation, infant care, household growth and lineage risk.
+- Test mortality under accelerated time and ensure it is not caused by dropped simulation updates.
+
+WISHES:
+- Every individual can express an age-appropriate request or prayer.
+- No requirement to submit a request every cycle.
+- Preserve individual attribution when requests are grouped.
+- No repetitive duplicates.
+- Snapshot Accept All only acts on the captured IDs.
+- New arrivals remain pending.
+- Partial failures are reported.
+- Repeated batch actions and reloads are idempotent.
+- Accepted does not equal fulfilled.
+- Ignore differs from decline.
+- Knowledge-bounded wishes cannot bypass prerequisites.
+
+INTER-CLAN:
+- Initial clans are separated and unaware of each other.
+- Contact emerges through valid exploration/travel.
+- Trade conserves goods and currency.
+- Shipments have real routes, capacity and delivery state.
+- Relationships and knowledge exchange evolve from actual interactions.
+- Shared town requires agreement, site selection, contributions, materials, labor and construction.
+- Town square and shops emerge from repeated trade and real construction.
+- Clan identities and ownership remain intact.
+
+AGRICULTURE:
+- Planting, growth, harvest, seed saving, replanting and soil effects are causal.
+- Crops respond to climate, seasons, water and soil.
+- Greenhouses change actual growth conditions.
+- Livestock breeding, care and outputs conserve resources.
+- Animal products and meat enter real inventories and food systems.
+- Visual states match simulation state.
+
+CONSTRUCTION:
+- Doors, stairs, ladders, furniture and rooms are physically usable.
+- Different designs and materials work within structural rules.
+- Multi-story navigation works.
+- No floating or unsupported structures.
+- Construction consumes exact materials and labor.
+- Repair and dismantling conserve salvage.
+- Blueprints require actual knowledge and can be taught/traded.
+- Visual representations match component state and material.
+
+WATER:
+- Wells access groundwater and can deplete/recharge.
+- Pipelines and channels move water based on source, elevation, pressure and capacity.
+- Sewage and wastewater can contaminate water if mishandled.
+- Treatment improves water quality according to process.
+- Dams and diversions change upstream/downstream flow and storage.
+- Flooding, overflow, leakage and failure have causal consequences.
+- Water volume is conserved except documented inflow/outflow, evaporation, infiltration and treatment transformations.
+
+LEARNING AND INVENTION:
+- Individual skills/knowledge can improve through practice and teaching.
+- Mental development is independent of body size.
+- Knowledge provenance and intergenerational preservation work.
+- Experiments can fail and still teach.
+- A verified invention has materials, components, construction steps, function, visual representation and persistence.
+- No impossible invention appears without prerequisites.
+
+ENERGY AND VEHICLES:
+- Fuel extraction, processing, transport and consumption are conserved.
+- Generators require real energy sources.
+- Batteries store finite energy.
+- Power networks transmit with losses and capacity limits.
+- Motors, lights and powered equipment work only when connected and powered.
+- Vehicles require real components, knowledge, fuel/energy, operators, infrastructure and maintenance.
+- Transported goods and passengers are conserved and persist through save/load.
+
+PERFORMANCE:
+- Test at 1,000, 5,000, 10,000, 25,000, 50,000 and 100,000 inhabitants where test infrastructure permits.
+- Distinguish benchmark fixture performance from organically grown multi-generation simulation.
+- Measure CPU, memory, tick time, rendering frame rate, event queue size and save/load duration.
+- Test on low-end Android profile and desktop.
+- No claims of capacity without measured results.
+- No population deletion, dropped time or camera-dependent outcomes.
+- Test long-running accelerated simulation with active farms, markets, households, water systems, vehicles and power networks.
+
+FINAL DELIVERY REQUIREMENTS
+After implementation, provide:
+1. A clear audit of what was already present, what was extended and what was newly implemented.
+2. A list of files and systems changed.
+3. The exact clock mapping and calendar assumptions.
+4. Explanation of how individual wishes/prayers and Accept All work.
+5. Explanation of how inter-clan shared towns, commerce and public projects work.
+6. Explanation of visible agriculture, construction, water engineering, inventions, energy and vehicles.
+7. Save schema version and migration details.
+8. Exact test commands executed and their actual pass/fail output.
+9. Population benchmark measurements and hardware/runtime context.
+10. Known limitations, unfinished features and risks.
+11. A list of visual features that were verified in the actual running app, separate from simulation-only tests.
+
+Do not claim completion based only on types, interfaces, registries, mocked fixtures or unit tests. Do not claim visual functionality without running the application and inspecting the result. Do not commit, push, merge, or alter Git history unless the user explicitly authorizes it.
+
+SUCCESS CRITERION
+The result should make MICROVERSE MK2 feel like a living, accelerating civilization: people build families, farms, homes, furniture, roads, wells, sewers, dams, markets, machines and vehicles; they meet other clans, cooperate and trade, establish shared towns, continuously learn and invent; and each meaningful development is both causally functional in the simulation and visibly present in the world. The existing Earth/Moon, population-scaling and persistent identity architecture must remain intact.

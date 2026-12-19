@@ -83,6 +83,11 @@ export enum MaterialId {
   COPPER_WIRE = 65,
   COMPOSITE_PANEL = 66,
   SILICON_WAFER = 67,
+  // Industrial hydrocarbon & metallurgical fuels (appended 68..71 — never renumber 0..67)
+  COKE = 68,
+  CRUDE_OIL = 69,
+  REFINED_FUEL = 70,
+  NATURAL_GAS = 71,
 }
 
 export type MaterialQualityTier = 'poor' | 'ordinary' | 'fine' | 'masterwork';
@@ -2619,6 +2624,122 @@ export const MATERIALS: Record<MaterialId, MaterialDef> = {
     refinement: ['Solar Arrays, Radio Electronics, Avionics & Digital Networks'],
     description: 'High-purity crystalline silicon substrate refined from quartz for photovoltaics and microelectronics.',
   }),
+  [MaterialId.COKE]: def({
+    id: MaterialId.COKE,
+    key: 'coke',
+    name: 'Metallurgical Coke',
+    category: 'mineral',
+    composition: { C: 0.94, Ash: 0.06 },
+    density: 1120,
+    unitVolume: 0.003,
+    hardness: 3.4,
+    structuralStrength: 46,
+    durability: 60,
+    thermalConductivity: 0.42,
+    combustibility: 0.98,
+    friction: 0.72,
+    loadCapacity: 1,
+    moistureRetention: 0.02,
+    fuel: {
+      category: 'mineral_fuel',
+      energyMJ: 165.0,
+      burnDurationSec: 960,
+      ignitionDifficulty: 'hard',
+    },
+    nutrition: null,
+    visual: { hex: '#34383e', roughness: 0.76, metalness: 0.18, atlasIndexTop: 13, atlasIndexSide: 13, atlasIndexBottom: 13 },
+    behavior: { solid: true, fluid: false, gravityAffected: true, harvestable: false, placeable: false, edible: false, drinkable: false, walkThrough: true, opaque: false },
+    harvest: null,
+    refinement: ['Blast Furnaces, Steelmaking & High-Pressure Steam Boilers'],
+    description: 'High-carbon baked coal fuel burning hotter and cleaner than raw coal.',
+  }),
+  [MaterialId.CRUDE_OIL]: def({
+    id: MaterialId.CRUDE_OIL,
+    key: 'crude_oil',
+    name: 'Crude Petroleum',
+    category: 'mineral',
+    composition: { Hydrocarbons: 0.96, Sulfur: 0.04 },
+    density: 860,
+    unitVolume: 0.004,
+    hardness: 0.1,
+    structuralStrength: 0,
+    durability: 50,
+    thermalConductivity: 0.14,
+    combustibility: 0.92,
+    friction: 0.18,
+    loadCapacity: 0,
+    moistureRetention: 0.05,
+    fuel: {
+      category: 'mineral_fuel',
+      energyMJ: 148.0,
+      burnDurationSec: 780,
+      ignitionDifficulty: 'moderate',
+    },
+    nutrition: null,
+    visual: { hex: '#1d1b1a', roughness: 0.22, metalness: 0.14, atlasIndexTop: 13, atlasIndexSide: 13, atlasIndexBottom: 13 },
+    behavior: { solid: false, fluid: true, gravityAffected: true, harvestable: false, placeable: false, edible: false, drinkable: false, walkThrough: true, opaque: false },
+    harvest: null,
+    refinement: ['Fractional Distillation into Refined Fuel & Lubricants'],
+    description: 'Extracted subsurface liquid hydrocarbons for distillation and industrial power.',
+  }),
+  [MaterialId.REFINED_FUEL]: def({
+    id: MaterialId.REFINED_FUEL,
+    key: 'refined_fuel',
+    name: 'Refined Liquid Fuel',
+    category: 'constructed',
+    composition: { Alkanes: 0.99, Additives: 0.01 },
+    density: 780,
+    unitVolume: 0.004,
+    hardness: 0.1,
+    structuralStrength: 0,
+    durability: 60,
+    thermalConductivity: 0.13,
+    combustibility: 0.99,
+    friction: 0.15,
+    loadCapacity: 0,
+    moistureRetention: 0,
+    fuel: {
+      category: 'mineral_fuel',
+      energyMJ: 210.0,
+      burnDurationSec: 900,
+      ignitionDifficulty: 'easy',
+    },
+    nutrition: null,
+    visual: { hex: '#c89b3c', roughness: 0.16, metalness: 0.08, atlasIndexTop: 14, atlasIndexSide: 14, atlasIndexBottom: 14 },
+    behavior: { solid: false, fluid: true, gravityAffected: true, harvestable: false, placeable: false, edible: false, drinkable: false, walkThrough: true, opaque: false },
+    harvest: null,
+    refinement: ['Internal Combustion Engines, Generators, Locomotives & Aircraft'],
+    description: 'High-energy distilled petroleum fuel powering engines, pumps, and transport.',
+  }),
+  [MaterialId.NATURAL_GAS]: def({
+    id: MaterialId.NATURAL_GAS,
+    key: 'natural_gas',
+    name: 'Pressurized Natural Gas',
+    category: 'mineral',
+    composition: { CH4: 0.92, C2H6: 0.06, N2: 0.02 },
+    density: 420,
+    unitVolume: 0.004,
+    hardness: 0,
+    structuralStrength: 0,
+    durability: 45,
+    thermalConductivity: 0.04,
+    combustibility: 0.99,
+    friction: 0.1,
+    loadCapacity: 0,
+    moistureRetention: 0,
+    fuel: {
+      category: 'mineral_fuel',
+      energyMJ: 195.0,
+      burnDurationSec: 840,
+      ignitionDifficulty: 'easy',
+    },
+    nutrition: null,
+    visual: { hex: '#7fb5cc', roughness: 0.2, metalness: 0.05, atlasIndexTop: 10, atlasIndexSide: 10, atlasIndexBottom: 10 },
+    behavior: { solid: false, fluid: true, gravityAffected: false, harvestable: false, placeable: false, edible: false, drinkable: false, walkThrough: true, opaque: false },
+    harvest: null,
+    refinement: ['Gas Turbines, Clean Heating & Industrial Furnaces'],
+    description: 'Captured methane-rich fuel gas used for clean combustion turbines and heating.',
+  }),
 };
 
 export const ALL_MATERIALS: MaterialDef[] = Object.values(MATERIALS);
@@ -2725,6 +2846,14 @@ export function computeMaterialBaseValue(id: MaterialId): number {
     val = 34.0;
   } else if (id === MaterialId.SILICON_WAFER) {
     val = 48.0;
+  } else if (id === MaterialId.COKE) {
+    val = 11.0;
+  } else if (id === MaterialId.CRUDE_OIL) {
+    val = 13.5;
+  } else if (id === MaterialId.REFINED_FUEL) {
+    val = 22.0;
+  } else if (id === MaterialId.NATURAL_GAS) {
+    val = 17.5;
   }
   return Number(Math.max(1, val).toFixed(2));
 }
@@ -2764,39 +2893,39 @@ export function isFlammableVoxelMaterial(id: MaterialId): boolean {
   );
 }
 
-/** Returns shelf life in simulated days before unpreserved food spoils (null = non-perishable). */
+/** Returns shelf life in simulated days (360-day canonical year) before unpreserved food spoils (null = non-perishable). */
 export function getFoodShelfLifeDays(id: MaterialId): number | null {
   switch (id) {
     case MaterialId.RAW_MEAT:
-      return 3.5;
+      return 24.0;
     case MaterialId.RAW_FISH:
-      return 2.5;
-    case MaterialId.MILK:
-      return 3.0;
-    case MaterialId.BERRIES:
-      return 5.0;
-    case MaterialId.FRUIT:
-      return 6.5;
-    case MaterialId.HERBS:
-      return 7.5;
-    case MaterialId.EGGS:
-      return 8.0;
-    case MaterialId.COOKED_MEAT:
-      return 9.5;
-    case MaterialId.COOKED_FISH:
-      return 9.0;
-    case MaterialId.COOKED_MEAL:
-      return 10.0;
-    case MaterialId.VEGETABLES:
-      return 14.0;
-    case MaterialId.HARVESTED_CROP:
       return 18.0;
+    case MaterialId.MILK:
+      return 20.0;
+    case MaterialId.BERRIES:
+      return 35.0;
+    case MaterialId.FRUIT:
+      return 45.0;
+    case MaterialId.HERBS:
+      return 55.0;
+    case MaterialId.EGGS:
+      return 50.0;
+    case MaterialId.COOKED_MEAT:
+      return 65.0;
+    case MaterialId.COOKED_FISH:
+      return 60.0;
+    case MaterialId.COOKED_MEAL:
+      return 70.0;
+    case MaterialId.VEGETABLES:
+      return 110.0;
+    case MaterialId.HARVESTED_CROP:
+      return 120.0;
     case MaterialId.LEGUMES:
-      return 36.0;
+      return 240.0;
     case MaterialId.GRAIN:
-      return 42.0;
+      return 300.0;
     case MaterialId.PRESERVED_FOOD:
-      return 64.0;
+      return 450.0;
     default:
       return null;
   }

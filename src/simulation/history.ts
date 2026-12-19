@@ -29,6 +29,8 @@ export interface HistoryEvent {
   id: string;
   tick: number;
   day: number;
+  month?: number;
+  dayOfMonth?: number;
   year: number;
   week?: number;
   epochLabel?: string;
@@ -63,6 +65,8 @@ export interface InventionRecord {
   impact: string;
   question?: string;
   process?: string;
+  verified?: boolean;
+  visualDescriptor?: string;
 }
 
 export interface SerializedHistoryState {
@@ -71,10 +75,36 @@ export interface SerializedHistoryState {
   nextEventSeq: number;
 }
 
-/** Authoritative calendar: 7 days = 1 week (1 seasonal quarter), 4 weeks = 28 days = 1 full year. */
+/**
+ * Authoritative Canonical Calendar (Zero Leap-Year Drift):
+ * - 30 simulated days = 1 canonical month
+ * - 12 canonical months = 360 simulated days = 1 simulated year
+ * - 3 months (90 days) per season: Spring (M1-M3), Summer (M4-M6), Autumn (M7-M9), Winter (M10-M12)
+ * - Wish & Prayer Council Cycle: exact 10 simulated months = 300 simulated days (5 real min at 1x, 1 real min at 5x)
+ */
 export const DAYS_PER_WEEK = 7;
-export const WEEKS_PER_YEAR = 4;
-export const DAYS_PER_YEAR = DAYS_PER_WEEK * WEEKS_PER_YEAR; // 28 days/year
+export const DAYS_PER_MONTH = 30;
+export const MONTHS_PER_YEAR = 12;
+export const DAYS_PER_YEAR = DAYS_PER_MONTH * MONTHS_PER_YEAR; // 360 days/year
+export const DAYS_PER_SEASON = DAYS_PER_MONTH * 3; // 90 days/season
+export const WEEKS_PER_YEAR = Math.floor(DAYS_PER_YEAR / DAYS_PER_WEEK); // 51 complete weeks
+export const WISH_CYCLE_MONTHS = 10;
+export const WISH_CYCLE_DAYS = WISH_CYCLE_MONTHS * DAYS_PER_MONTH; // 300 simulated days = 10 simulated months
+
+export const MONTH_NAMES: readonly string[] = [
+  'Thawmoon',   // Month 1  (Spring)
+  'Bloomtide',  // Month 2  (Spring)
+  'Greenleaf',  // Month 3  (Spring)
+  'Suncrest',   // Month 4  (Summer)
+  'Highheat',   // Month 5  (Summer)
+  'Goldfield',  // Month 6  (Summer)
+  'Reapmoon',   // Month 7  (Autumn)
+  'Amberfall',  // Month 8  (Autumn)
+  'Mistwane',   // Month 9  (Autumn)
+  'Frostgate',  // Month 10 (Winter)
+  'Deepwinter', // Month 11 (Winter)
+  'Starstill',  // Month 12 (Winter)
+];
 
 export function dayToWeek(day: number): number {
   return Math.floor((Math.max(1, day) - 1) / DAYS_PER_WEEK) + 1;
@@ -84,12 +114,36 @@ export function dayToYear(day: number): number {
   return Math.floor((Math.max(1, day) - 1) / DAYS_PER_YEAR) + 1;
 }
 
+/** Returns 1-indexed canonical month within the current year (1..12). */
+export function dayToMonth(day: number): number {
+  const dayInYear = (Math.max(1, Math.floor(day)) - 1) % DAYS_PER_YEAR;
+  return Math.floor(dayInYear / DAYS_PER_MONTH) + 1;
+}
+
+/** Returns 1-indexed day within the current 30-day canonical month (1..30). */
+export function dayToDayOfMonth(day: number): number {
+  return ((Math.max(1, Math.floor(day)) - 1) % DAYS_PER_MONTH) + 1;
+}
+
+export function dayToMonthName(day: number): string {
+  return MONTH_NAMES[(dayToMonth(day) - 1) % MONTH_NAMES.length] ?? 'Month 1';
+}
+
 export function dayToSeason(day: number): SeasonName {
-  const weekInYear = Math.floor(((Math.max(1, day) - 1) % DAYS_PER_YEAR) / DAYS_PER_WEEK);
-  if (weekInYear === 0) return 'Spring';
-  if (weekInYear === 1) return 'Summer';
-  if (weekInYear === 2) return 'Autumn';
+  const dayInYear = (Math.max(1, Math.floor(day)) - 1) % DAYS_PER_YEAR;
+  const seasonIdx = Math.floor(dayInYear / DAYS_PER_SEASON);
+  if (seasonIdx === 0) return 'Spring';
+  if (seasonIdx === 1) return 'Summer';
+  if (seasonIdx === 2) return 'Autumn';
   return 'Winter';
+}
+
+export function formatCanonicalDate(day: number): string {
+  const y = dayToYear(day);
+  const m = dayToMonth(day);
+  const d = dayToDayOfMonth(day);
+  const season = dayToSeason(day);
+  return `Yr ${y} · M${m} (${MONTH_NAMES[m - 1]}) · D${d} · ${season}`;
 }
 
 export class HistoryLog {
@@ -123,9 +177,9 @@ export class HistoryLog {
       tick: 0,
       day: 1,
       category: 'clan',
-      epochLabel: 'Year 1 · Week 1 · Day 1',
-      title: 'Dawn of Humanity: Twelve Founders Across Six Lands',
-      description: 'Six founding couples awakened in separated biomes with no knowledge of one another, beginning autonomous human civilization.',
+      epochLabel: 'Year 1 · Month 1 · Day 1',
+      title: 'Dawn of Humanity: Twenty-Four Founders Across Six Lands',
+      description: 'Twenty-four founding individuals (four per clan across six separated biomes) awakened with no knowledge of one another, beginning autonomous human civilization.',
       landmark: true,
     });
   }
@@ -147,6 +201,8 @@ export class HistoryLog {
       id: `evt_${this.nextEventSeq++}`,
       tick: params.tick,
       day: params.day,
+      month: dayToMonth(params.day),
+      dayOfMonth: dayToDayOfMonth(params.day),
       year: dayToYear(params.day),
       week: dayToWeek(params.day),
       epochLabel: params.epochLabel,
