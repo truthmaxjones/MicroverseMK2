@@ -178,7 +178,7 @@ export class AuthoritativeDayNightController {
 
   public update(input: DayNightInput): DayNightLightingState {
     const dt = clamp(Number.isFinite(input.realDtSec) ? input.realDtSec : 0.016, 0.0, 0.1);
-    const { config, paused, simSpeed, dayCount } = input;
+    const { config, dayCount } = input;
     const reduceFlashing = config.reduceFlashing !== false;
     const lightingMode: LightingPresentationMode = config.lightingMode ?? 'gentle_cycle';
 
