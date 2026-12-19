@@ -480,6 +480,58 @@ function findNearestKnown(
   return best;
 }
 
+/**
+ * Finds a practical short road extension from a completed household to a useful
+ * destination. Candidate destinations are farms, markets, other completed homes,
+ * clan stores, and locally known resource sites.
+ */
+function findRoadProject(
+  agent: Inhabitant,
+  ctx: AIContext,
+  stockpile: Stockpile
+): { from: Vec3i; to: Vec3i; distance: number; woodNeeded: number; description: string; priority: number } | null {
+  if (!agent.householdId || !ctx.housing) return null;
+  const home = ctx.housing.getHouseholdHousingStatus(agent.householdId, ctx.inhabitants).homeProperty;
+  if (!home || !home.completed) return null;
+
+  const from: Vec3i = { x: Math.floor(home.origin.x + 2), y: 0, z: Math.floor(home.origin.z + 2) };
+  const candidates: Array<{ x: number; z: number; description: string; priority: number }> = [
+    { x: stockpile.position.x, z: stockpile.position.z, description: 'clan stores', priority: 8 },
+  ];
+
+  for (const plot of ctx.agriculture?.plots ?? []) {
+    if (plot.clanId === agent.clanId) {
+      candidates.push({ x: plot.x, z: plot.z, description: 'farm plots', priority: 7 });
+    }
+  }
+  for (const market of ctx.economy?.markets ?? []) {
+    candidates.push({ x: market.center.x, z: market.center.z, description: 'market', priority: 9 });
+  }
+  for (const property of ctx.housing.properties) {
+    if (!property.completed || property.id === home.id) continue;
+    if (property.type === 'market_stall') {
+      candidates.push({ x: property.origin.x + property.width / 2, z: property.origin.z + property.depth / 2, description: 'market stall', priority: 8 });
+    } else if (property.type === 'house' || property.type === 'family_home' || property.type === 'communal_shelter') {
+      candidates.push({ x: property.origin.x + 2, z: property.origin.z + 2, description: 'neighboring home', priority: 5 });
+    }
+  }
+  for (const site of [...agent.memory.foodSites, ...agent.memory.woodSites, ...agent.memory.stoneSites]) {
+    candidates.push({ x: site.x, z: site.z, description: 'known resource site', priority: 3 });
+  }
+
+  const projects = candidates.map((candidate) => {
+    const to: Vec3i = { x: Math.floor(candidate.x), y: 0, z: Math.floor(candidate.z) };
+    const distance = Math.hypot(to.x - from.x, to.z - from.z);
+    return { from, to, distance, woodNeeded: Math.max(2, Math.ceil(distance / 4)), description: candidate.description, priority: candidate.priority };
+  }).filter((project) =>
+    project.distance >= 8 &&
+    project.distance <= 24 &&
+    !(ctx.shouldBuildRoad && !ctx.shouldBuildRoad(project.from, project.to, agent.clanId))
+  ).sort((left, right) => (right.priority - left.priority) || (left.distance - right.distance));
+
+  return projects[0] ?? null;
+}
+
 function getPrimaryStockpile(ctx: AIContext, agent?: Inhabitant): Stockpile | null {
   if (ctx.stockpiles.length === 0) return null;
   if (agent) {
@@ -800,17 +852,13 @@ export function selectGoalAndPlan(agent: Inhabitant, ctx: AIContext): void {
     })(),
     BUILD_ROAD: (() => {
       if (isChild || !stockpile || !agent.householdId || !ctx.housing) return 0;
-      const home = ctx.housing.getHouseholdHousingStatus(agent.householdId, ctx.inhabitants).homeProperty;
-      if (!home || !home.completed) return 0;
-      const from = { x: Math.floor(home.origin.x + 2), y: 0, z: Math.floor(home.origin.z + 2) };
-      const to = { x: Math.floor(stockpile.position.x), y: 0, z: Math.floor(stockpile.position.z) };
-      const routeLength = Math.hypot(to.x - from.x, to.z - from.z);
-      const woodNeeded = Math.max(2, Math.ceil(routeLength / 4));
-      if (routeLength < 8 || routeLength > 24) return 0;
+      const project = findRoadProject(agent, ctx, stockpile);
+      if (!project) return 0;
       const availableWood = getItemCount(agent.inventory, MaterialId.WOOD) + getItemCount(stockpile.inventory, MaterialId.WOOD);
-      if (availableWood < woodNeeded) return 0;
-      if (ctx.shouldBuildRoad && !ctx.shouldBuildRoad(from, to, agent.clanId)) return 0;
-      return 24 + agent.personality.diligence * 15 + agent.skills.building * 5 + (agent.personality.ambition ?? 0.4) * 8;
+      if (availableWood < project.woodNeeded) return 0;
+      if (ctx.shouldBuildRoad && !ctx.shouldBuildRoad(project.from, project.to, agent.clanId)) return 0;
+      return 24 + agent.personality.diligence * 15 + agent.skills.building * 5 +
+        (agent.personality.ambition ?? 0.4) * 8 + project.priority;
     })(),
     BUILD_MARKET: (() => {
       if (!activeMarketBuild) return 0;
@@ -1180,19 +1228,18 @@ function buildPlanForGoal(
     };
   }
 
-  if (goal === 'BUILD_ROAD' && stockpile && agent.householdId && ctx.housing) {
-    const home = ctx.housing.getHouseholdHousingStatus(agent.householdId, ctx.inhabitants).homeProperty;
-    if (!home || !home.completed) return null;
-    const from = { x: Math.floor(home.origin.x + 2), y: 0, z: Math.floor(home.origin.z + 2) };
-    const to = { x: Math.floor(stockpile.position.x), y: 0, z: Math.floor(stockpile.position.z) };
-    const distance = Math.hypot(to.x - from.x, to.z - from.z);
-    const woodNeeded = Math.max(2, Math.ceil(distance / 4));
-    if (distance < 8 || distance > 24) return null;
-    if (ctx.shouldBuildRoad && !ctx.shouldBuildRoad(from, to, agent.clanId)) return null;
+  if (goal === 'BUILD_ROAD' && stockpile) {
+    const project = findRoadProject(agent, ctx, stockpile);
+    if (!project) return null;
+    const { from, to, distance, woodNeeded } = project;
     const carriedWood = getItemCount(agent.inventory, MaterialId.WOOD);
     const storedWood = getItemCount(stockpile.inventory, MaterialId.WOOD);
     if (carriedWood + storedWood < woodNeeded) return null;
-    const midpoint = { x: Math.round((from.x + to.x) / 2), y: world.getSurfaceY((from.x + to.x) / 2, (from.z + to.z) / 2), z: Math.round((from.z + to.z) / 2) };
+    const midpoint = {
+      x: Math.round((from.x + to.x) / 2),
+      y: world.getSurfaceY((from.x + to.x) / 2, (from.z + to.z) / 2),
+      z: Math.round((from.z + to.z) / 2),
+    };
     const steps: Inhabitant['plan'] = [];
     const withdrawSteps = Math.ceil(Math.max(0, woodNeeded - carriedWood) / 2);
     for (let i = 0; i < withdrawSteps; i++) {
@@ -1200,8 +1247,17 @@ function buildPlanForGoal(
       steps.push({ type: 'WITHDRAW', targetPos: stockpile.position, targetMaterialId: MaterialId.WOOD });
     }
     steps.push({ type: 'MOVE', targetPos: midpoint });
-    steps.push({ type: 'BUILD_ROAD', targetPos: midpoint, roadFromPos: from, roadToPos: to, durationSec: Math.max(3, distance * 0.45) });
-    return { reason: `Connecting family home to clan stores with a timber-supported dirt road (${distance.toFixed(0)}m)`, steps };
+    steps.push({
+      type: 'BUILD_ROAD',
+      targetPos: midpoint,
+      roadFromPos: from,
+      roadToPos: to,
+      durationSec: Math.max(3, distance * 0.45),
+    });
+    return {
+      reason: `Extending the settlement road network to ${project.description} (${distance.toFixed(0)}m)`,
+      steps,
+    };
   }
 
   if (goal === 'BUILD_SHELTER') {
