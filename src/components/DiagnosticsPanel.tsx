@@ -182,21 +182,33 @@ export const DiagnosticsPanel: React.FC<Props> = ({
             <span>{diagnostics.activePhysicsObjects}</span>
           </div>
           <div className="flex justify-between">
-            <span className="text-slate-400 font-sans">Living / Cap</span>
+            <span className="text-slate-400 font-sans">Living / Cap (live)</span>
             <span>
-              {diagnostics.livingInhabitants} / {diagnostics.carryingCapacity}
+              {diagnostics.livingInhabitants.toLocaleString()} / {diagnostics.carryingCapacity.toLocaleString()}
             </span>
           </div>
           <div className="flex justify-between">
             <span className="text-slate-400 font-sans">Ever Lived</span>
-            <span>{diagnostics.totalInhabitants}</span>
+            <span>{diagnostics.totalInhabitants.toLocaleString()}</span>
           </div>
-          {telemetry.heapUsedMb !== null && (
-            <div className="flex justify-between col-span-2">
-              <span className="text-slate-400 font-sans">JS Heap Used</span>
-              <span>{telemetry.heapUsedMb} MB</span>
-            </div>
-          )}
+          <div className="flex justify-between col-span-2">
+            <span className="text-slate-400 font-sans">Visible vs Sim People (live)</span>
+            <span className="text-emerald-300">
+              {telemetry.visibleTotalPeople} vis ({telemetry.visibleArticulatedPeople} rig + {telemetry.visibleInstancedPeople} inst) / {diagnostics.livingInhabitants} sim
+            </span>
+          </div>
+          <div className="flex justify-between col-span-2">
+            <span className="text-slate-400 font-sans">Active Plans / Stuck (live)</span>
+            <span className={diagnostics.stuckOrRecoveringPeople === 0 ? 'text-emerald-300' : 'text-amber-300'}>
+              {diagnostics.activePersistentPlans} plans · {diagnostics.stuckOrRecoveringPeople} stuck/rec
+            </span>
+          </div>
+          <div className="flex justify-between col-span-2">
+            <span className="text-slate-400 font-sans">JS Heap Memory</span>
+            <span className={telemetry.heapUsedMb !== null ? 'text-slate-200' : 'text-slate-500'}>
+              {telemetry.heapUsedMb !== null ? `${telemetry.heapUsedMb} MB (sampled)` : 'unavailable'}
+            </span>
+          </div>
           <div className="flex justify-between col-span-2">
             <span className="text-slate-400 font-sans">AI Decisions (total / 1m)</span>
             <span>
@@ -357,15 +369,29 @@ export const DiagnosticsPanel: React.FC<Props> = ({
               </span>
             </div>
             <div className="flex justify-between col-span-2">
-              <span className="text-slate-400 font-sans">Sim Tiers (Near/Reg/Dist)</span>
+              <span className="text-slate-400 font-sans">Sim Tiers A/B/C (live)</span>
               <span className="text-sky-300">
                 {diagnostics.simTiers.nearby} / {diagnostics.simTiers.regional} / {diagnostics.simTiers.distant} ({diagnostics.simTiers.transitionsTotal} chg)
               </span>
             </div>
             <div className="flex justify-between col-span-2">
-              <span className="text-slate-400 font-sans">Scheduler (Q / Wake / Skip)</span>
-              <span>
-                {diagnostics.scheduler.pendingQueueSize}q · {diagnostics.scheduler.scheduledWakeups + diagnostics.scheduler.eventTriggeredWakeups}w · {diagnostics.scheduler.skippedRedundantEvals} skip
+              <span className="text-slate-400 font-sans">Population Governor</span>
+              <span className="text-emerald-300 uppercase">
+                {diagnostics.director.populationGovernor.band} · stride {diagnostics.director.populationGovernor.effectiveRegionalStride}/{diagnostics.director.populationGovernor.effectiveDistantStride}
+              </span>
+            </div>
+            {diagnostics.director.lastAdaptationReason && (
+              <div
+                className="col-span-2 text-[10px] text-slate-400 font-sans truncate"
+                title={diagnostics.director.lastAdaptationReason}
+              >
+                Governor note: {diagnostics.director.lastAdaptationReason}
+              </div>
+            )}
+            <div className="flex justify-between col-span-2">
+              <span className="text-slate-400 font-sans">Scheduler (Q / Ev / Overdue)</span>
+              <span className={diagnostics.scheduler.overdueEventsCount > 50 ? 'text-amber-300' : 'text-slate-200'}>
+                {diagnostics.scheduler.pendingQueueSize}q · {diagnostics.scheduler.eventsProcessedLastTick}/t · {diagnostics.scheduler.overdueEventsCount} od (max {diagnostics.scheduler.maxOverdueTicks}t)
               </span>
             </div>
             <div className="flex justify-between col-span-2">

@@ -25,7 +25,7 @@ import type { SerializedSchedulerState } from './scheduler';
 import type { EarthClanAnchor } from '../planetary/clanGeography';
 import { type FellingTreeState, getResourceDecaySec } from './forestry';
 
-export const SAVE_SCHEMA_VERSION = 7;
+export const SAVE_SCHEMA_VERSION = 8;
 export type WorldFormat = 'legacy_single_valley' | 'six_clans_12' | 'planetary_earth_moon';
 const DB_NAME = 'MicroverseMK2_Genesis_DB';
 const DB_VERSION = 1;

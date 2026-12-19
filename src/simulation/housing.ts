@@ -354,7 +354,8 @@ export class HousingSystem {
 
   public getHouseholdHousingStatus(
     hhId: string,
-    inhabitants: Inhabitant[]
+    inhabitants: Inhabitant[],
+    memberCountOverride?: number
   ): {
     hasHome: boolean;
     homeCompleted: boolean;
@@ -364,7 +365,14 @@ export class HousingSystem {
     spareCapacity: number;
     overcrowded: boolean;
   } {
-    const members = inhabitants.filter((a) => a.alive && a.householdId === hhId);
+    let memberCount = memberCountOverride;
+    if (memberCount === undefined) {
+      memberCount = 0;
+      for (let i = 0; i < inhabitants.length; i++) {
+        const a = inhabitants[i];
+        if (a.alive && a.householdId === hhId) memberCount++;
+      }
+    }
     const ownedOrOccupied =
       this.properties.find((p) => p.type !== 'market_stall' && p.occupantHouseholdIds.includes(hhId)) ??
       this.properties.find((p) => p.type !== 'market_stall' && p.ownerHouseholdId === hhId) ??
@@ -375,10 +383,10 @@ export class HousingSystem {
         hasHome: false,
         homeCompleted: false,
         homeProperty: null,
-        memberCount: members.length,
+        memberCount,
         bedCapacity: 0,
         spareCapacity: 0,
-        overcrowded: members.length > 0,
+        overcrowded: memberCount > 0,
       };
     }
 
@@ -387,10 +395,10 @@ export class HousingSystem {
       hasHome: true,
       homeCompleted: ownedOrOccupied.completed,
       homeProperty: ownedOrOccupied,
-      memberCount: members.length,
+      memberCount,
       bedCapacity: cap,
-      spareCapacity: cap - members.length,
-      overcrowded: ownedOrOccupied.completed && members.length > cap,
+      spareCapacity: cap - memberCount,
+      overcrowded: ownedOrOccupied.completed && memberCount > cap,
     };
   }
 
@@ -916,10 +924,24 @@ export class HousingSystem {
   }): void {
     const { world, society, inhabitants, marketCenter, dayCount, tick, dtDays, history } = params;
 
+    // Build O(1) agent and household living-member maps once per macro cycle
+    const agentById = new Map<string, Inhabitant>();
+    const livingByHousehold = new Map<string, Inhabitant[]>();
+    for (let i = 0; i < inhabitants.length; i++) {
+      const a = inhabitants[i];
+      agentById.set(a.id, a);
+      if (a.alive && a.householdId) {
+        let list = livingByHousehold.get(a.householdId);
+        if (!list) {
+          list = [];
+          livingByHousehold.set(a.householdId, list);
+        }
+        list.push(a);
+      }
+    }
+
     // 1. Sync built counts & gentle weather wear + dynamic market valuations
-    const activeHouseholds = society.households.filter((h) =>
-      h.memberIds.some((id) => inhabitants.find((a) => a.id === id)?.alive)
-    );
+    const activeHouseholds = society.households.filter((h) => (livingByHousehold.get(h.id)?.length ?? 0) > 0);
     const completedHomes = this.properties.filter((p) => p.type !== 'market_stall' && p.completed);
     const demandRatio = Math.max(0.6, Math.min(2.2, activeHouseholds.length / Math.max(1, completedHomes.length)));
 
@@ -934,12 +956,10 @@ export class HousingSystem {
       prop.constructionStage = deriveConstructionStage(prop);
 
       if (prop.completed) {
-        // Gentle structural wear over simulated years (slower for higher stone/craft quality)
         const wearRate = 0.08 * (1.2 - prop.quality / 140);
         prop.condition = Math.max(35, Number((prop.condition - wearRate * dtDays).toFixed(1)));
       }
 
-      // Dynamic market valuation
       const baseValue =
         prop.type === 'family_home'
           ? 64
@@ -960,7 +980,6 @@ export class HousingSystem {
         Math.max(12, baseValue * completionFactor * conditionFactor * qualityFactor * locationBonus * (0.75 + demandRatio * 0.25)).toFixed(1)
       );
 
-      // Update asking price if listed
       if (prop.forSale) {
         prop.askingPrice = Number((prop.marketValue * 0.95).toFixed(1));
       }
@@ -970,16 +989,9 @@ export class HousingSystem {
     for (const prop of this.properties) {
       if (prop.type === 'communal_shelter' || prop.type === 'market_stall' || !prop.completed) continue;
       const ownerHh = society.getHousehold(prop.ownerHouseholdId);
-      const ownerLivingMembers = ownerHh
-        ? ownerHh.memberIds
-            .map((id) => inhabitants.find((a) => a.id === id))
-            .filter((a): a is Inhabitant => Boolean(a && a.alive))
-        : [];
+      const ownerLivingMembers = ownerHh ? (livingByHousehold.get(ownerHh.id) ?? []) : [];
 
-      const isVacant = prop.occupantHouseholdIds.every((oid) => {
-        const oh = society.getHousehold(oid);
-        return !oh || !oh.memberIds.some((id) => inhabitants.find((a) => a.id === id)?.alive);
-      });
+      const isVacant = prop.occupantHouseholdIds.every((oid) => (livingByHousehold.get(oid)?.length ?? 0) === 0);
 
       const isSurplus = Boolean(
         ownerHh &&
@@ -998,7 +1010,6 @@ export class HousingSystem {
           prop.listedDay = dayCount;
         }
       } else if (hasDependentsInThisHome && prop.forSale) {
-        // Safety guard: delist immediately if dependents reside here
         prop.forSale = false;
         prop.listedDay = null;
       }
@@ -1006,32 +1017,37 @@ export class HousingSystem {
 
     // 3. Evaluate real estate purchases for homeless or overcrowded households (local/discovered region only)
     const listings = this.properties.filter((p) => p.forSale && p.completed && p.type !== 'market_stall');
-    for (const hh of activeHouseholds) {
-      const status = this.getHouseholdHousingStatus(hh.id, inhabitants);
-      if (status.hasHome && !status.overcrowded) continue;
-      const head = inhabitants.find((a) => a.id === hh.headId && a.alive) ??
-        inhabitants.find((a) => a.alive && a.householdId === hh.id);
+    if (listings.length > 0) {
+      const purchaseCheckCap = Math.min(activeHouseholds.length, 64);
+      const startIdx = activeHouseholds.length > 0 ? Math.floor(tick / 40) % activeHouseholds.length : 0;
+      for (let step = 0; step < purchaseCheckCap; step++) {
+        const hh = activeHouseholds[(startIdx + step) % activeHouseholds.length];
+        const members = livingByHousehold.get(hh.id) ?? [];
+        const status = this.getHouseholdHousingStatus(hh.id, inhabitants, members.length);
+        if (status.hasHome && !status.overcrowded) continue;
+        const head = (hh.headId ? agentById.get(hh.headId) : undefined) ?? members[0];
 
-      for (const listing of listings) {
-        if (!listing.forSale || listing.ownerHouseholdId === hh.id) continue;
-        if (head && Math.hypot(listing.origin.x - head.x, listing.origin.z - head.z) > 64) continue;
-        const cap = this.getPropertyCapacity(listing);
-        if (status.hasHome && cap <= status.bedCapacity) continue;
+        for (const listing of listings) {
+          if (!listing.forSale || listing.ownerHouseholdId === hh.id) continue;
+          if (head && Math.hypot(listing.origin.x - head.x, listing.origin.z - head.z) > 64) continue;
+          const cap = this.getPropertyCapacity(listing);
+          if (status.hasHome && cap <= status.bedCapacity) continue;
 
-        const availableFunds = this.getHouseholdPurchasingPower(hh, inhabitants);
-        if (availableFunds >= listing.askingPrice) {
-          const sellerHh = society.getHousehold(listing.ownerHouseholdId) ?? null;
-          this.executePropertySale({
-            prop: listing,
-            buyerHh: hh,
-            sellerHh,
-            price: listing.askingPrice,
-            inhabitants,
-            day: dayCount,
-            tick,
-            history,
-          });
-          break;
+          const availableFunds = this.getHouseholdPurchasingPower(hh, inhabitants);
+          if (availableFunds >= listing.askingPrice) {
+            const sellerHh = society.getHousehold(listing.ownerHouseholdId) ?? null;
+            this.executePropertySale({
+              prop: listing,
+              buyerHh: hh,
+              sellerHh,
+              price: listing.askingPrice,
+              inhabitants,
+              day: dayCount,
+              tick,
+              history,
+            });
+            break;
+          }
         }
       }
     }
@@ -1041,20 +1057,20 @@ export class HousingSystem {
       (p) => !p.completed && p.type !== 'communal_shelter'
     ).length;
     if (activeBuildCount < 12) {
-      for (const hh of activeHouseholds) {
+      const buildingOwners = new Set<string>();
+      for (const p of this.properties) {
+        if (!p.completed && p.ownerHouseholdId) buildingOwners.add(p.ownerHouseholdId);
+      }
+      const commissionScanCap = Math.min(activeHouseholds.length, 64);
+      const startIdx = activeHouseholds.length > 0 ? Math.floor(tick / 40) % activeHouseholds.length : 0;
+      for (let step = 0; step < commissionScanCap; step++) {
         if (activeBuildCount >= 12) break;
-        const status = this.getHouseholdHousingStatus(hh.id, inhabitants);
-        const members = hh.memberIds
-          .map((id) => inhabitants.find((a) => a.id === id))
-          .filter((a): a is Inhabitant => Boolean(a && a.alive));
-        const hasMultiple = members.length >= 2;
-        if (!hasMultiple) continue;
+        const hh = activeHouseholds[(startIdx + step) % activeHouseholds.length];
+        const members = livingByHousehold.get(hh.id) ?? [];
+        if (members.length < 2) continue;
+        if (buildingOwners.has(hh.id)) continue;
 
-        const alreadyBuilding = this.properties.some(
-          (p) => p.ownerHouseholdId === hh.id && !p.completed
-        );
-        if (alreadyBuilding) continue;
-
+        const status = this.getHouseholdHousingStatus(hh.id, inhabitants, members.length);
         if (!status.hasHome || status.overcrowded) {
           const head = members[0];
           const clan = society.clans.find((c) => c.id === hh.clanId);

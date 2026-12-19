@@ -704,14 +704,54 @@ export class EconomySystem {
     dayCount: number;
   }): void {
     const { inhabitants, households, stockpiles, housing, dayCount } = params;
-    const living = inhabitants.filter((a) => a.alive);
+    const living: Inhabitant[] = [];
+    const agentById = new Map<string, Inhabitant>();
+    let hungryCount = 0;
+    const stockByMat = new Map<MaterialId, number>();
+
+    for (let i = 0; i < inhabitants.length; i++) {
+      const a = inhabitants[i];
+      if (!a.alive) continue;
+      living.push(a);
+      agentById.set(a.id, a);
+      if (a.hunger > 45) hungryCount++;
+      const items = a.inventory.items;
+      for (let k = 0; k < items.length; k++) {
+        const it = items[k];
+        if (it.quantity > 0) {
+          stockByMat.set(it.materialId, (stockByMat.get(it.materialId) ?? 0) + it.quantity);
+        }
+      }
+    }
     const livingCount = Math.max(1, living.length);
 
-    // 1. Prune listings whose sellers are deceased or out of stock
+    const hhById = new Map<string, Household>();
+    for (let i = 0; i < households.length; i++) {
+      const hh = households[i];
+      hhById.set(hh.id, hh);
+      const items = hh.inventory.items;
+      for (let k = 0; k < items.length; k++) {
+        const it = items[k];
+        if (it.quantity > 0) {
+          stockByMat.set(it.materialId, (stockByMat.get(it.materialId) ?? 0) + it.quantity);
+        }
+      }
+    }
+    for (let i = 0; i < stockpiles.length; i++) {
+      const items = stockpiles[i].inventory.items;
+      for (let k = 0; k < items.length; k++) {
+        const it = items[k];
+        if (it.quantity > 0) {
+          stockByMat.set(it.materialId, (stockByMat.get(it.materialId) ?? 0) + it.quantity);
+        }
+      }
+    }
+
+    // 1. Prune listings whose sellers are deceased or out of stock (O(L) via Map lookup)
     this.listings = this.listings.filter((l) => {
-      const seller = inhabitants.find((a) => a.id === l.sellerAgentId && a.alive);
-      if (!seller) return false;
-      const hh = households.find((h) => h.id === seller.householdId);
+      const seller = agentById.get(l.sellerAgentId);
+      if (!seller || !seller.alive) return false;
+      const hh = seller.householdId ? hhById.get(seller.householdId) : undefined;
       const avail =
         getItemCount(seller.inventory, l.materialId) +
         (hh ? getItemCount(hh.inventory, l.materialId) : 0);
@@ -720,28 +760,31 @@ export class EconomySystem {
       return dayCount - l.createdDay <= 8;
     });
 
-    // 2. Count actual world stock & estimate real demand for each tradable good
-    const incompleteBlocksWood = housing.properties.reduce(
-      (s, p) => s + p.blocks.filter((b) => !b.built && b.costMaterialId === MaterialId.WOOD).length,
-      0
-    );
-    const incompleteBlocksStone = housing.properties.reduce(
-      (s, p) => s + p.blocks.filter((b) => !b.built && b.costMaterialId === MaterialId.RAW_STONE).length,
-      0
-    );
+    const listedByMat = new Map<MaterialId, number>();
+    for (let i = 0; i < this.listings.length; i++) {
+      const l = this.listings[i];
+      listedByMat.set(l.materialId, (listedByMat.get(l.materialId) ?? 0) + l.quantity);
+    }
+
+    // 2. Count actual world stock & estimate real demand for each tradable good in O(1) per material
+    let incompleteBlocksWood = 0;
+    let incompleteBlocksStone = 0;
+    for (let i = 0; i < housing.properties.length; i++) {
+      const blocks = housing.properties[i].blocks;
+      for (let k = 0; k < blocks.length; k++) {
+        const b = blocks[k];
+        if (b.built) continue;
+        if (b.costMaterialId === MaterialId.WOOD) incompleteBlocksWood++;
+        else if (b.costMaterialId === MaterialId.RAW_STONE) incompleteBlocksStone++;
+      }
+    }
 
     for (const matId of TRADABLE_MATERIALS) {
       const g = this.goods.get(matId);
       if (!g) continue;
 
-      let stock = 0;
-      for (const sp of stockpiles) stock += getItemCount(sp.inventory, matId);
-      for (const hh of households) stock += getItemCount(hh.inventory, matId);
-      for (const a of living) stock += getItemCount(a.inventory, matId);
-
-      const listedSupply = this.listings
-        .filter((l) => l.materialId === matId)
-        .reduce((s, l) => s + l.quantity, 0);
+      const stock = stockByMat.get(matId) ?? 0;
+      const listedSupply = listedByMat.get(matId) ?? 0;
 
       // Grounded demand calculation
       let demand = 0;
@@ -756,7 +799,7 @@ export class EconomySystem {
         matId === MaterialId.EGGS ||
         matId === MaterialId.MILK
       ) {
-        const hungryBonus = living.filter((a) => a.hunger > 45).length * 1.6;
+        const hungryBonus = hungryCount * 1.6;
         demand = livingCount * 1.8 + hungryBonus;
       } else if (matId === MaterialId.WOOD) {
         demand = Math.max(6, incompleteBlocksWood * 0.45 + households.length * 2.5);

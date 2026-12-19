@@ -279,6 +279,25 @@ export interface ActionStep {
   treeBasePos?: Vec3i;
 }
 
+export type PersistentPlanStatus = 'active' | 'paused' | 'completed' | 'invalidated';
+
+export interface PersistentPlan {
+  id: string;
+  goal: AgentGoalType;
+  motivation: string;
+  steps: string[];
+  currentStepIndex: number;
+  /** 0..100 continuous completion percentage that survives tier transitions and save/load */
+  progress: number;
+  requiredKnowledge: string[];
+  requiredMaterials: MaterialId[];
+  targetPos: Vec3i | null;
+  createdDay: number;
+  lastUpdatedTick: number;
+  invalidationReason: string | null;
+  status: PersistentPlanStatus;
+}
+
 export interface Inhabitant {
   id: string;
   name: string;
@@ -372,6 +391,8 @@ export interface Inhabitant {
   /** Stuck-founder diagnostic counters */
   goalChurnCount?: number;
   maxStuckDurationSec?: number;
+  /** Structured persistent multi-step plan surviving ticks, tier transitions, and save/load */
+  activePlan?: PersistentPlan;
 
   memory: AgentMemory;
   relationships: Record<string, { affinity: number; sharedDiscoveries: number }>;
@@ -1121,6 +1142,19 @@ export function createSixClanFounders(
       animPhase: globalIdx * 0.7,
       heldMaterialId: null,
       equippedToolId: null,
+      activePlan: hydratePersistentPlan(
+        null,
+        {
+          id: tpl.id,
+          currentGoal: 'BUILD_HOME',
+          goalReason: `Establishing a founding home in ${region.name}`,
+          targetPos: { x: Math.round(spawnX), y: Math.round(y), z: Math.round(spawnZ) },
+          goalProgressPct: 0,
+          longTermGoal: 'ESTABLISH_FOUNDING_HOME',
+        },
+        1,
+        0
+      ),
       memory: {
         foodSites: [],
         waterSites: [],
@@ -1263,7 +1297,161 @@ export function hydrateInhabitantOp2(raw: any, currentDay = 1): Inhabitant {
     goalLockedUntilTick: Number(raw.goalLockedUntilTick ?? 0),
     goalChurnCount: Number(raw.goalChurnCount ?? 0),
     maxStuckDurationSec: Number(raw.maxStuckDurationSec ?? 0),
+    activePlan: hydratePersistentPlan(raw.activePlan, {
+      id: raw.id ?? 'agent_hydrated',
+      currentGoal: raw.currentGoal ?? 'EXPLORE_TERRAIN',
+      goalReason: raw.goalReason ?? 'Sustaining self and household',
+      targetPos: raw.targetPos ?? null,
+      goalProgressPct: typeof raw.goalProgressPct === 'number' ? raw.goalProgressPct : 0,
+      longTermGoal: raw.longTermGoal ?? (ageYears >= 16 ? 'ESTABLISH_FOUNDING_HOME' : 'RAISE_FAMILY'),
+    }, currentDay, 0),
   };
+}
+
+export function derivePlanStepsForGoal(goal: AgentGoalType): {
+  steps: string[];
+  requiredKnowledge: string[];
+  requiredMaterials: MaterialId[];
+} {
+  switch (goal) {
+    case 'SATISFY_HUNGER':
+      return { steps: ['Locate edible provisions', 'Travel to food source', 'Consume nourishment'], requiredKnowledge: [], requiredMaterials: [MaterialId.BERRIES] };
+    case 'SATISFY_THIRST':
+      return { steps: ['Locate fresh water', 'Travel to water edge', 'Drink water'], requiredKnowledge: [], requiredMaterials: [] };
+    case 'REST_RECOVER':
+      return { steps: ['Find safe resting shelter', 'Recover energy and stamina'], requiredKnowledge: [], requiredMaterials: [] };
+    case 'GATHER_FOOD':
+      return { steps: ['Scout edible flora', 'Travel to harvest site', 'Gather food', 'Return to household/stockpile'], requiredKnowledge: [], requiredMaterials: [] };
+    case 'GATHER_WOOD':
+    case 'COLLECT_TIMBER':
+      return { steps: ['Select mature timber', 'Clear safe felling zone', 'Fell and collect logs', 'Haul timber to stockpile'], requiredKnowledge: ['forestry_basics'], requiredMaterials: [] };
+    case 'PROCESS_FUEL':
+      return { steps: ['Gather dry branches or logs', 'Split firewood', 'Store fuel near hearth'], requiredKnowledge: ['fire_making'], requiredMaterials: [MaterialId.WOOD] };
+    case 'GATHER_STONE':
+      return { steps: ['Locate stone outcrop', 'Extract stone blocks', 'Deliver stone to stockpile'], requiredKnowledge: [], requiredMaterials: [] };
+    case 'BUILD_SHELTER':
+    case 'BUILD_HOME':
+      return { steps: ['Gather wood and stone', 'Prepare building site', 'Construct structural walls and roof', 'Complete dwelling'], requiredKnowledge: ['shelter_framing'], requiredMaterials: [MaterialId.WOOD, MaterialId.STONE] };
+    case 'TEND_FARM':
+    case 'PLANT_SEED':
+      return { steps: ['Prepare soil plot', 'Sow or tend crops', 'Harvest ripe grain'], requiredKnowledge: ['seed_sowing'], requiredMaterials: [] };
+    case 'TEND_ANIMALS':
+      return { steps: ['Locate clan herd', 'Feed and tend animals', 'Collect produce'], requiredKnowledge: ['animal_tending'], requiredMaterials: [] };
+    case 'COOK_FOOD':
+    case 'TEND_HEARTH':
+      return { steps: ['Check hearth fuel', 'Prepare raw ingredients', 'Cook hot meal'], requiredKnowledge: ['fire_making'], requiredMaterials: [MaterialId.FIREWOOD] };
+    case 'CRAFT_TOOL':
+      return { steps: ['Collect wood and stone', 'Shape tool at workstation', 'Equip or store finished tool'], requiredKnowledge: ['stone_shaping'], requiredMaterials: [MaterialId.WOOD, MaterialId.STONE] };
+    case 'FISH_WATER':
+      return { steps: ['Travel to fishing bank', 'Catch fish from shoal', 'Carry catch back to settlement'], requiredKnowledge: [], requiredMaterials: [] };
+    case 'TRADE_GOODS':
+    case 'BUILD_MARKET':
+      return { steps: ['Assess surplus goods', 'Visit clan market', 'Exchange provisions'], requiredKnowledge: [], requiredMaterials: [] };
+    case 'EXPERIMENT':
+    case 'TEACH':
+    case 'SHARE_KNOWLEDGE':
+      return { steps: ['Review local materials and needs', 'Run empirical trial or lesson', 'Record insight for clan'], requiredKnowledge: [], requiredMaterials: [] };
+    case 'CARE_FOR_CHILD':
+      return { steps: ['Check dependent vitals', 'Deliver food and comfort'], requiredKnowledge: [], requiredMaterials: [MaterialId.BERRIES] };
+    case 'DEPOSIT_RESOURCES':
+      return { steps: ['Carry harvested load', 'Deposit into household or clan stockpile'], requiredKnowledge: [], requiredMaterials: [] };
+    default:
+      return { steps: ['Survey surrounding terrain', 'Record useful sites', 'Plan next civic work'], requiredKnowledge: [], requiredMaterials: [] };
+  }
+}
+
+export function hydratePersistentPlan(
+  rawPlan: Partial<PersistentPlan> | undefined | null,
+  agentLike: {
+    id: string;
+    currentGoal: AgentGoalType;
+    goalReason: string;
+    targetPos: Vec3i | null;
+    goalProgressPct?: number;
+    longTermGoal?: LongTermGoalType;
+  },
+  dayCount: number,
+  tick: number
+): PersistentPlan {
+  const derived = derivePlanStepsForGoal(rawPlan?.goal ?? agentLike.currentGoal);
+  const steps = Array.isArray(rawPlan?.steps) && rawPlan.steps.length > 0 ? rawPlan.steps : derived.steps;
+  const progress = Math.max(0, Math.min(100, Number(rawPlan?.progress ?? agentLike.goalProgressPct ?? 0)));
+  const currentStepIndex = Math.max(
+    0,
+    Math.min(
+      steps.length - 1,
+      typeof rawPlan?.currentStepIndex === 'number'
+        ? rawPlan.currentStepIndex
+        : Math.floor((progress / 100) * steps.length)
+    )
+  );
+  return {
+    id: rawPlan?.id ?? `plan_${agentLike.id}_${dayCount}`,
+    goal: rawPlan?.goal ?? agentLike.currentGoal,
+    motivation: rawPlan?.motivation || agentLike.goalReason || `Advance ${agentLike.longTermGoal ?? 'settlement survival'}`,
+    steps,
+    currentStepIndex,
+    progress: Number(progress.toFixed(1)),
+    requiredKnowledge: Array.isArray(rawPlan?.requiredKnowledge) ? rawPlan.requiredKnowledge : derived.requiredKnowledge,
+    requiredMaterials: Array.isArray(rawPlan?.requiredMaterials) ? rawPlan.requiredMaterials : derived.requiredMaterials,
+    targetPos: rawPlan?.targetPos ?? agentLike.targetPos ?? null,
+    createdDay: Number(rawPlan?.createdDay ?? dayCount),
+    lastUpdatedTick: Number(rawPlan?.lastUpdatedTick ?? tick),
+    invalidationReason: rawPlan?.invalidationReason ?? null,
+    status: rawPlan?.status ?? 'active',
+  };
+}
+
+/**
+ * Synchronizes an inhabitant's structured persistent plan with their live goal, action, and progress.
+ * Preserves progress across ticks, tier transitions, and save/load unless the goal genuinely changes
+ * or completes, avoiding artificial plan resets.
+ */
+export function syncPersistentPlan(
+  agent: Inhabitant,
+  dayCount: number,
+  tick: number,
+  invalidationReason: string | null = null
+): PersistentPlan {
+  const existing = agent.activePlan;
+  if (
+    existing &&
+    existing.goal === agent.currentGoal &&
+    existing.status !== 'invalidated' &&
+    !invalidationReason
+  ) {
+    const pct = Math.max(existing.progress, Math.min(100, Number(agent.goalProgressPct ?? existing.progress)));
+    existing.progress = Number(pct.toFixed(1));
+    existing.currentStepIndex = Math.min(
+      existing.steps.length - 1,
+      Math.max(0, Math.floor((existing.progress / 100) * existing.steps.length))
+    );
+    if (agent.targetPos) existing.targetPos = agent.targetPos;
+    existing.motivation = agent.goalReason || existing.motivation;
+    existing.lastUpdatedTick = tick;
+    existing.status = existing.progress >= 99.5 ? 'completed' : 'active';
+    return existing;
+  }
+
+  const derived = derivePlanStepsForGoal(agent.currentGoal);
+  const progress = Math.max(0, Math.min(100, Number(agent.goalProgressPct ?? 0)));
+  const plan: PersistentPlan = {
+    id: `plan_${agent.id}_${tick}`,
+    goal: agent.currentGoal,
+    motivation: agent.goalReason || agent.longTermGoalReason || 'Autonomous community need',
+    steps: derived.steps,
+    currentStepIndex: Math.min(derived.steps.length - 1, Math.floor((progress / 100) * derived.steps.length)),
+    progress: Number(progress.toFixed(1)),
+    requiredKnowledge: derived.requiredKnowledge,
+    requiredMaterials: derived.requiredMaterials,
+    targetPos: agent.targetPos ? { ...agent.targetPos } : null,
+    createdDay: dayCount,
+    lastUpdatedTick: tick,
+    invalidationReason,
+    status: invalidationReason ? 'invalidated' : 'active',
+  };
+  agent.activePlan = plan;
+  return plan;
 }
 
 export function computeCarryCapacityKg(strength: number, bodyMassKg: number): number {

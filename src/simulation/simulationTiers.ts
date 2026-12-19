@@ -1,14 +1,15 @@
 /**
- * Three Simulation-Detail Tiers (Nearby / Regional / Distant) & Predictive Workload Forecaster.
+ * Three Simulation-Detail Tiers (Nearby / Regional / Distant), Adaptive Population
+ * Quality Governor, & Predictive Workload Forecaster.
  *
- * Ensures mobile-friendly performance at high populations while strictly preserving
- * causal simulation integrity and camera-independence:
- *  - Tier 1 (NEARBY): Full 20Hz micro-physics, local collision, A* pathing, step-by-step animation.
- *  - Tier 2 (REGIONAL): Batched 2x-3x stride stepping with scaled dt, preserving exact inventory,
- *    nutrition, shelter construction, and social transitions.
- *  - Tier 3 (DISTANT): Event-driven / coarse-stride stepping with scaled dt — distant populations
- *    continue aging, eating, gathering, constructing homes, reproducing, and generating Chronicle
- *    events without ever freezing or losing resources.
+ * Ensures mobile & desktop scalability from 12 founders up through 10,000–25,000+
+ * inhabitants while strictly preserving causal simulation integrity and camera-independence:
+ *  - Tier A (NEARBY): Full 20Hz micro-physics, local collision, A* pathing, step-by-step animation.
+ *  - Tier B (REGIONAL): Batched stride stepping with exact scaled dt (`effDt = dt * stride`),
+ *    preserving exact inventory, nutrition, shelter construction, and social transitions.
+ *  - Tier C (DISTANT): Event-driven O(1) causal stepping with exact scaled dt — distant populations
+ *    continue aging, eating real food, gathering, constructing homes, reproducing, advancing
+ *    persistent plans, and generating Chronicle events without ever freezing or losing resources.
  *
  * Simulation Quality (`high` | `balanced` | `eco`) is strictly independent from Visual Quality
  * (`low` | `medium` | `high` | `ultra` | `auto`).
@@ -70,11 +71,126 @@ export interface SimulationTierCounts {
   transitionsTotal: number;
 }
 
+export type PopulationScaleBand =
+  | 'hamlet'      // <= 120
+  | 'village'     // 121..600
+  | 'town'        // 601..2,000
+  | 'city'        // 2,001..6,000
+  | 'metropolis'  // 6,001..15,000
+  | 'planetary';  // 15,001+
+
+export interface PopulationGovernorState {
+  band: PopulationScaleBand;
+  livingPopulation: number;
+  effectiveNearbyCap: number;
+  effectiveRegionalCap: number;
+  effectiveRegionalStride: number;
+  effectiveDistantStride: number;
+  spatialRebuildIntervalTicks: number;
+  distantCausalFastPath: boolean;
+  reason: string;
+}
+
 export interface WorkloadForecast {
   predictedTickMs: number;
   workloadLevel: 'light' | 'moderate' | 'heavy' | 'critical';
   drivers: string[];
   recommendedSimMode: SimulationQualityMode;
+}
+
+/**
+ * Computes population-aware adaptive simulation strides and Tier A/B/C scheduling budgets.
+ * Strictly preserves exact `effDt = dt * stride`, zero-drop time, and camera-independent causality.
+ */
+export function computePopulationGovernorState(params: {
+  basePolicy: SimulationTierPolicy;
+  livingPopulation: number;
+  observedTickMs: number;
+}): PopulationGovernorState {
+  const { basePolicy, livingPopulation, observedTickMs } = params;
+  const underCpuPressure = observedTickMs > 10;
+
+  if (livingPopulation <= 120) {
+    return {
+      band: 'hamlet',
+      livingPopulation,
+      effectiveNearbyCap: 120,
+      effectiveRegionalCap: 120,
+      effectiveRegionalStride: basePolicy.regionalStepStride,
+      effectiveDistantStride: basePolicy.distantStepStride,
+      spatialRebuildIntervalTicks: 1,
+      distantCausalFastPath: false,
+      reason: 'Nominal population (<=120); full micro-fidelity enabled across tiers.',
+    };
+  }
+  if (livingPopulation <= 600) {
+    return {
+      band: 'village',
+      livingPopulation,
+      effectiveNearbyCap: underCpuPressure ? 28 : 44,
+      effectiveRegionalCap: underCpuPressure ? 40 : 64,
+      effectiveRegionalStride: Math.max(basePolicy.regionalStepStride, 3),
+      effectiveDistantStride: Math.max(basePolicy.distantStepStride, underCpuPressure ? 8 : 6),
+      spatialRebuildIntervalTicks: 2,
+      distantCausalFastPath: true,
+      reason: `Village scale (${livingPopulation} people); Tier C O(1) causal stepper active (stride ${underCpuPressure ? 8 : 6}).`,
+    };
+  }
+  if (livingPopulation <= 2000) {
+    const dStride = underCpuPressure ? 16 : 12;
+    return {
+      band: 'town',
+      livingPopulation,
+      effectiveNearbyCap: underCpuPressure ? 22 : 34,
+      effectiveRegionalCap: underCpuPressure ? 32 : 48,
+      effectiveRegionalStride: Math.max(basePolicy.regionalStepStride, 4),
+      effectiveDistantStride: dStride,
+      spatialRebuildIntervalTicks: 4,
+      distantCausalFastPath: true,
+      reason: `Town scale (${livingPopulation} people); Tier C causal batching (stride ${dStride}), pooled 4-tick spatial refresh.`,
+    };
+  }
+  if (livingPopulation <= 6000) {
+    const dStride = underCpuPressure ? 32 : 24;
+    return {
+      band: 'city',
+      livingPopulation,
+      effectiveNearbyCap: underCpuPressure ? 18 : 28,
+      effectiveRegionalCap: underCpuPressure ? 24 : 38,
+      effectiveRegionalStride: Math.max(basePolicy.regionalStepStride, 6),
+      effectiveDistantStride: dStride,
+      spatialRebuildIntervalTicks: 8,
+      distantCausalFastPath: true,
+      reason: `City scale (${livingPopulation} people); Tier C causal batching (stride ${dStride}), nearby cap ${underCpuPressure ? 18 : 28}.`,
+    };
+  }
+  if (livingPopulation <= 15000) {
+    const dStride = underCpuPressure ? 50 : 40;
+    return {
+      band: 'metropolis',
+      livingPopulation,
+      effectiveNearbyCap: underCpuPressure ? 14 : 22,
+      effectiveRegionalCap: underCpuPressure ? 18 : 28,
+      effectiveRegionalStride: Math.max(basePolicy.regionalStepStride, 8),
+      effectiveDistantStride: dStride,
+      spatialRebuildIntervalTicks: 12,
+      distantCausalFastPath: true,
+      reason: `Metropolis scale (${livingPopulation} people); Tier C causal batching (stride ${dStride}), nearby cap ${underCpuPressure ? 14 : 22}.`,
+    };
+  }
+
+  const dStride = underCpuPressure ? 80 : 60;
+  return {
+    band: 'planetary',
+    livingPopulation,
+    effectiveNearbyCap: underCpuPressure ? 12 : 18,
+    effectiveRegionalCap: underCpuPressure ? 14 : 22,
+    effectiveRegionalStride: Math.max(basePolicy.regionalStepStride, 10),
+    effectiveDistantStride: dStride,
+    spatialRebuildIntervalTicks: 16,
+    distantCausalFastPath: true,
+    reason: `Planetary scale (${livingPopulation} people); Tier C causal batching (stride ${dStride}), zero-drop time preserved.`,
+  };
 }
 
 /**
@@ -110,12 +226,16 @@ export function getTierStepSchedule(
   tier: SimulationDetailTier,
   tick: number,
   agentIndex: number,
-  policy: SimulationTierPolicy
+  policy: SimulationTierPolicy,
+  governor?: PopulationGovernorState
 ): { shouldStep: boolean; dtMultiplier: number } {
   if (tier === 'nearby') {
     return { shouldStep: true, dtMultiplier: 1 };
   }
-  const stride = tier === 'regional' ? policy.regionalStepStride : policy.distantStepStride;
+  const stride =
+    tier === 'regional'
+      ? governor?.effectiveRegionalStride ?? policy.regionalStepStride
+      : governor?.effectiveDistantStride ?? policy.distantStepStride;
   if (stride <= 1) return { shouldStep: true, dtMultiplier: 1 };
   const phase = agentIndex % stride;
   return {
@@ -139,15 +259,22 @@ export function forecastSimulationWorkload(params: {
   const { livingPopulation, activeHomeBuilds, activeFires, dynamicObjectCount, season, observedAvgTickMs } = params;
   const drivers: string[] = [];
 
-  // Deterministic analytical cost model blended with observed tick average
-  const baseMs = 0.25 + livingPopulation * 0.045 + activeHomeBuilds * 0.06 + activeFires * 0.08 + dynamicObjectCount * 0.004;
+  // Cost model accounts for Tier C causal batching at large population scales
+  const effectivePerPersonMs = livingPopulation > 1000 ? 0.0025 : livingPopulation > 200 ? 0.009 : 0.04;
+  const baseMs =
+    0.25 +
+    livingPopulation * effectivePerPersonMs +
+    activeHomeBuilds * 0.04 +
+    activeFires * 0.06 +
+    dynamicObjectCount * 0.003;
   const seasonMult = season === 'Spring' ? 1.12 : season === 'Winter' ? 1.08 : 1.0;
   const analyticalMs = baseMs * seasonMult;
   const predictedTickMs = Number(
     (observedAvgTickMs > 0 ? observedAvgTickMs * 0.65 + analyticalMs * 0.35 : analyticalMs).toFixed(2)
   );
 
-  if (livingPopulation >= 80) drivers.push(`High population (${livingPopulation})`);
+  if (livingPopulation >= 1000) drivers.push(`Large civilization (${livingPopulation.toLocaleString()} people)`);
+  else if (livingPopulation >= 80) drivers.push(`Growing population (${livingPopulation})`);
   if (activeHomeBuilds >= 6) drivers.push(`${activeHomeBuilds} active home builds`);
   if (activeFires >= 4) drivers.push(`${activeFires} active fires`);
   if (dynamicObjectCount >= 120) drivers.push(`${dynamicObjectCount} dynamic physics bundles`);
@@ -157,13 +284,13 @@ export function forecastSimulationWorkload(params: {
 
   let workloadLevel: WorkloadForecast['workloadLevel'] = 'light';
   let recommendedSimMode: SimulationQualityMode = 'high';
-  if (predictedTickMs >= 10 || livingPopulation >= 400) {
+  if (predictedTickMs >= 10 || livingPopulation >= 1000) {
     workloadLevel = 'critical';
     recommendedSimMode = 'eco';
-  } else if (predictedTickMs >= 5 || livingPopulation >= 120) {
+  } else if (predictedTickMs >= 5 || livingPopulation >= 250) {
     workloadLevel = 'heavy';
     recommendedSimMode = 'eco';
-  } else if (predictedTickMs >= 2.2 || livingPopulation >= 35) {
+  } else if (predictedTickMs >= 2.2 || livingPopulation >= 45) {
     workloadLevel = 'moderate';
     recommendedSimMode = 'balanced';
   }

@@ -1,0 +1,480 @@
+MICROVERSE MK2 — POPULATION SCALE, SIMULATION QUALITY & CIVILIZATION PERFORMANCE
+MASTER IMPLEMENTATION PROMPT
+
+PROJECT
+MICROVERSE MK2
+Repository: truthmaxjones/MicroverseMK2
+
+ROLE
+Act as a senior simulation architect, gameplay-systems engineer, performance engineer, and test engineer working inside the existing MICROVERSE MK2 codebase.
+
+Your task is to improve the simulation so it can support a much larger persistent human population without sacrificing the quality, individuality, autonomy, causal integrity, or meaningful lives of its inhabitants.
+
+This is an implementation task, not a request to create a separate prototype or rewrite the project blindly. First inspect the current repository and understand its architecture. Preserve working systems and existing project direction. Refactor or replace code where justified, but do not make destructive changes merely for convenience.
+
+CORE DESIGN PRINCIPLE
+
+The goal is not simply to display more human models. The goal is to support a civilization containing potentially tens of thousands—and eventually a stretch goal of 100,000 or more—distinct people who continue to live meaningful, causally consistent lives.
+
+Every person must remain a real persistent individual in the simulation, even when far from the player or not currently rendered.
+
+Do not achieve scale by turning distant people into anonymous population counters, deleting or merging individuals, freezing distant settlements, stopping births or learning, silently discarding elapsed time, or producing fake aggregate success. Performance optimizations must preserve the civilization's causal rules and important outcomes.
+
+1. PRESERVE INDIVIDUAL HUMAN IDENTITY
+
+Every inhabitant must retain a persistent identity and individual record, including:
+- Unique identity and name.
+- Sex, age, lifespan, health, and physical condition.
+- Parents, children, siblings, partners, household, and family lineage.
+- Clan, culture, settlement, and geographic location.
+- Personality, behavioral tendencies, needs, preferences, fears, ambitions, and motivations.
+- Skills, experience, expertise, knowledge, discoveries, and inventions.
+- Memories and important personal experiences.
+- Relationships, trust, friendships, rivalries, and social bonds.
+- Occupation, responsibilities, current activity, and work history.
+- Inventory, equipment, wealth, and ownership where applicable.
+- Persistent goals, plans, and commitments.
+- Significant life events and Chronicle history.
+
+A person's simulation tier may change how efficiently activity is processed, but must never erase who they are, their family, or their history. Identity and relationships must survive saving, loading, migration, and regional transitions.
+
+2. THREE-TIER SIMULATION DETAIL ARCHITECTURE
+
+Implement or improve three simulation tiers.
+
+TIER A — NEARBY / FULL FIDELITY
+For entities near the active camera or requiring close attention:
+- Detailed individual behavior and decision-making.
+- Detailed movement, navigation, interactions, and physical simulation where needed.
+- Visible animations and actions.
+- Local construction, crafting, farming, cooking, social behavior, and environmental responses.
+- Same underlying simulation rules as other tiers.
+
+TIER B — REGIONAL / BATCHED INDIVIDUAL SIMULATION
+For people and settlements away from the active camera:
+- Preserve every person's identity and persistent state.
+- Batch compatible work and routine operations.
+- Simplify or reduce the frequency of noncritical movement, animation, social, and environmental calculations.
+- Continue births, deaths, relationships, travel, migration, farming, production, trade, learning, construction, and other meaningful activity.
+- Resolve important individual decisions and events at the individual level.
+- Maintain accurate household, inventory, resource, wealth, and settlement records.
+
+Regional batching is a processing optimization, not a change to the world's social model. Individuals must not become interchangeable.
+
+TIER C — DISTANT / CAUSAL EVENT-DRIVEN SIMULATION
+For distant regions and populations:
+- Preserve every individual record and meaningful relationship.
+- Advance routine activity through scheduled events, persistent plans, and causal state transitions.
+- Use statistical or aggregate calculations only where mathematically and causally appropriate.
+- Retain individual outcomes for births, deaths, family formation, injuries, discoveries, major decisions, migration, conflict, inventions, and other meaningful events.
+- Resolve events deterministically and reproducibly where practical.
+- Generate Chronicle entries for important events, even outside the camera view.
+- Ensure distant people continue living rather than becoming dormant.
+
+Distant simulation must produce outcomes consistent with the same world rules as nearby simulation. Camera position must never determine whether a person lives, reproduces, learns, works, or makes meaningful progress.
+
+3. EVENT-DRIVEN SIMULATION SCHEDULER
+
+Build on or improve the existing event-driven scheduler. Systems and entities should update when something needs to happen, rather than recalculating every entity every frame.
+
+Examples:
+- A sleeping person should not repeatedly run expensive pathfinding or full decision logic when nothing relevant changes.
+- A completed building should not continue running construction logic.
+- A mature crop should wait for its next relevant growth, harvest, or environmental event.
+- A person with a valid long-term plan should retain it and reconsider it when a meaningful condition changes or a scheduled decision point arrives.
+- A journey should advance through scheduled movement or travel events appropriate to its tier.
+- A household should recalculate needs and resources when relevant inputs change or at scheduled intervals.
+- A market should update when supply, demand, transactions, or scheduled events require it.
+
+Requirements:
+- Persistent event queue with explicit event types, priorities, timestamps, and ownership.
+- Safe event cancellation and replacement.
+- No duplicate event execution after save/load.
+- Deterministic ordering for events sharing a timestamp where practical.
+- Efficient batching of compatible events.
+- Correct handling of overdue events and catch-up after pauses or low frame rates.
+- No silent loss of elapsed simulation time.
+- No unbounded backlog that causes a performance spiral.
+- Important events must not be dropped because the player is far away.
+- Instrument scheduler backlog, processing time, event counts, and overdue-event age.
+
+Adaptive scheduling and batching must not change causal results.
+
+4. PERSISTENT GOALS AND PLANS
+
+People must not need to invent a new goal from scratch every update. Give inhabitants persistent goals and plans that survive simulation ticks, save/load, and changes in simulation detail.
+
+Examples include finding food, finding or improving shelter, building a home, expanding a family home, caring for children or relatives, finding a partner, gathering materials, farming, raising animals, cooking, preserving food, crafting tools, learning, teaching, exploring, trading, establishing roads, experimenting, inventing, preparing journeys, and responding to danger or environmental change.
+
+Plans should include:
+- Goal and motivation.
+- Required knowledge, skills, materials, tools, and time.
+- Steps and dependencies.
+- Current progress.
+- Assigned people or household participants when appropriate.
+- Conditions that invalidate, pause, or change the plan.
+- Expected and actual outcomes.
+
+People should reconsider plans when circumstances meaningfully change, not randomly every frame. They must adapt when a plan becomes impossible, dangerous, or no longer useful.
+
+5. HIERARCHICAL GEOGRAPHIC SPATIAL PARTITIONING
+
+Implement or improve hierarchical spatial partitioning:
+- Planetary level: continents, oceans, major geographic regions, climate zones, and broad travel networks.
+- Regional level: biomes, watersheds, resource zones, settlements, and surrounding territories.
+- Local level: settlement districts, buildings, households, work sites, paths, and individual destinations.
+
+Requirements:
+- Efficient spatial queries for nearby people, animals, resources, structures, and points of interest.
+- Avoid checking every entity against every other entity.
+- Support movement and migration between partitions without losing identity or state.
+- Support local and long-distance navigation.
+- Keep spatial indexes synchronized with world changes.
+- Choose data structures based on the actual codebase and measured workload.
+
+6. DATA-ORIENTED / ECS-STYLE PROCESSING
+
+Evaluate the current architecture. Where it improves measured performance, use data-oriented design or ECS-style organization.
+
+Potential groupings:
+- Identity and family.
+- Needs and health.
+- Location and movement.
+- Goals and work.
+- Skills and knowledge.
+- Relationships and social behavior.
+- Inventory, equipment, and ownership.
+- Farming, animals, and production.
+- Construction and buildings.
+- Events and Chronicle records.
+
+Batch compatible operations across many entities. Minimize unnecessary allocations, garbage collection, expensive repeated lookups, and duplicated calculations. Cache stable results where safe. Keep data ownership and update order clear. Avoid introducing an elaborate ECS framework unless the architecture and benchmarks justify it. Preserve debuggability and save compatibility.
+
+7. SMART NAVIGATION AND SOCIAL SIMULATION
+
+Improve navigation and social systems using:
+- Hierarchical pathfinding: regional route, settlement route, building/local route, final destination.
+- Spatial indexes and efficient nearby-entity queries.
+- Reusable route and path caches with correct invalidation.
+- Shared travel corridors and roads where appropriate.
+- Efficient collision avoidance and local movement.
+- Reduced path recalculation when destinations and obstacles have not changed.
+- Movement detail appropriate to the simulation tier.
+- Social interaction selection based on proximity, relationships, shared activity, and relevance.
+- Prioritization of meaningful interactions over indiscriminate all-to-all checks.
+
+People must not get permanently stuck, oscillate between destinations, or repeatedly abandon valid plans because of navigation failures. Add stuck detection, recovery behavior, route replanning, and useful diagnostic logging. Test crowded settlements and narrow spaces.
+
+8. SEPARATE SIMULATION FROM RENDERING
+
+Rendering must never be the source of truth for whether a person or event exists.
+
+- Simulation state remains active and persistent when entities are off-screen.
+- Render only what is needed for the current camera and visual quality level.
+- Use level of detail, instancing, batching, and culling where appropriate.
+- Avoid creating expensive visual objects for every distant inhabitant.
+- Reuse meshes, materials, and animation resources where possible.
+- Reduce distant animation and visual update frequency without stopping simulation.
+- Keep visual representation synchronized with authoritative simulation state.
+- Support camera movement and zoom without changing simulation outcomes.
+
+The player should be able to travel to a distant settlement and find the people and history that developed there while it was not visible.
+
+9. POPULATION SCALING AND STRESS-TEST LADDER
+
+Do not simply raise a hardcoded population cap and declare success. Build repeatable stress tests:
+
+Stage 1: 100 people — verify complete individual simulation, families, households, work, food, shelter, reproduction, and relationships.
+
+Stage 2: 500 people — verify growing settlements and multiple households; measure navigation, social processing, and scheduler costs.
+
+Stage 3: 1,000 people — verify multiple large settlements, regional processing, and camera-independent outcomes.
+
+Stage 4: 5,000 people — verify a functioning regional civilization; test trade, migration, production, construction, and family growth.
+
+Stage 5: 10,000 people — verify multi-region behavior, save/load, event catch-up, memory, and long-running stability.
+
+Stage 6: 25,000 people — major scalability milestone; identify bottlenecks and demonstrate sustained simulation.
+
+Stage 7: 100,000+ people — long-term stretch goal, not a claim of immediate support. Demonstrate feasibility through architecture, profiling, and controlled tests before claiming it works.
+
+For each stage measure:
+- Average and worst-case frame time, frame spikes, and FPS.
+- Desktop and target mobile performance.
+- Simulation processing time per simulated week.
+- Scheduler queue size, overdue-event age, and events processed.
+- AI decision and planning cost.
+- Navigation and spatial-query cost.
+- Memory use and memory growth.
+- Rendering cost and visible entity count.
+- Save/load and catch-up duration.
+- Number of people with valid active goals.
+- Births, deaths, work, learning, trade, and expected world activity.
+- Simulation correctness and consistency across tiers.
+
+Do not claim a population milestone is supported unless it has actually been run and its results recorded.
+
+10. ADAPTIVE POPULATION QUALITY GOVERNOR
+
+Create or improve an adaptive quality governor that responds to actual performance pressure.
+
+It may:
+- Reduce distant animation and rendering work.
+- Batch compatible regional operations.
+- Reduce frequency of noncritical background recalculations.
+- Defer nonurgent visual or analytical work.
+- Spread safe work across frames or simulation ticks.
+- Adjust distant processing budgets.
+- Prioritize nearby interactions and important world events.
+- Use event-driven catch-up to maintain correct progression.
+
+It must never:
+- Silently stop distant populations from living.
+- Stop births or deaths to protect frame rate.
+- Erase memories or relationships.
+- Freeze distant clans indefinitely.
+- Delete people or settlements.
+- Drop simulation time.
+- Change simulation rules based on camera position.
+- Randomly invent outcomes to hide processing delays.
+
+The governor manages when and how efficiently work is processed, not whether people matter.
+
+11. WORLD SYSTEMS MUST CONTINUE TO WORK AT SCALE
+
+Population scaling must not break:
+- Needs, health, survival, and welfare.
+- Families, households, reproduction, births, deaths, and genealogy.
+- Homes, rooms, shelter quality, ownership, construction, and upgrades.
+- Farming, crops, seed saving, harvesting, and food storage.
+- Animals, husbandry, wildlife, and ecosystems.
+- Gathering, fishing, hunting, and resource renewal.
+- Cooking, recipes, food preservation, and household meals.
+- Materials, tools, crafting, workstations, and equipment.
+- Skills, knowledge, experimentation, and invention.
+- Teaching, learning, cultural transmission, and discoveries.
+- Work, occupations, production, and supply chains.
+- Wealth, stockpiles, markets, barter, currency, supply, and demand.
+- Roads, transport, exploration, migration, and trade.
+- Clan identity, leadership, wishes, diplomacy, and conflict.
+- Government, culture, Chronicle, and historical records.
+- Long-term scientific and technological development, including eventual space exploration.
+
+Do not create fake aggregate success. If a distant household produces food, the resource must enter the correct inventory or stockpile and be available for consumption or trade. If a person learns something, the knowledge must exist in their persistent record and follow the project's knowledge-transfer rules.
+
+12. WISH COUNCIL AND PLAYER ROLE
+
+Preserve the agreed player role: observer and limited benefactor, not direct commander.
+
+The player observes the world and can grant, decline, or ignore requests. Do not introduce direct control over individual jobs, building placement, terrain editing, inventories, or armies unless the project design explicitly changes later.
+
+Maintain the agreed weekly wish system:
+- Six founding clans.
+- Three wishes per clan per completed simulation week.
+- Exactly 18 generated wishes per completed week when all six clans are active and eligible.
+- Wishes grounded in real clan needs, knowledge, resources, personality, environment, current events, and goals.
+- Accepting grants an opportunity or intervention; it does not guarantee success.
+- Declining is an explicit rejection.
+- Ignoring leaves the wish unanswered.
+- Unanswered wishes persist.
+- Never auto-decide for the player.
+- Preserve wish history, decisions, queue state, timestamps, and outcomes through save/load.
+- Prevent duplicate wish generation or execution during catch-up.
+
+Simulation continues while the player reviews wishes unless explicitly paused. If bulk Accept/Decline controls exist, verify their behavior, labels, confirmation, persistence, and individual outcomes.
+
+13. SIMULATION CLOCK AND TIME INTEGRITY
+
+Preserve the agreed simulation clock:
+- 1×: one simulated week takes five real minutes.
+- 2×: two minutes thirty seconds per simulated week.
+- 3×: one minute forty seconds per simulated week.
+- 4×: one minute fifteen seconds per simulated week.
+- 5×: one real minute per simulated week.
+- Player controls Pause and 1× through 5×.
+
+All tiers use the same authoritative clock. Do not lose elapsed time because a frame stalls or the app is backgrounded. Do not process the same interval twice. Use bounded work per frame without discarding remaining work. Persist necessary clock and scheduler state. Make catch-up deterministic and testable. Avoid huge single-frame catch-up spikes by processing overdue work in safe batches. Generate wishes once per completed simulation week, not once per render or reload.
+
+14. SAVE, LOAD, MIGRATION, AND DATA INTEGRITY
+
+Inspect current save schemas and migration logic before changing data structures.
+
+- Add versioned migrations for new fields or records.
+- Preserve existing people, families, relationships, inventories, buildings, knowledge, wishes, events, and Chronicle history.
+- Persist goals, plans, scheduler events, simulation timestamps, and tier-independent identity data.
+- Do not serialize temporary rendering objects as authoritative world state.
+- Ensure loading does not duplicate people, births, events, wishes, inventory, or production.
+- Report migration failures clearly and do not silently destroy old saves.
+- Add backup or recovery behavior where appropriate.
+- Test fresh games and supported legacy saves.
+
+15. PERFORMANCE TARGETS AND DEVICE REALITY
+
+The project must remain usable on desktop and low-end Android hardware. The user's mobile testing environment includes a Moto G Play (2024), so treat low-end Android performance as a real design constraint. Do not assume exact hardware memory or benchmark results without measuring them.
+
+- Profile actual target devices when possible.
+- Use adaptive rendering and simulation budgets.
+- Avoid excessive memory growth and unnecessary high-frequency garbage collection.
+- Prevent long main-thread stalls.
+- Keep touch controls and camera responsiveness usable.
+- Do not use desktop-only performance assumptions.
+- Provide clear settings or automatic quality behavior where appropriate.
+- Ensure quality adaptation does not alter the simulation's underlying rules.
+
+16. TESTING AND VERIFICATION
+
+Before implementation:
+1. Inspect repository structure and current branch.
+2. Read the scheduler, simulation loop, entity model, AI/goal systems, navigation, rendering, save/load, and population limits.
+3. Identify existing implementations that already satisfy this prompt.
+4. Identify bottlenecks using profiling or reproducible measurements, not guesses.
+5. Produce a concise implementation plan and list risky changes.
+
+During implementation:
+- Make focused changes that fit the current architecture.
+- Preserve existing working features.
+- Add tests alongside each major change.
+- Avoid replacing working systems without demonstrating why replacement is needed.
+- Keep types, interfaces, and migrations consistent.
+- Add diagnostics for performance and simulation correctness.
+
+Required tests:
+
+A. Identity persistence
+Move a person between all three tiers. Confirm identity, family, personality, memories, skills, goals, inventory, and relationships remain intact.
+
+B. Camera independence
+Run equivalent simulations with different camera positions. Compare important outcomes and confirm camera position does not determine whether people live or progress.
+
+C. Scheduler correctness
+Save and load with pending events. Confirm no duplicate or missing execution. Test overdue events, long pauses, and catch-up. Confirm no elapsed time is silently discarded.
+
+D. Persistent goals
+Confirm goals survive save/load and tier changes. Confirm plans adapt to changed circumstances. Confirm people do not repeatedly reset or abandon valid goals without cause.
+
+E. Population stress tests
+Run the 100, 500, 1,000, 5,000, 10,000, and 25,000 population stages where feasible. Record actual results and identify unsupported stages. Do not claim 100,000 support without a real test.
+
+F. Navigation
+Test crowded settlements, narrow passages, long journeys, changing obstacles, and destination changes. Confirm stuck detection and recovery.
+
+G. Simulation-system integration
+Verify production, consumption, farming, births, deaths, learning, trade, construction, and other systems remain causally correct at all tiers.
+
+H. Save/load and migration
+Test fresh games, current saves, and supported legacy saves. Confirm no duplication, loss, or corruption.
+
+I. Mobile performance
+Measure frame time, memory, responsiveness, and simulation backlog on a low-end Android device when available. If physical-device testing is unavailable, state that clearly and provide the closest reproducible profiling evidence.
+
+17. USER INTERFACE AND DIAGNOSTICS
+
+Add or improve an optional performance and simulation diagnostics panel.
+
+Display useful live or sampled information:
+- Current population and population by clan/settlement.
+- Visible people versus total simulated people.
+- Current simulation-tier counts.
+- Current simulation speed and simulated date.
+- Scheduler queue size and overdue events.
+- Events processed per second or tick.
+- Simulation processing time.
+- Frame time and FPS.
+- Memory estimate when available.
+- Active goals and plans.
+- People currently stuck or awaiting navigation recovery.
+- Current adaptive quality state and the reason for any adjustment.
+
+Do not present estimates as exact measurements. Label sampled, estimated, or unavailable values accurately. Provide diagnostics that help identify which subsystem is responsible for performance problems.
+
+18. IMPLEMENTATION PRIORITY
+
+Use this order unless repository inspection reveals a critical dependency.
+
+PHASE A — AUDIT AND BASELINE
+- Map current architecture.
+- Find hard population limits.
+- Identify per-frame loops and expensive all-to-all operations.
+- Profile current performance.
+- Verify scheduler and time integrity.
+- Document existing systems that can be retained.
+
+PHASE B — IDENTITY AND SIMULATION CORRECTNESS
+- Ensure persistent individual records.
+- Ensure tier-independent identity and family state.
+- Ensure goals and plans persist.
+- Ensure camera-independent outcomes.
+
+PHASE C — SCHEDULER AND TIME
+- Improve event-driven processing.
+- Prevent duplicate or dropped events.
+- Improve safe catch-up and backlog handling.
+- Add scheduler tests and instrumentation.
+
+PHASE D — SPATIAL AND DATA-ORIENTED PERFORMANCE
+- Improve hierarchical spatial partitioning.
+- Optimize navigation and nearby-entity queries.
+- Batch compatible operations.
+- Reduce allocations and redundant calculations.
+
+PHASE E — THREE SIMULATION TIERS
+- Implement or refine nearby, regional, and distant processing.
+- Validate equivalent causal outcomes across tiers.
+- Ensure distant populations remain active and individual.
+
+PHASE F — RENDERING AND QUALITY GOVERNOR
+- Separate rendering from simulation.
+- Add culling, LOD, instancing, and adaptive visual detail.
+- Add a quality governor that preserves simulation outcomes.
+
+PHASE G — POPULATION VALIDATION
+- Run the stress-test ladder.
+- Fix bottlenecks based on evidence.
+- Add diagnostics and document measured limits.
+- Do not claim untested capacity.
+
+19. ENGINEERING RULES
+
+- Work within the existing MICROVERSE MK2 project.
+- Do not rebuild the project from scratch.
+- Do not remove existing systems just to simplify the task.
+- Do not replace real simulation with decorative UI or fake counters.
+- Do not introduce arbitrary population caps as the primary performance solution.
+- Do not silently drop simulation time or events.
+- Do not sacrifice individual identity for scale.
+- Do not let camera visibility determine world outcomes.
+- Do not hardcode success into tests or bypass knowledge/resource requirements.
+- Do not claim tests passed unless they were actually run and passed.
+- Do not claim device performance without measurements.
+- Do not push, commit, merge, or publish changes unless explicitly authorized by the user.
+- If a change is too large to safely complete in one pass, implement a coherent stage and report what remains.
+- Prefer small, testable, reversible changes over a risky all-at-once rewrite.
+
+20. REQUIRED FINAL REPORT
+
+After implementation, provide a factual report with:
+1. Executive summary.
+2. Repository branch and commit details, if available.
+3. Files created, modified, or removed.
+4. Existing architecture discovered.
+5. Population limits found and what controls them.
+6. Scheduler and time-integrity changes.
+7. Three-tier simulation implementation status.
+8. Persistent identity and goal implementation status.
+9. Spatial partitioning and navigation improvements.
+10. Rendering and adaptive quality changes.
+11. Save/load and migration changes.
+12. Tests actually run, with exact pass/fail results.
+13. Population stress-test results, including population, device, duration, frame time, memory, and simulation throughput where measured.
+14. Known bugs, bottlenecks, limitations, and incomplete work.
+15. Recommended next implementation phase.
+
+Clearly distinguish implemented and verified, implemented but not fully tested, partially implemented, planned but not implemented, and blocked by missing data or hardware. Do not describe a design intention as a completed feature.
+
+FINAL SUCCESS CRITERION
+
+MICROVERSE MK2 should grow from its 12 original founders into a large, persistent, autonomous civilization while preserving individual people and the systems that make their lives meaningful.
+
+The player should be able to watch one family closely, zoom out to a settlement, travel to another continent, and later return to discover that the world continued to evolve—with births, deaths, homes, farms, inventions, relationships, trade, conflicts, and history unfolding beyond the camera.
+
+The simulation should scale by becoming smarter and more efficient about how it computes the world, not by making the world less alive.

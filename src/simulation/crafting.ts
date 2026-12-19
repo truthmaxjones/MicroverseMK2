@@ -615,23 +615,46 @@ export class CraftingAndToolsSystem {
     const { dtDays, dayCount, tick, clans, households, stockpiles, inhabitants, knowledge, history } = params;
     if (dtDays <= 0) return;
 
-    // Release tools held by deceased inhabitants
-    const aliveIds = new Set(inhabitants.filter((a) => a.alive).map((a) => a.id));
-    for (const t of this.tools) {
+    // Single-pass O(N) grouping of living adults and clan references (avoids clans × N scans)
+    const aliveIds = new Set<string>();
+    const adultsByClan = new Map<string, Inhabitant[]>();
+    for (let i = 0; i < inhabitants.length; i++) {
+      const a = inhabitants[i];
+      if (!a.alive) continue;
+      aliveIds.add(a.id);
+      if (a.clanId && (a.lifeStage === 'adult' || a.lifeStage === 'adolescent')) {
+        let bucket = adultsByClan.get(a.clanId);
+        if (!bucket) {
+          bucket = [];
+          adultsByClan.set(a.clanId, bucket);
+        }
+        bucket.push(a);
+      }
+    }
+    for (let i = 0; i < this.tools.length; i++) {
+      const t = this.tools[i];
       if (t.ownerAgentId && !aliveIds.has(t.ownerAgentId)) {
         t.ownerAgentId = null;
       }
     }
+    const stockpileByClan = new Map<string, Stockpile>();
+    for (let i = 0; i < stockpiles.length; i++) {
+      const sp = stockpiles[i];
+      if (sp.clanId && !stockpileByClan.has(sp.clanId)) stockpileByClan.set(sp.clanId, sp);
+    }
+    const firstHouseholdByClan = new Map<string, Household>();
+    for (let i = 0; i < households.length; i++) {
+      const h = households[i];
+      if (h.clanId && !firstHouseholdByClan.has(h.clanId)) firstHouseholdByClan.set(h.clanId, h);
+    }
 
     for (const clan of clans) {
-      const sp = stockpiles.find((s) => s.clanId === clan.id);
+      const sp = stockpileByClan.get(clan.id);
       if (!sp) continue;
-      const adults = inhabitants.filter(
-        (a) => a.alive && a.clanId === clan.id && (a.lifeStage === 'adult' || a.lifeStage === 'adolescent')
-      );
-      if (adults.length === 0) continue;
+      const adults = adultsByClan.get(clan.id);
+      if (!adults || adults.length === 0) continue;
       const crafter = adults[Math.floor(this.rand() * adults.length)];
-      const hh = households.find((h) => h.clanId === clan.id) ?? null;
+      const hh = firstHouseholdByClan.get(clan.id) ?? null;
 
       // 1. Intermediate production chains (strictly conserved input -> output)
       // 1a. Plant Fiber harvesting from leaves/wild plants when fiber_cordage is known

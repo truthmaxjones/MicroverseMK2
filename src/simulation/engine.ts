@@ -12,8 +12,10 @@ import {
   Inhabitant,
   createSixClanFounders,
   hydrateInhabitantOp2,
+  syncPersistentPlan,
   updateInhabitantPhysiology,
 } from './inhabitants';
+import { stepDistantAgentCausal } from './distantCausalSim';
 import {
   ShelterBlueprint,
   Stockpile,
@@ -131,6 +133,8 @@ export interface DiagnosticsSnapshot {
   activePhysicsObjects: number;
   livingInhabitants: number;
   totalInhabitants: number;
+  activePersistentPlans: number;
+  stuckOrRecoveringPeople: number;
   aiDecisionsTotal: number;
   aiDecisionsPerMin: number;
   stockpileResources: {
@@ -695,6 +699,16 @@ export class SimulationEngine {
       );
     }
 
+    // Begin tick for scheduler throughput counters & drain due persistent domain events
+    this.scheduler.beginTick();
+    const dueDomainEvents = this.scheduler.drainDueDomainEvents(this.tick, 64);
+    for (let i = 0; i < dueDomainEvents.length; i++) {
+      const ev = dueDomainEvents[i];
+      if (ev.ownerId) {
+        this.scheduler.triggerEvent(ev.ownerId, this.tick, ev.type, ev.priority);
+      }
+    }
+
     // Step cellular water simulation every 2 ticks
     if (this.tick % 2 === 0) {
       const tW0 = performance.now();
@@ -710,37 +724,90 @@ export class SimulationEngine {
     });
     this.perf.recordTiming('physicsMs', performance.now() - tP0);
 
-    // Rebuild hierarchical spatial index & sync revision-aware shared simulation cache
-    this.spatialIndex.rebuild(this.inhabitants, this.world.dynamicObjects, this.housing.properties);
+    // Sync revision-aware shared simulation cache
     this.cache.syncRevisions(this.world.terrainEditRevision, this.tick);
 
+    // Count living population & update Adaptive Population Quality Governor
+    const prevTimings = this.perf.getTimingsSnapshot();
+    const prevTickMs =
+      prevTimings.aiNavigationMs + prevTimings.physicsMs + prevTimings.waterSimMs;
+    const cachedLiving = this.spatialIndex.getLivingAgents();
+    const estLiving =
+      cachedLiving.length > 0 && this.spatialIndex.getLastRebuildTick() >= 0
+        ? cachedLiving.length
+        : this.inhabitants.length;
+    const governor = this.perf.updatePopulationGovernor(estLiving, prevTickMs);
+
+    // Rebuild hierarchical spatial index on governor cadence or immediately if population length changed
+    if (
+      this.spatialIndex.getLastRebuildTick() < 0 ||
+      this.spatialIndex.getAgentMap().size !== this.inhabitants.length ||
+      this.tick - this.spatialIndex.getLastRebuildTick() >= governor.spatialRebuildIntervalTicks
+    ) {
+      this.spatialIndex.rebuild(
+        this.inhabitants,
+        this.world.dynamicObjects,
+        this.housing.properties,
+        this.tick
+      );
+    }
+
     // Step living inhabitants using camera-independent 3-tier causal detail stepping:
-    //  - Tier 1 (nearby): full 20Hz micro-step
-    //  - Tier 2 (regional): 2..3-tick batched causal step with scaled dt
-    //  - Tier 3 (distant): 3..5-tick batched causal step with scaled dt (NEVER freezes life!)
+    //  - Tier A (nearby): full 20Hz micro-step (bounded to governor.effectiveNearbyCap + observedAgentId)
+    //  - Tier B (regional): batched causal step with exact scaled dt
+    //  - Tier C (distant): O(1) event-driven causal stepper with exact scaled dt (NEVER freezes life!)
     const tAi0 = performance.now();
     const simPolicy = this.perf.getSimulationPolicy();
     const aiCtx = this.makeAIContext();
+    const stockpilesByClan = new Map<string, Stockpile>();
+    for (let i = 0; i < this.stockpiles.length; i++) {
+      const sp = this.stockpiles[i];
+      if (sp.clanId) stockpilesByClan.set(sp.clanId, sp);
+    }
+    const distantCtx = {
+      world: this.world,
+      stockpilesByClan,
+      defaultStockpile: this.stockpiles[0] ?? null,
+      society: this.society,
+      housing: this.housing,
+      cache: this.cache,
+      scheduler: this.scheduler,
+      tick: this.tick,
+      dayCount: this.dayCount,
+      season: this.getSeason(),
+    };
+
     let nearbyCount = 0;
     let regionalCount = 0;
     let distantCount = 0;
+    const activeList =
+      this.spatialIndex.getLivingAgents().length > 0
+        ? this.spatialIndex.getLivingAgents()
+        : this.inhabitants;
 
-    for (let idx = 0; idx < this.inhabitants.length; idx++) {
-      const agent = this.inhabitants[idx];
+    for (let idx = 0; idx < activeList.length; idx++) {
+      const agent = activeList[idx];
       if (!agent.alive) {
         this.world.releaseAllReservationsForAgent(agent.id);
         this.scheduler.removeAgent(agent.id);
         continue;
       }
       const prevTier = agent.simTier;
-      const tier = classifySimulationTier(
+      const isObserved = agent.id === this.observedAgentId;
+      let tier = classifySimulationTier(
         agent.x,
         agent.z,
         this.cameraFocus.x,
         this.cameraFocus.z,
         simPolicy,
-        agent.id === this.observedAgentId
+        isObserved
       );
+      if (tier === 'nearby' && !isObserved && nearbyCount >= governor.effectiveNearbyCap) {
+        tier = 'regional';
+      }
+      if (tier === 'regional' && !isObserved && regionalCount >= governor.effectiveRegionalCap) {
+        tier = 'distant';
+      }
       if (prevTier && prevTier !== tier) {
         this.simTierCounts.transitionsTotal++;
       }
@@ -749,12 +816,19 @@ export class SimulationEngine {
       else if (tier === 'regional') regionalCount++;
       else distantCount++;
 
-      const sched = getTierStepSchedule(tier, this.tick, idx, simPolicy);
+      const sched = getTierStepSchedule(tier, this.tick, idx, simPolicy, governor);
       if (!sched.shouldStep) continue;
 
       const effDt = dt * sched.dtMultiplier;
       updateInhabitantPhysiology(agent, effDt);
-      stepInhabitantSimulation(agent, aiCtx, effDt);
+      if (!agent.alive) continue;
+
+      if (tier === 'distant' && governor.distantCausalFastPath) {
+        stepDistantAgentCausal(agent, distantCtx, effDt);
+      } else {
+        stepInhabitantSimulation(agent, aiCtx, effDt);
+        syncPersistentPlan(agent, this.dayCount, this.tick);
+      }
     }
     this.simTierCounts.nearby = nearbyCount;
     this.simTierCounts.regional = regionalCount;
@@ -792,6 +866,15 @@ export class SimulationEngine {
     // Compute dynamic carrying capacity from actual food, flora, housing, clans & health
     this.lastCarryingCapacity = this.computeCurrentCarryingCapacity();
 
+    // Precompute O(1) household living-member counts for society & housing lookups
+    const hhLivingCount = new Map<string, number>();
+    for (let i = 0; i < this.inhabitants.length; i++) {
+      const a = this.inhabitants[i];
+      if (a.alive && a.householdId) {
+        hhLivingCount.set(a.householdId, (hhLivingCount.get(a.householdId) ?? 0) + 1);
+      }
+    }
+
     // 2. Society: Aging, Growth, Partnerships, Conception, Childbirth, Mortality, Inheritance & Clan Emergence
     this.society.stepSociety({
       inhabitants: this.inhabitants,
@@ -800,13 +883,15 @@ export class SimulationEngine {
       tick: this.tick,
       dtDays,
       history: this.history,
-      getGroundY: (x, z) => this.world.getSafeGroundY(x, z),
+      getGroundY: (x, z) => this.cache.getSafeGroundY(this.world, x, z),
       getHouseholdHousingScore: (hhId) => {
-        const s = this.housing.getHouseholdHousingStatus(hhId, this.inhabitants);
+        const s = this.housing.getHouseholdHousingStatus(hhId, this.inhabitants, hhLivingCount.get(hhId) ?? 0);
         return { hasHome: s.hasHome, spareCapacity: s.spareCapacity };
       },
       getTotalWorldFood: () => this.computeTotalWorldFood(),
       carryingCapacity: this.lastCarryingCapacity.total,
+      spatialIndex: this.spatialIndex,
+      agentById: this.spatialIndex.getAgentMap(),
       onDeathTransferProperties: (deceased, heirHhId) => {
         this.housing.transferEstateProperties(
           deceased.householdId,
@@ -908,14 +993,21 @@ export class SimulationEngine {
     });
 
     // 9. Synchronize spatial index & scheduler with any macro births/deaths/constructions
-    this.spatialIndex.rebuild(this.inhabitants, this.world.dynamicObjects, this.housing.properties);
-    for (const a of this.inhabitants) {
+    this.spatialIndex.rebuild(
+      this.inhabitants,
+      this.world.dynamicObjects,
+      this.housing.properties,
+      this.tick
+    );
+    for (let i = 0; i < this.inhabitants.length; i++) {
+      const a = this.inhabitants[i];
       if (a.alive) {
         this.scheduler.scheduleAgent(a.id, Math.max(this.tick, a.nextDecisionTick), 1, 'scheduled_eval');
       } else {
         this.scheduler.removeAgent(a.id);
       }
     }
+    this.scheduler.refreshOverdueMetrics(this.tick);
 
     // 10. Predictive Workload Forecaster for Adaptive Performance Director
     const timings = this.perf.getTimingsSnapshot();
@@ -1375,18 +1467,35 @@ export class SimulationEngine {
   // --- Civilization Atlas Reconciled Data Snapshot ---
 
   public getCivilizationAtlasData() {
-    const living = this.inhabitants.filter((a) => a.alive);
-    const deceased = this.inhabitants.filter((a) => !a.alive);
-    const activeHouseholds = this.society.households.filter((hh) =>
-      hh.memberIds.some((id) => this.inhabitants.find((a) => a.id === id)?.alive)
+    const living: Inhabitant[] = [];
+    const deceased: Inhabitant[] = [];
+    const agentById = new Map<string, Inhabitant>();
+    const livingByHousehold = new Map<string, Inhabitant[]>();
+    for (let i = 0; i < this.inhabitants.length; i++) {
+      const a = this.inhabitants[i];
+      agentById.set(a.id, a);
+      if (a.alive) {
+        living.push(a);
+        if (a.householdId) {
+          let list = livingByHousehold.get(a.householdId);
+          if (!list) {
+            list = [];
+            livingByHousehold.set(a.householdId, list);
+          }
+          list.push(a);
+        }
+      } else {
+        deceased.push(a);
+      }
+    }
+    const activeHouseholds = this.society.households.filter(
+      (hh) => (livingByHousehold.get(hh.id)?.length ?? 0) > 0
     );
 
     const householdWealth = activeHouseholds.map((hh) => {
       const w = this.economy.computeHouseholdNetWorth(hh, this.inhabitants, this.housing);
-      const members = hh.memberIds
-        .map((id) => this.inhabitants.find((a) => a.id === id && a.alive))
-        .filter((a): a is Inhabitant => Boolean(a));
-      const housingStatus = this.housing.getHouseholdHousingStatus(hh.id, this.inhabitants);
+      const members = livingByHousehold.get(hh.id) ?? [];
+      const housingStatus = this.housing.getHouseholdHousingStatus(hh.id, this.inhabitants, members.length);
       return {
         household: hh,
         members,
@@ -1898,8 +2007,16 @@ export class SimulationEngine {
       modifiedChunks: this.world.persistentMods.size,
       activeWaterCells: this.world.activeWater.size,
       activePhysicsObjects: this.world.dynamicObjects.length,
-      livingInhabitants: this.inhabitants.filter((a) => a.alive).length,
+      livingInhabitants: this.inhabitants.reduce((cnt, a) => cnt + (a.alive ? 1 : 0), 0),
       totalInhabitants: this.inhabitants.length,
+      activePersistentPlans: this.inhabitants.reduce(
+        (cnt, a) => cnt + (a.alive && a.activePlan && a.activePlan.status === 'active' ? 1 : 0),
+        0
+      ),
+      stuckOrRecoveringPeople: this.inhabitants.reduce(
+        (cnt, a) => cnt + (a.alive && (a.stuckTimerSec > 2.5 || a.activityStatus === 'blocked') ? 1 : 0),
+        0
+      ),
       aiDecisionsTotal: this.aiDecisionsTotal,
       aiDecisionsPerMin: recentDecisions,
       stockpileResources: {
@@ -1928,7 +2045,7 @@ export class SimulationEngine {
       subsystemTimings: this.perf.getTimingsSnapshot(),
       backlog: this.perf.getBacklogSnapshot(),
       navRecovery: this.perf.getNavRecoverySnapshot(),
-      scheduler: this.scheduler.getTelemetry(),
+      scheduler: this.scheduler.getTelemetry(this.tick),
       spatialIndex: this.spatialIndex.getTelemetry(),
       cache: this.cache.getTelemetry(),
       simTiers: { ...this.simTierCounts },
@@ -2427,11 +2544,11 @@ export class SimulationEngine {
       detail: `Wild fauna=${faunaSummary.totalWild}, livestock=${faunaSummary.totalLivestock}, hearths=${this.fire.hearths.length}`,
     });
 
-    // 27. Save Schema v7 & Wish Council Readiness
+    // 27. Save Schema v8 & Wish Council Readiness
     const wishSummary = this.wishes.getSummary();
     results.push({
-      name: 'Save Schema v7 & Six-Clan Weekly Wish Council Ready',
-      passed: SAVE_SCHEMA_VERSION === 7 && this.society.clans.length === 6,
+      name: 'Save Schema v8 & Six-Clan Weekly Wish Council Ready',
+      passed: SAVE_SCHEMA_VERSION === 8 && this.society.clans.length === 6,
       detail: `Schema v${SAVE_SCHEMA_VERSION}, ${this.society.clans.length} clans, ${wishSummary.totalCouncils} weekly council(s) logged`,
     });
 

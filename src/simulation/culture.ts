@@ -68,21 +68,44 @@ export class CultureSystem {
   }): void {
     const { dayCount, clans, inhabitants, housing, knowledge, fire, fauna, agriculture, crafting } = params;
 
+    const membersByClan = new Map<string, Inhabitant[]>();
+    for (let i = 0; i < inhabitants.length; i++) {
+      const a = inhabitants[i];
+      if (!a.alive || !a.clanId) continue;
+      let bucket = membersByClan.get(a.clanId);
+      if (!bucket) {
+        bucket = [];
+        membersByClan.set(a.clanId, bucket);
+      }
+      bucket.push(a);
+    }
+
     for (const clan of clans) {
-      const members = inhabitants.filter((a) => a.alive && a.clanId === clan.id);
+      const members = membersByClan.get(clan.id) ?? [];
       const count = Math.max(1, members.length);
 
+      let sumCur = 0;
+      let sumInv = 0;
+      let sumDil = 0;
+      let sumSoc = 0;
+      let sumCau = 0;
+      let sumGen = 0;
+      for (let i = 0; i < members.length; i++) {
+        const p = members[i].personality;
+        sumCur += p.curiosity;
+        sumInv += p.inventiveness ?? p.curiosity;
+        sumDil += p.diligence;
+        sumSoc += p.sociability;
+        sumCau += p.caution;
+        sumGen += p.generosity ?? p.sociability * 0.9;
+      }
       const avg = {
-        curiosity: Number((members.reduce((s, m) => s + m.personality.curiosity, 0) / count).toFixed(2)),
-        inventiveness: Number(
-          (members.reduce((s, m) => s + (m.personality.inventiveness ?? m.personality.curiosity), 0) / count).toFixed(2)
-        ),
-        diligence: Number((members.reduce((s, m) => s + m.personality.diligence, 0) / count).toFixed(2)),
-        sociability: Number((members.reduce((s, m) => s + m.personality.sociability, 0) / count).toFixed(2)),
-        caution: Number((members.reduce((s, m) => s + m.personality.caution, 0) / count).toFixed(2)),
-        generosity: Number(
-          (members.reduce((s, m) => s + (m.personality.generosity ?? m.personality.sociability * 0.9), 0) / count).toFixed(2)
-        ),
+        curiosity: Number((sumCur / count).toFixed(2)),
+        inventiveness: Number((sumInv / count).toFixed(2)),
+        diligence: Number((sumDil / count).toFixed(2)),
+        sociability: Number((sumSoc / count).toFixed(2)),
+        caution: Number((sumCau / count).toFixed(2)),
+        generosity: Number((sumGen / count).toFixed(2)),
       };
 
       const clanPlots = agriculture.plots.filter((p) => p.clanId === clan.id);
@@ -93,8 +116,9 @@ export class CultureSystem {
       const clanRecipes = fire.discoveredRecipes
         ? fire.discoveredRecipes.filter((r) => r.clanId === clan.id)
         : [];
+      const hhSet = new Set(clan.householdIds);
       const clanHomes = housing.properties.filter(
-        (p) => p.completed && p.type !== 'market_stall' && Boolean(p.ownerHouseholdId && clan.householdIds.includes(p.ownerHouseholdId))
+        (p) => p.completed && p.type !== 'market_stall' && Boolean(p.ownerHouseholdId && hhSet.has(p.ownerHouseholdId))
       );
 
       // Derive dominant values causally from personality + actual practices

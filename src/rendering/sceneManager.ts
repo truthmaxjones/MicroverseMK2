@@ -40,6 +40,11 @@ export interface RenderTelemetrySnapshot {
   lastChunkMeshMs: number;
   visibleChunks: number;
   culledChunks: number;
+  visibleArticulatedPeople: number;
+  visibleInstancedPeople: number;
+  visibleTotalPeople: number;
+  totalSimulatedPeople: number;
+  culledPeople: number;
   heapUsedMb: number | null;
   activeQualityTier: ConcreteQualityTier;
   requestedQualityPreset: QualityPresetId;
@@ -145,6 +150,14 @@ export class MicroverseSceneManager {
   private chunkSolidList: THREE.Mesh[] = [];
   private inhabitantRigs: Map<string, InhabitantMeshRig> = new Map();
   private hitProxyList: THREE.Object3D[] = [];
+  // Mid-range GPU-instanced humanoid LOD (decouples rendering cost from total simulated population)
+  private inhabitantBodyInstanced: THREE.InstancedMesh;
+  private inhabitantHeadInstanced: THREE.InstancedMesh;
+  private instancedAgentIds: string[] = [];
+  private visibleArticulatedPeople = 0;
+  private visibleInstancedPeople = 0;
+  private totalSimulatedPeople = 0;
+  private culledPeople = 0;
 
   // Dynamic rigid-body pooled instanced mesh
   private dynamicBoxGeo: THREE.BoxGeometry;
@@ -381,6 +394,19 @@ export class MicroverseSceneManager {
       this.localStageGroup.add(pivot);
       this.fellingTreePool.push({ pivot, trunk, crown });
     }
+
+    // Pooled InstancedMeshes for mid-range humanoid LOD (up to 2,048 visible mid-range people in 2 draw calls)
+    this.inhabitantBodyInstanced = new THREE.InstancedMesh(this.dynamicBoxGeo, this.dynamicMat, 2048);
+    this.inhabitantBodyInstanced.count = 0;
+    this.inhabitantBodyInstanced.frustumCulled = false;
+    this.inhabitantBodyInstanced.castShadow = false;
+    this.localStageGroup.add(this.inhabitantBodyInstanced);
+
+    this.inhabitantHeadInstanced = new THREE.InstancedMesh(this.dynamicBoxGeo, this.dynamicMat, 2048);
+    this.inhabitantHeadInstanced.count = 0;
+    this.inhabitantHeadInstanced.frustumCulled = false;
+    this.inhabitantHeadInstanced.castShadow = false;
+    this.localStageGroup.add(this.inhabitantHeadInstanced);
 
     // Pooled InstancedMeshes for live animals, swimming fish, farm plots, hearths/fires, workstations, and Wish rain
     this.faunaInstanced = new THREE.InstancedMesh(this.dynamicBoxGeo, this.dynamicMat, 360);
@@ -633,23 +659,17 @@ export class MicroverseSceneManager {
     this.chunkMeshes.clear();
     this.chunkSolidList = [];
 
-    // Rebuild inhabitant rigs
+    // Clear inhabitant rigs & instanced LOD cleanly; syncInhabitantRigs populates only camera-visible nearby/mid-range people
     for (const rig of this.inhabitantRigs.values()) {
       this.localStageGroup.remove(rig.root);
       rig.dispose();
     }
     this.inhabitantRigs.clear();
     this.hitProxyList = [];
-
-    const enableShadows = !this.isSoftwareGl && this.engine.settings.shadowsEnabled;
-    for (const agent of this.engine.inhabitants) {
-      const rig = createInhabitantRig(agent, enableShadows);
-      rig.root.position.set(agent.x, agent.y, agent.z);
-      rig.bodyGroup.rotation.y = agent.yaw;
-      this.localStageGroup.add(rig.root);
-      this.inhabitantRigs.set(agent.id, rig);
-      this.hitProxyList.push(rig.hitProxy);
-    }
+    this.inhabitantBodyInstanced.count = 0;
+    this.inhabitantHeadInstanced.count = 0;
+    this.instancedAgentIds.length = 0;
+    this.syncInhabitantRigs(0.016);
 
     // Mark all chunks dirty and mesh only the immediate viewport synchronously; rest stream smoothly per frame
     for (const chunk of this.engine.world.chunks.values()) {
@@ -1194,6 +1214,11 @@ export class MicroverseSceneManager {
       lastChunkMeshMs: Number(this.lastChunkMeshMs.toFixed(1)),
       visibleChunks: this.visibleChunks,
       culledChunks: this.culledChunks,
+      visibleArticulatedPeople: this.visibleArticulatedPeople,
+      visibleInstancedPeople: this.visibleInstancedPeople,
+      visibleTotalPeople: this.visibleArticulatedPeople + this.visibleInstancedPeople,
+      totalSimulatedPeople: this.totalSimulatedPeople,
+      culledPeople: this.culledPeople,
       heapUsedMb,
       activeQualityTier: this.engine.perf.activeTier,
       requestedQualityPreset: this.engine.perf.requestedPreset,
@@ -1499,28 +1524,152 @@ export class MicroverseSceneManager {
 
   private syncInhabitantRigs(dt: number): void {
     const enableShadows = !this.isSoftwareGl && this.engine.settings.shadowsEnabled;
-    let addedNew = false;
+    const tierCfg = this.engine.perf.getActiveConfig();
+    const maxArticulated = tierCfg.maxArticulatedRigs;
+    const maxInstanced = Math.min(2048, tierCfg.maxInstancedPeople);
+    const renderRadius = tierCfg.inhabitantRenderRadiusM;
+    const closeRadius = Math.min(68, renderRadius * 0.5);
+    const closeRadiusSq = closeRadius * closeRadius;
 
-    for (const agent of this.engine.inhabitants) {
+    const focusX = this.controls.target.x;
+    const focusZ = this.controls.target.z;
+
+    const livingTotal = this.engine.spatialIndex.getLivingAgents().length;
+    this.totalSimulatedPeople =
+      livingTotal > 0
+        ? livingTotal
+        : this.engine.inhabitants.reduce((cnt, a) => cnt + (a.alive ? 1 : 0), 0);
+
+    // Query only camera-local & regional candidates from hierarchical spatial index
+    const candidates =
+      livingTotal > 0
+        ? this.engine.spatialIndex.queryCameraVisibleCandidates(
+            focusX,
+            focusZ,
+            renderRadius,
+            maxArticulated + maxInstanced
+          )
+        : this.engine.inhabitants.filter((a) => a.alive);
+
+    // Ensure selected inhabitant is always represented at articulated fidelity if alive
+    const selectedAgent = this.selectedInhabitantId
+      ? this.engine.spatialIndex.getAgentById(this.selectedInhabitantId) ??
+        this.engine.inhabitants.find((a) => a.id === this.selectedInhabitantId)
+      : undefined;
+
+    // Partition candidates into close articulated vs mid-range instanced proxies
+    const closeList: Array<{ agent: typeof candidates[number]; distSq: number }> = [];
+    const midList: typeof candidates = [];
+    const seenIds = new Set<string>();
+
+    if (selectedAgent && selectedAgent.alive) {
+      closeList.push({ agent: selectedAgent, distSq: -1 });
+      seenIds.add(selectedAgent.id);
+    }
+
+    for (let i = 0; i < candidates.length; i++) {
+      const a = candidates[i];
+      if (!a.alive || seenIds.has(a.id)) continue;
+      seenIds.add(a.id);
+      const dx = a.x - focusX;
+      const dz = a.z - focusZ;
+      const distSq = dx * dx + dz * dz;
+      if (distSq <= closeRadiusSq) {
+        closeList.push({ agent: a, distSq });
+      } else {
+        midList.push(a);
+      }
+    }
+
+    if (closeList.length > maxArticulated) {
+      closeList.sort((a, b) => a.distSq - b.distSq);
+      for (let i = maxArticulated; i < closeList.length; i++) {
+        midList.push(closeList[i].agent);
+      }
+      closeList.length = maxArticulated;
+    }
+
+    const activeRigIds = new Set<string>();
+    let rigTopologyChanged = false;
+
+    // 1. Update / allocate close-range articulated rigs
+    for (let i = 0; i < closeList.length; i++) {
+      const agent = closeList[i].agent;
+      activeRigIds.add(agent.id);
       let rig = this.inhabitantRigs.get(agent.id);
-      if (!rig && agent.alive) {
+      if (!rig) {
         rig = createInhabitantRig(agent, enableShadows);
         rig.root.position.set(agent.x, agent.y, agent.z);
         rig.bodyGroup.rotation.y = agent.yaw;
         this.localStageGroup.add(rig.root);
         this.inhabitantRigs.set(agent.id, rig);
-        this.hitProxyList.push(rig.hitProxy);
-        addedNew = true;
+        rigTopologyChanged = true;
       }
-      if (rig) {
-        const equippedTool = this.engine.crafting.getToolById(agent.equippedToolId);
-        updateInhabitantRig(rig, agent, agent.id === this.selectedInhabitantId, dt, equippedTool);
+      const equippedTool = this.engine.crafting.getToolById(agent.equippedToolId);
+      updateInhabitantRig(rig, agent, agent.id === this.selectedInhabitantId, dt, equippedTool);
+    }
+
+    // 2. Dispose articulated rigs for inhabitants that moved out of close range or died
+    for (const [id, rig] of this.inhabitantRigs.entries()) {
+      if (!activeRigIds.has(id)) {
+        this.localStageGroup.remove(rig.root);
+        rig.dispose();
+        this.inhabitantRigs.delete(id);
+        rigTopologyChanged = true;
       }
     }
 
-    if (addedNew) {
+    if (rigTopologyChanged) {
       this.hitProxyList = Array.from(this.inhabitantRigs.values()).map((r) => r.hitProxy);
     }
+
+    // 3. Render mid-range visible inhabitants via 2 GPU InstancedMesh draw calls (body + head)
+    let instIdx = 0;
+    this.instancedAgentIds.length = 0;
+    const cap = Math.min(midList.length, maxInstanced);
+    for (let i = 0; i < cap; i++) {
+      const a = midList[i];
+      const hScale = Math.max(0.4, a.body.heightM / 1.72);
+      const bob = a.currentAction === 'MOVE' ? Math.abs(Math.sin(a.animPhase)) * 0.05 : 0;
+
+      // Body proxy
+      _dummy.position.set(a.x, a.y + 0.62 * hScale + bob, a.z);
+      _dummy.rotation.set(0, a.yaw, 0);
+      _dummy.scale.set(0.46 * hScale, 1.15 * hScale, 0.30 * hScale);
+      _dummy.updateMatrix();
+      this.inhabitantBodyInstanced.setMatrixAt(instIdx, _dummy.matrix);
+      _colorA.set(a.appearance.tunicHex);
+      this.inhabitantBodyInstanced.setColorAt(instIdx, _colorA);
+
+      // Head proxy
+      _dummy.position.set(a.x, a.y + 1.42 * hScale + bob, a.z);
+      _dummy.rotation.set(0, a.yaw, 0);
+      _dummy.scale.set(0.34 * hScale, 0.34 * hScale, 0.34 * hScale);
+      _dummy.updateMatrix();
+      this.inhabitantHeadInstanced.setMatrixAt(instIdx, _dummy.matrix);
+      _colorB.set(a.appearance.skinHex);
+      this.inhabitantHeadInstanced.setColorAt(instIdx, _colorB);
+
+      this.instancedAgentIds.push(a.id);
+      instIdx++;
+    }
+
+    this.inhabitantBodyInstanced.count = instIdx;
+    this.inhabitantHeadInstanced.count = instIdx;
+    if (instIdx > 0) {
+      this.inhabitantBodyInstanced.instanceMatrix.needsUpdate = true;
+      if (this.inhabitantBodyInstanced.instanceColor) {
+        this.inhabitantBodyInstanced.instanceColor.needsUpdate = true;
+      }
+      this.inhabitantHeadInstanced.instanceMatrix.needsUpdate = true;
+      if (this.inhabitantHeadInstanced.instanceColor) {
+        this.inhabitantHeadInstanced.instanceColor.needsUpdate = true;
+      }
+    }
+
+    this.visibleArticulatedPeople = activeRigIds.size;
+    this.visibleInstancedPeople = instIdx;
+    this.culledPeople = Math.max(0, this.totalSimulatedPeople - (activeRigIds.size + instIdx));
   }
 
   private syncWorldEcosystemVisuals(dt: number): void {
@@ -2086,8 +2235,22 @@ export class MicroverseSceneManager {
     if (agentHits.length > 0) {
       const id = agentHits[0].object.userData.inhabitantId as string | undefined;
       if (id) {
-        const living = this.engine.inhabitants.find((a) => a.id === id && a.alive);
-        if (living) return { inhabitantId: id };
+        const living =
+          this.engine.spatialIndex.getAgentById(id) ??
+          this.engine.inhabitants.find((a) => a.id === id);
+        if (living && living.alive) return { inhabitantId: id };
+      }
+    }
+
+    // 1b. Check mid-range GPU-instanced humanoid proxies for seamless selection at any distance
+    if (this.inhabitantBodyInstanced.count > 0) {
+      const instHits = this.raycaster.intersectObject(this.inhabitantBodyInstanced, false);
+      if (instHits.length > 0 && typeof instHits[0].instanceId === 'number') {
+        const id = this.instancedAgentIds[instHits[0].instanceId];
+        if (id) {
+          const living = this.engine.spatialIndex.getAgentById(id);
+          if (living && living.alive) return { inhabitantId: id };
+        }
       }
     }
 

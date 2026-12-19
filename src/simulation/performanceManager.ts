@@ -9,9 +9,11 @@
  */
 
 import {
+  type PopulationGovernorState,
   type SimulationQualityMode,
   type SimulationTierPolicy,
   SIMULATION_TIER_POLICIES,
+  computePopulationGovernorState,
 } from './simulationTiers';
 
 export type QualityPresetId = 'auto' | 'low' | 'medium' | 'high' | 'ultra';
@@ -33,6 +35,12 @@ export interface QualityTierConfig {
   cubeSphereBuildsPerFrame: number;
   lodSplitRatio: number;
   simFrameBudgetMs: number;
+  /** Maximum close-range articulated 3D humanoid rigs (strictly decoupled from simulated population) */
+  maxArticulatedRigs: number;
+  /** Maximum mid-range GPU-instanced humanoid proxies */
+  maxInstancedPeople: number;
+  /** Maximum render visibility radius for inhabitants (meters) */
+  inhabitantRenderRadiusM: number;
 }
 
 export const QUALITY_TIER_CONFIGS: Record<ConcreteQualityTier, QualityTierConfig> = {
@@ -51,6 +59,9 @@ export const QUALITY_TIER_CONFIGS: Record<ConcreteQualityTier, QualityTierConfig
     cubeSphereBuildsPerFrame: 2,
     lodSplitRatio: 0.92,
     simFrameBudgetMs: 12,
+    maxArticulatedRigs: 28,
+    maxInstancedPeople: 512,
+    inhabitantRenderRadiusM: 120,
   },
   medium: {
     tier: 'medium',
@@ -67,6 +78,9 @@ export const QUALITY_TIER_CONFIGS: Record<ConcreteQualityTier, QualityTierConfig
     cubeSphereBuildsPerFrame: 4,
     lodSplitRatio: 0.72,
     simFrameBudgetMs: 16,
+    maxArticulatedRigs: 56,
+    maxInstancedPeople: 1024,
+    inhabitantRenderRadiusM: 185,
   },
   high: {
     tier: 'high',
@@ -83,6 +97,9 @@ export const QUALITY_TIER_CONFIGS: Record<ConcreteQualityTier, QualityTierConfig
     cubeSphereBuildsPerFrame: 6,
     lodSplitRatio: 0.58,
     simFrameBudgetMs: 22,
+    maxArticulatedRigs: 96,
+    maxInstancedPeople: 1536,
+    inhabitantRenderRadiusM: 250,
   },
   ultra: {
     tier: 'ultra',
@@ -99,6 +116,9 @@ export const QUALITY_TIER_CONFIGS: Record<ConcreteQualityTier, QualityTierConfig
     cubeSphereBuildsPerFrame: 8,
     lodSplitRatio: 0.48,
     simFrameBudgetMs: 28,
+    maxArticulatedRigs: 140,
+    maxInstancedPeople: 2048,
+    inhabitantRenderRadiusM: 320,
   },
 };
 
@@ -168,6 +188,7 @@ export interface PerformanceDirectorSnapshot {
   lastSaveMs: number;
   lastLoadMs: number;
   lastSaveBytes: number;
+  populationGovernor: PopulationGovernorState;
 }
 
 const TIER_ORDER: ConcreteQualityTier[] = ['low', 'medium', 'high', 'ultra'];
@@ -182,6 +203,11 @@ export class AdaptivePerformanceManager {
   private lastAdaptMs = 0;
   public adaptationsCount = 0;
   public lastAdaptationReason: string | null = null;
+  public populationGovernor: PopulationGovernorState = computePopulationGovernorState({
+    basePolicy: SIMULATION_TIER_POLICIES.balanced,
+    livingPopulation: 12,
+    observedTickMs: 0,
+  });
 
   // Rolling EWMA timings (ms)
   private ewma: SubsystemTimingsSnapshot = {
@@ -264,6 +290,27 @@ export class AdaptivePerformanceManager {
 
   public getSimulationPolicy(): SimulationTierPolicy {
     return SIMULATION_TIER_POLICIES[this.simulationQuality];
+  }
+
+  /**
+   * Updates the Adaptive Population Quality Governor from current living population and observed tick latency.
+   * Records transparent adaptation reasons whenever scale bands transition.
+   */
+  public updatePopulationGovernor(livingPopulation: number, observedTickMs: number): PopulationGovernorState {
+    const next = computePopulationGovernorState({
+      basePolicy: this.getSimulationPolicy(),
+      livingPopulation,
+      observedTickMs,
+    });
+    if (
+      next.band !== this.populationGovernor.band ||
+      next.effectiveDistantStride !== this.populationGovernor.effectiveDistantStride
+    ) {
+      this.adaptationsCount++;
+      this.lastAdaptationReason = next.reason;
+    }
+    this.populationGovernor = next;
+    return next;
   }
 
   /**
@@ -407,6 +454,7 @@ export class AdaptivePerformanceManager {
       lastSaveMs: this.lastSaveMs,
       lastLoadMs: this.lastLoadMs,
       lastSaveBytes: this.lastSaveBytes,
+      populationGovernor: { ...this.populationGovernor },
     };
   }
 

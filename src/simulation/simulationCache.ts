@@ -2,8 +2,10 @@
  * Invalidation-Aware Shared Simulation Cache.
  *
  * Caches expensive, frequently repeated read queries across inhabitants:
- *  - Terrain safe-ground height lookups (invalidated on `terrainEditRevision` change)
- *  - Short-lived A* voxel path queries (invalidated on `terrainEditRevision` change)
+ *  - Terrain safe-ground & surface height lookups using zero-allocation numeric keys
+ *    (invalidated automatically on `terrainEditRevision` change)
+ *  - Short-lived A* voxel path queries & coarse regional corridor routes
+ *    (invalidated automatically on `terrainEditRevision` change)
  *  - Per-tick clan stockpile material summaries (invalidated on tick change or explicit inventory mutation)
  *
  * Strictly transient — rebuilt safely on load and explicitly invalidated so stale caches
@@ -35,15 +37,21 @@ export interface SimulationCacheTelemetry {
   stockSummaryEntries: number;
 }
 
-const MAX_TERRAIN_CACHE = 4096;
-const MAX_PATH_CACHE = 256;
+const MAX_TERRAIN_CACHE = 16384;
+const MAX_PATH_CACHE = 512;
+const COORD_OFFSET = 65536;
+const COORD_STRIDE = 131072;
+
+function packCoord(ix: number, iz: number): number {
+  return (ix + COORD_OFFSET) * COORD_STRIDE + (iz + COORD_OFFSET);
+}
 
 export class SharedSimulationCache {
   private lastTerrainRev = -1;
   private lastStockTick = -1;
 
-  private safeGroundCache = new Map<string, number>();
-  private surfaceYCache = new Map<string, number>();
+  private safeGroundCache = new Map<number, number>();
+  private surfaceYCache = new Map<number, number>();
   private pathCache = new Map<string, Vec3i[] | null>();
   private stockSummaryCache = new Map<string, ClanStockSummary>();
 
@@ -96,7 +104,7 @@ export class SharedSimulationCache {
     }
     const ix = Math.floor(x);
     const iz = Math.floor(z);
-    const key = `${ix},${iz}`;
+    const key = packCoord(ix, iz);
     const cached = this.safeGroundCache.get(key);
     if (cached !== undefined) {
       this.hits++;
@@ -120,7 +128,7 @@ export class SharedSimulationCache {
     }
     const ix = Math.floor(x);
     const iz = Math.floor(z);
-    const key = `${ix},${iz}`;
+    const key = packCoord(ix, iz);
     const cached = this.surfaceYCache.get(key);
     if (cached !== undefined) {
       this.hits++;
