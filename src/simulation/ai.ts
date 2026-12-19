@@ -806,7 +806,9 @@ export function selectGoalAndPlan(agent: Inhabitant, ctx: AIContext): void {
       const to = { x: Math.floor(stockpile.position.x), y: 0, z: Math.floor(stockpile.position.z) };
       const routeLength = Math.hypot(to.x - from.x, to.z - from.z);
       const woodNeeded = Math.max(2, Math.ceil(routeLength / 4));
-      if (routeLength < 8 || routeLength > 24 || getItemCount(agent.inventory, MaterialId.WOOD) < woodNeeded) return 0;
+      if (routeLength < 8 || routeLength > 24) return 0;
+      const availableWood = getItemCount(agent.inventory, MaterialId.WOOD) + getItemCount(stockpile.inventory, MaterialId.WOOD);
+      if (availableWood < woodNeeded) return 0;
       if (ctx.shouldBuildRoad && !ctx.shouldBuildRoad(from, to, agent.clanId)) return 0;
       return 24 + agent.personality.diligence * 15 + agent.skills.building * 5 + (agent.personality.ambition ?? 0.4) * 8;
     })(),
@@ -1185,13 +1187,21 @@ function buildPlanForGoal(
     const to = { x: Math.floor(stockpile.position.x), y: 0, z: Math.floor(stockpile.position.z) };
     const distance = Math.hypot(to.x - from.x, to.z - from.z);
     const woodNeeded = Math.max(2, Math.ceil(distance / 4));
-    if (distance < 8 || distance > 24 || getItemCount(agent.inventory, MaterialId.WOOD) < woodNeeded) return null;
+    if (distance < 8 || distance > 24) return null;
     if (ctx.shouldBuildRoad && !ctx.shouldBuildRoad(from, to, agent.clanId)) return null;
+    const carriedWood = getItemCount(agent.inventory, MaterialId.WOOD);
+    const storedWood = getItemCount(stockpile.inventory, MaterialId.WOOD);
+    if (carriedWood + storedWood < woodNeeded) return null;
     const midpoint = { x: Math.round((from.x + to.x) / 2), y: world.getSurfaceY((from.x + to.x) / 2, (from.z + to.z) / 2), z: Math.round((from.z + to.z) / 2) };
-    return { reason: `Connecting family home to clan stores with a timber-supported dirt road (${distance.toFixed(0)}m)`, steps: [
-      { type: 'MOVE', targetPos: midpoint },
-      { type: 'BUILD_ROAD', targetPos: midpoint, roadFromPos: from, roadToPos: to, durationSec: Math.max(3, distance * 0.45) },
-    ] };
+    const steps: Inhabitant['plan'] = [];
+    const withdrawSteps = Math.ceil(Math.max(0, woodNeeded - carriedWood) / 2);
+    for (let i = 0; i < withdrawSteps; i++) {
+      steps.push({ type: 'MOVE', targetPos: stockpile.position });
+      steps.push({ type: 'WITHDRAW', targetPos: stockpile.position, targetMaterialId: MaterialId.WOOD });
+    }
+    steps.push({ type: 'MOVE', targetPos: midpoint });
+    steps.push({ type: 'BUILD_ROAD', targetPos: midpoint, roadFromPos: from, roadToPos: to, durationSec: Math.max(3, distance * 0.45) });
+    return { reason: `Connecting family home to clan stores with a timber-supported dirt road (${distance.toFixed(0)}m)`, steps };
   }
 
   if (goal === 'BUILD_SHELTER') {
