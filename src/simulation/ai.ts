@@ -88,6 +88,8 @@ export interface AIContext {
   aiRoutineEvalIntervalTicks?: number;
   advisor?: ReasoningAdvisor;
   onDecision?: () => void;
+  shouldBuildRoad?: (from: Vec3i, to: Vec3i, clanId: string | null) => boolean;
+  onBuildRoad?: (agent: Inhabitant, from: Vec3i, to: Vec3i) => boolean;
   onNavRecoveryEvent?: (
     event:
       | 'stuck'
@@ -796,6 +798,18 @@ export function selectGoalAndPlan(agent: Inhabitant, ctx: AIContext): void {
       const foundingBonus = !hhHousingStatus?.homeCompleted ? 22 : 0;
       return 54 + foundingBonus + agent.personality.diligence * 20 + agent.skills.building * 4;
     })(),
+    BUILD_ROAD: (() => {
+      if (isChild || !stockpile || !agent.householdId || !ctx.housing) return 0;
+      const home = ctx.housing.getHouseholdHousingStatus(agent.householdId, ctx.inhabitants).homeProperty;
+      if (!home || !home.completed) return 0;
+      const from = { x: Math.floor(home.origin.x + 2), y: 0, z: Math.floor(home.origin.z + 2) };
+      const to = { x: Math.floor(stockpile.position.x), y: 0, z: Math.floor(stockpile.position.z) };
+      const routeLength = Math.hypot(to.x - from.x, to.z - from.z);
+      const woodNeeded = Math.max(2, Math.ceil(routeLength / 4));
+      if (routeLength < 8 || routeLength > 24 || getItemCount(agent.inventory, MaterialId.WOOD) < woodNeeded) return 0;
+      if (ctx.shouldBuildRoad && !ctx.shouldBuildRoad(from, to, agent.clanId)) return 0;
+      return 24 + agent.personality.diligence * 15 + agent.skills.building * 5 + (agent.personality.ambition ?? 0.4) * 8;
+    })(),
     BUILD_MARKET: (() => {
       if (!activeMarketBuild) return 0;
       const nextBlock = activeMarketBuild.blocks.find((b) => !b.built);
@@ -1162,6 +1176,22 @@ function buildPlanForGoal(
         { type: 'DEPOSIT', targetPos: stockpile.position, durationSec: 1.0 },
       ],
     };
+  }
+
+  if (goal === 'BUILD_ROAD' && stockpile && agent.householdId && ctx.housing) {
+    const home = ctx.housing.getHouseholdHousingStatus(agent.householdId, ctx.inhabitants).homeProperty;
+    if (!home || !home.completed) return null;
+    const from = { x: Math.floor(home.origin.x + 2), y: 0, z: Math.floor(home.origin.z + 2) };
+    const to = { x: Math.floor(stockpile.position.x), y: 0, z: Math.floor(stockpile.position.z) };
+    const distance = Math.hypot(to.x - from.x, to.z - from.z);
+    const woodNeeded = Math.max(2, Math.ceil(distance / 4));
+    if (distance < 8 || distance > 24 || getItemCount(agent.inventory, MaterialId.WOOD) < woodNeeded) return null;
+    if (ctx.shouldBuildRoad && !ctx.shouldBuildRoad(from, to, agent.clanId)) return null;
+    const midpoint = { x: Math.round((from.x + to.x) / 2), y: world.getSurfaceY((from.x + to.x) / 2, (from.z + to.z) / 2), z: Math.round((from.z + to.z) / 2) };
+    return { reason: `Connecting family home to clan stores with a timber-supported dirt road (${distance.toFixed(0)}m)`, steps: [
+      { type: 'MOVE', targetPos: midpoint },
+      { type: 'BUILD_ROAD', targetPos: midpoint, roadFromPos: from, roadToPos: to, durationSec: Math.max(3, distance * 0.45) },
+    ] };
   }
 
   if (goal === 'BUILD_SHELTER') {
@@ -1889,6 +1919,9 @@ export function stepInhabitantSimulation(agent: Inhabitant, ctx: AIContext, dt: 
       break;
     case 'BUILD_PROPERTY':
       executeBuildPropertyStep(agent, step, ctx, dt);
+      break;
+    case 'BUILD_ROAD':
+      executeBuildRoadStep(agent, step, ctx, dt);
       break;
     case 'CARE':
       executeCareStep(agent, step, ctx, dt);
@@ -2646,6 +2679,33 @@ function executeWithdrawStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx
     markLastDecisionOutcome(agent, 'failed');
     agent.plan = [];
     return;
+  }
+  agent.plan.shift();
+}
+
+function executeBuildRoadStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx: AIContext, dt: number): void {
+  const from = step.roadFromPos;
+  const to = step.roadToPos;
+  if (!from || !to || !ctx.onBuildRoad) {
+    markLastDecisionOutcome(agent, 'failed');
+    agent.plan = [];
+    return;
+  }
+  agent.vx = 0;
+  agent.vz = 0;
+  agent.yaw = Math.atan2(to.x - from.x, to.z - from.z);
+  agent.heldMaterialId = MaterialId.TIMBER_PLANK;
+  step.progressSec = (step.progressSec ?? 0) + dt;
+  const duration = (step.durationSec ?? 4) / agent.body.workOutputMultiplier;
+  if (step.progressSec < Math.max(1.5, duration)) return;
+  const built = ctx.onBuildRoad(agent, from, to);
+  agent.heldMaterialId = null;
+  if (built) {
+    agent.skills.building = Number(Math.min(5, agent.skills.building + 0.12).toFixed(3));
+    agent.memory.discoveriesCount += 1;
+    markLastDecisionOutcome(agent, 'success');
+  } else {
+    markLastDecisionOutcome(agent, 'failed');
   }
   agent.plan.shift();
 }

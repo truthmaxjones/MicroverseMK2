@@ -82,6 +82,7 @@ export type AgentGoalType =
   | 'PLANT_SEED'
   | 'TRADE_GOODS'
   | 'BUILD_MARKET'
+  | 'BUILD_ROAD'
   | 'SHARE_KNOWLEDGE'
   | 'TEND_HEARTH'
   | 'COOK_FOOD'
@@ -108,6 +109,7 @@ export type AgentActionType =
   | 'WITHDRAW'
   | 'BUILD'
   | 'BUILD_PROPERTY'
+  | 'BUILD_ROAD'
   | 'CARE'
   | 'PLANT'
   | 'TRADE'
@@ -283,6 +285,8 @@ export interface ActionStep {
   durationSec?: number;
   progressSec?: number;
   blueprintIndex?: number;
+  roadFromPos?: Vec3i;
+  roadToPos?: Vec3i;
   /** Target DynamicObject bundle id for COLLECT_BUNDLE */
   targetBundleId?: string;
   /** Exact trunk base coordinate for FELL_TREE when worker stands at adjacent ground cell */
@@ -1540,6 +1544,8 @@ export function derivePlanStepsForGoal(goal: AgentGoalType): {
       return { steps: ['Collect wood and stone', 'Shape tool at workstation', 'Equip or store finished tool'], requiredKnowledge: ['stone_shaping'], requiredMaterials: [MaterialId.WOOD, MaterialId.STONE] };
     case 'FISH_WATER':
       return { steps: ['Travel to fishing bank', 'Catch fish from shoal', 'Carry catch back to settlement'], requiredKnowledge: [], requiredMaterials: [] };
+    case 'BUILD_ROAD':
+      return { steps: ['Survey a useful settlement connection', 'Gather timber for a durable road surface', 'Prepare and level the route', 'Lay and register the road'], requiredKnowledge: ['shelter_framing'], requiredMaterials: [MaterialId.WOOD] };
     case 'TRADE_GOODS':
     case 'BUILD_MARKET':
       return { steps: ['Assess surplus goods', 'Visit clan market', 'Exchange provisions'], requiredKnowledge: [], requiredMaterials: [] };
@@ -1865,6 +1871,7 @@ const GOAL_LABELS: Record<AgentGoalType, string> = {
   PLANT_SEED: 'Planting Seeds & Saplings',
   TRADE_GOODS: 'Trading Goods',
   BUILD_MARKET: 'Building Trading Stall',
+  BUILD_ROAD: 'Constructing Settlement Road',
   SHARE_KNOWLEDGE: 'Sharing Local Observations',
   TEND_HEARTH: 'Tending & Fueling Hearth',
   COOK_FOOD: 'Cooking Over Hearth',
@@ -2044,6 +2051,7 @@ export function computeClanActivitySummary(
       case 'BUILD_SHELTER':
       case 'BUILD_HOME':
       case 'BUILD_MARKET':
+      case 'BUILD_ROAD':
       case 'CRAFT_TOOL':
         summary.constructing++;
         break;

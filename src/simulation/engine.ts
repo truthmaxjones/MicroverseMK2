@@ -1516,6 +1516,59 @@ export class SimulationEngine {
       spatialIndex: this.spatialIndex,
       cache: this.cache,
       aiRoutineEvalIntervalTicks: this.perf.getSimulationPolicy().aiRoutineEvalIntervalTicks,
+      shouldBuildRoad: (from, to, clanId) => {
+        const nearRoute = this.transportation.infrastructure.some((node) => {
+          if (node.clanId !== (clanId ?? 'clan_1') || node.condition < 25) return false;
+          const dx = to.x - from.x;
+          const dz = to.z - from.z;
+          const lenSq = dx * dx + dz * dz || 1;
+          const distanceToRoute = (x: number, z: number) => {
+            const t = Math.max(0, Math.min(1, ((x - from.x) * dx + (z - from.z) * dz) / lenSq));
+            return Math.hypot(x - (from.x + t * dx), z - (from.z + t * dz));
+          };
+          return distanceToRoute(node.from.x, node.from.z) <= 5 && distanceToRoute(node.to.x, node.to.z) <= 5;
+        });
+        return !nearRoute;
+      },
+      onBuildRoad: (agent, from, to) => {
+        const distance = Math.hypot(to.x - from.x, to.z - from.z);
+        if (distance < 8 || distance > 24) return false;
+        const woodNeeded = Math.max(2, Math.ceil(distance / 4));
+        if (getItemCount(agent.inventory, MaterialId.WOOD) < woodNeeded) return false;
+        const tiles: Array<{ x: number; y: number; z: number }> = [];
+        const count = Math.max(2, Math.ceil(distance));
+        let previousY: number | null = null;
+        for (let i = 0; i <= count; i++) {
+          const t = i / count;
+          const x = Math.round(from.x + (to.x - from.x) * t);
+          const z = Math.round(from.z + (to.z - from.z) * t);
+          if (tiles.some((p) => p.x === x && p.z === z)) continue;
+          const y = this.world.getSurfaceY(x, z);
+          if (y < 1 || y >= 46 || (previousY !== null && Math.abs(y - previousY) > 1)) return false;
+          if (this.world.getVoxel(x, y, z) === MaterialId.WATER || this.world.getVoxel(x, y + 1, z) !== MaterialId.AIR) return false;
+          tiles.push({ x, y, z });
+          previousY = y;
+        }
+        if (tiles.length < 2 || removeItemFromInventory(agent.inventory, MaterialId.WOOD, woodNeeded) !== woodNeeded) return false;
+        const placed: Array<{ x: number; y: number; z: number }> = [];
+        for (const tile of tiles) {
+          if (!this.world.setVoxel(tile.x, tile.y, tile.z, MaterialId.TIMBER_PLANK, true, 0)) {
+            for (const prior of placed) this.world.setVoxel(prior.x, prior.y, prior.z, MaterialId.AIR, true, 0);
+            addItemToInventory(agent.inventory, MaterialId.WOOD, woodNeeded);
+            return false;
+          }
+          placed.push(tile);
+        }
+        this.transportation.registerInfrastructure({
+          kind: 'dirt_road',
+          clanId: agent.clanId ?? 'clan_1',
+          name: `${agent.name}'s settlement road`,
+          from: { x: from.x, z: from.z },
+          to: { x: to.x, z: to.z },
+          day: this.dayCount,
+        });
+        return true;
+      },
       onDecision: () => {
         this.aiDecisionsTotal++;
         const now = performance.now();
