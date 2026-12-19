@@ -158,15 +158,15 @@ function runVerificationSuite(): void {
     eV9.importSaveData(v9Save);
     const v9RoundtripOk =
       v9Save.schemaVersion === SAVE_SCHEMA_VERSION &&
-      SAVE_SCHEMA_VERSION === 10 &&
+      SAVE_SCHEMA_VERSION === 11 &&
       eV9.inhabitants.length === 24 &&
       eV9.modularConstruction.components.length === base.modularConstruction.components.length;
 
     record(
       '2',
-      'Save Schema v10 Roundtrip & Legacy 6-Founder / 12-Founder Preservation',
+      'Save Schema v11 Roundtrip & Legacy 6-Founder / 12-Founder Preservation',
       v2Preserved && v8Preserved && v9RoundtripOk,
-      `schema=v${SAVE_SCHEMA_VERSION}, v2(6->${eV2.inhabitants.length})=${v2Preserved}, v8(12->${eV8.inhabitants.length})=${v8Preserved}, v10(24->${eV9.inhabitants.length})=${v9RoundtripOk}`
+      `schema=v${SAVE_SCHEMA_VERSION}, v2(6->${eV2.inhabitants.length})=${v2Preserved}, v8(12->${eV8.inhabitants.length})=${v8Preserved}, v11(24->${eV9.inhabitants.length})=${v9RoundtripOk}`
     );
   }
 

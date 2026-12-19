@@ -832,16 +832,16 @@ console.log('=== MICROVERSE MK2 MASTER CIVILIZATION VERIFICATION SUITE ===\n');
         ? loader.wishes.councils.length === (legacy.wishes?.councils?.length ?? 0)
         : loader.wishes.councils.length === 0 && loader.wishes.lastGeneratedWeek === loader.completedWeeks;
     const popPreserved = loader.inhabitants.length === legacy.inhabitants.length;
-    const upgradedToV10 = reExport.schemaVersion === SAVE_SCHEMA_VERSION && SAVE_SCHEMA_VERSION === 10;
+    const upgradedToV11 = reExport.schemaVersion === SAVE_SCHEMA_VERSION && SAVE_SCHEMA_VERSION === 11;
     const goalsHydrated = loader.inhabitants.every((a) => Boolean(a.longTermGoal) && Boolean(a.activePlan));
-    const ok = speedClamped && noDuplicateSpam && popPreserved && upgradedToV10 && goalsHydrated;
+    const ok = speedClamped && noDuplicateSpam && popPreserved && upgradedToV11 && goalsHydrated;
     if (!ok) allMigratedCleanly = false;
     details.push(`v${v}->v${reExport.schemaVersion}(spd=${loader.simSpeed},pop=${loader.inhabitants.length})`);
   }
 
   record(
     12,
-    'Save Schema v10 Migration (v1..v9 -> v10)',
+    'Save Schema v11 Migration (v1..v10 -> v11)',
     allMigratedCleanly,
     details.join(' | ')
   );

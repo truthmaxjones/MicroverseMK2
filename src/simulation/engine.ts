@@ -93,6 +93,8 @@ import { ModularConstructionSystem } from './modularConstruction';
 import { TransportationSystem } from './transportation';
 import { EnergyAndIndustrySystem } from './energyIndustry';
 import { WaterEngineeringSystem } from './waterEngineering';
+import { StorageLogisticsSystem } from './storageLogistics';
+import { CivilizationCapabilitySystem, type CapabilityDomainId } from './civilizationCapabilities';
 import {
   AdaptivePerformanceManager,
   NavigationRecoveryDiagnostics,
@@ -227,6 +229,8 @@ export interface SelfTestResult {
 export interface CarePackageResult {
   delivered: boolean;
   totalItemsAdded: number;
+  escrowedCount?: number;
+  partialDelivery?: boolean;
   recipientLabel: string;
   reason?: string;
 }
@@ -258,6 +262,8 @@ export class SimulationEngine {
   public transportation: TransportationSystem;
   public energyIndustry: EnergyAndIndustrySystem;
   public waterEngineering: WaterEngineeringSystem;
+  public storageLogistics: StorageLogisticsSystem;
+  public capabilities: CivilizationCapabilitySystem;
 
   // Adaptive Simulation Performance Architecture (Event-Driven Scheduler, Spatial Index, Shared Cache, 3 Detail Tiers)
   public scheduler: EventDrivenScheduler;
@@ -346,6 +352,10 @@ export class SimulationEngine {
     this.transportation = new TransportationSystem();
     this.energyIndustry = new EnergyAndIndustrySystem();
     this.waterEngineering = new WaterEngineeringSystem();
+    this.storageLogistics = new StorageLogisticsSystem();
+    this.capabilities = new CivilizationCapabilitySystem();
+    this.storageLogistics = new StorageLogisticsSystem();
+    this.capabilities = new CivilizationCapabilitySystem();
     this.scheduler = new EventDrivenScheduler();
     this.spatialIndex = new HierarchicalSpatialIndex();
     this.cache = new SharedSimulationCache();
@@ -594,6 +604,202 @@ export class SimulationEngine {
       crafting: this.crafting,
       dayCount: this.dayCount,
     });
+
+    // 9b. Dynamic Expandable Storage & Wish Reward Escrow Draining
+    const stockpileByClan = new Map<string, { inventory: Inventory; position: { x: number; y: number; z: number } }>();
+    for (let i = 0; i < this.stockpiles.length; i++) {
+      const sp = this.stockpiles[i];
+      if (sp.clanId && !stockpileByClan.has(sp.clanId)) {
+        stockpileByClan.set(sp.clanId, { inventory: sp.inventory, position: sp.position });
+      }
+    }
+    this.storageLogistics.stepStorageLogistics({
+      clans: this.society.clans,
+      stockpileByClan,
+      clanKnowledgeIds: (cid) => new Set(this.knowledge.getClanKnowledge(cid).map((k) => k as string)),
+      clanHasPower: (cid) => this.energyIndustry.poweredClans.has(cid),
+      day: this.dayCount,
+      tick: this.tick,
+      dtDays,
+      history: this.history,
+      onItemsDelivered: (matId, qty) => this.economy.recordGathered(matId, qty),
+    });
+
+    // 9c. Exploration Expeditions & Causal First Contact
+    const expStep = this.transportation.stepExpeditions({
+      dtDays,
+      day: this.dayCount,
+      clanCenters: this.society.clans.map((c) => ({
+        clanId: c.id,
+        x: c.territoryCenter.x,
+        z: c.territoryCenter.z,
+      })),
+    });
+    for (const contact of expStep.newlyContacted) {
+      const cA = this.society.getClan(contact.fromClanId);
+      const cB = this.society.getClan(contact.toClanId);
+      if (cA && cB) {
+        if (!cA.discoveredClanIds.includes(cB.id)) cA.discoveredClanIds.push(cB.id);
+        if (!cB.discoveredClanIds.includes(cA.id)) cB.discoveredClanIds.push(cA.id);
+        this.history.record({
+          tick: this.tick,
+          day: this.dayCount,
+          category: 'clan',
+          title: `Expedition First Contact: ${cA.name} & ${cB.name}`,
+          description: `An exploration expedition from ${cA.name} physically reached ${cB.name}'s territory, opening direct inter-clan awareness.`,
+          clanId: cA.id,
+          landmark: true,
+        });
+      }
+    }
+
+    // 9d. Civilization Capability Levels (10 Domains, 12 Bands) & Multi-Dimensional Prosperity
+    const clanIds = this.society.clans.map((c) => c.id);
+    const clanPopulation: Record<string, number> = {};
+    const clanAvgHealth: Record<string, number> = {};
+    const clanFoodDays: Record<string, number> = {};
+    const clanShelterCoverage: Record<string, number> = {};
+    const clanWaterSanitation: Record<string, number> = {};
+    const clanPowerNetKw: Record<string, number> = {};
+    const clanStorageCount: Record<string, number> = {};
+    const clanCultureScore: Record<string, number> = {};
+    const clanEnvScore: Record<string, number> = {};
+    const clanTradeOpportunity: Record<string, number> = {};
+    const domainEvidence: Record<
+      string,
+      Partial<Record<CapabilityDomainId, { facilities: number; practitioners: number; milestones: string[]; operationsDelta?: number }>>
+    > = {};
+
+    for (let i = 0; i < this.society.clans.length; i++) {
+      const clan = this.society.clans[i];
+      const cid = clan.id;
+      const livingMembers = this.inhabitants.filter((a) => a.alive && a.clanId === cid);
+      clanPopulation[cid] = livingMembers.length;
+      clanAvgHealth[cid] =
+        livingMembers.length > 0
+          ? livingMembers.reduce((s, a) => s + a.health, 0) / livingMembers.length
+          : 0;
+      const sp = this.stockpiles.find((s) => s.clanId === cid);
+      const edible = sp ? getTotalEdibleCount(sp.inventory) : 0;
+      clanFoodDays[cid] = livingMembers.length > 0 ? edible / Math.max(1, livingMembers.length * 1.2) : 0;
+
+      const clanProps = this.housing.properties.filter((p) => {
+        if (!p.ownerHouseholdId) return false;
+        const hh = this.society.getHousehold(p.ownerHouseholdId);
+        return hh?.clanId === cid && p.completed;
+      });
+      clanShelterCoverage[cid] = Math.min(100, (clanProps.length * 4 / Math.max(1, livingMembers.length)) * 100);
+      const waterMetrics = this.waterEngineering.getClanWaterMetrics(cid);
+      clanWaterSanitation[cid] = Math.round(waterMetrics.cleanWaterScore * 0.55 + waterMetrics.sanitationScore * 0.45);
+      clanPowerNetKw[cid] = this.energyIndustry.energyNodes
+        .filter((n) => n.clanId === cid)
+        .reduce((s, n) => s + n.currentOutputKw, 0);
+      clanStorageCount[cid] = this.storageLogistics.containers.filter((c) => c.clanId === cid).length;
+      const cultureProf = this.culture.getProfile(cid);
+      clanCultureScore[cid] = cultureProf ? Math.min(100, 35 + (cultureProf.notableTraditions?.length ?? 0) * 12) : 30;
+      clanEnvScore[cid] = 86;
+      clanTradeOpportunity[cid] = Math.min(100, 22 + (clan.discoveredClanIds?.length ?? 0) * 14 + clanProps.length * 5);
+
+      const clanComps = this.modularConstruction.components.filter((c) => c.clanId === cid);
+      const climbComps = clanComps.filter(
+        (c) => c.kind === 'ladder' || c.kind === 'scaffolding' || c.kind === 'hoist_rig' || c.kind === 'crane_derrick' || c.kind === 'elevator_shaft'
+      );
+      const clanEnergy = this.energyIndustry.energyNodes.filter((n) => n.clanId === cid);
+      const clanAutoMachines = this.energyIndustry.machines.filter(
+        (m) => m.clanId === cid && (m.kind === 'programmable_cnc' || m.kind === 'robotic_arm' || m.kind === 'delivery_drone' || m.kind === 'automated_harvester' || m.kind === 'computing_mainframe')
+      );
+      const clanPlots = this.agriculture.plots.filter((p) => p.clanId === cid);
+      const clanGhs = this.agriculture.greenhouses.filter((g) => g.clanId === cid);
+      const clanVehicles = this.transportation.vehicles.filter((v) => v.clanId === cid);
+      const clanSpace = this.transportation.lunarSettlements.filter((l) => l.clanId === cid);
+      const clanKnow = this.knowledge.getClanKnowledge(cid);
+      const avgCond =
+        livingMembers.length > 0
+          ? livingMembers.reduce((s, a) => s + (a.biologicalDevelopment?.conditioningScore ?? 0.45), 0) / livingMembers.length
+          : 0.45;
+
+      domainEvidence[cid] = {
+        climbing_construction: {
+          facilities: climbComps.length + clanProps.length,
+          practitioners: livingMembers.filter((a) => (a.skills?.building ?? 0) >= 2).length,
+          milestones: climbComps.map((c) => `access:${c.kind}`),
+        },
+        renewable_energy: {
+          facilities: clanEnergy.length,
+          practitioners: Math.min(livingMembers.length, clanEnergy.length),
+          milestones: clanEnergy.map((n) => `energy:${n.kind}`),
+        },
+        physical_performance: {
+          facilities: 0,
+          practitioners: livingMembers.filter((a) => (a.biologicalDev?.conditioningScore ?? 0) >= 0.6).length,
+          milestones: avgCond >= 0.6 ? ['conditioning:athletic'] : [],
+        },
+        automation_robotics: {
+          facilities: clanAutoMachines.length,
+          practitioners: Math.min(livingMembers.length, clanAutoMachines.length),
+          milestones: clanAutoMachines.map((m) => `auto:${m.kind}`),
+        },
+        intelligence_research: {
+          facilities: this.capabilities.researchInstitutions.filter((r) => r.clanId === cid).length,
+          practitioners: livingMembers.filter((a) => (a.mentalDev?.reasoning ?? 0) >= 1.1).length,
+          milestones: clanKnow.slice(0, 8).map((k) => `know:${k}`),
+        },
+        medicine_biotech: {
+          facilities: this.capabilities.medicalFacilities.filter((f) => f.clanId === cid).length,
+          practitioners: this.knowledge.hasClan(cid, 'herbal_medicine') ? Math.max(1, Math.floor(livingMembers.length * 0.15)) : 0,
+          milestones: this.knowledge.hasClan(cid, 'herbal_medicine') ? ['med:herbal_medicine'] : [],
+        },
+        materials_manufacturing: {
+          facilities: this.crafting.getClanWorkstations(cid).length,
+          practitioners: livingMembers.filter((a) => (a.skills?.crafting ?? 0) >= 2).length,
+          milestones: this.crafting.getClanWorkstations(cid).map((w) => `ws:${w.kind}`),
+        },
+        advanced_agriculture: {
+          facilities: clanPlots.length + clanGhs.length,
+          practitioners: livingMembers.filter((a) => (a.skills?.foraging ?? 0) >= 2).length,
+          milestones: [
+            ...(clanPlots.length > 0 ? ['agri:cultivated_plots'] : []),
+            ...clanGhs.map((g) => `agri:${g.facilityType ?? 'greenhouse'}`),
+          ],
+        },
+        transportation_mobility: {
+          facilities: clanVehicles.length + clanSpace.length,
+          practitioners: Math.min(livingMembers.length, clanVehicles.length),
+          milestones: [
+            ...clanVehicles.map((v) => `veh:${v.typeId}`),
+            ...clanSpace.map((l) => `space:lunar_settlement:${l.id}`),
+          ],
+        },
+        urban_infrastructure: {
+          facilities: clanStorageCount[cid] + waterMetrics.wellsCount + waterMetrics.conduitsCount,
+          practitioners: Math.min(livingMembers.length, clanProps.length),
+          milestones: [
+            ...(clanStorageCount[cid] > 0 ? ['urban:expandable_storage'] : []),
+            ...(waterMetrics.wellsCount > 0 ? ['urban:water_wells'] : []),
+            ...(waterMetrics.conduitsCount > 0 ? ['urban:water_conduits'] : []),
+          ],
+        },
+      };
+    }
+
+    this.capabilities.stepCapabilities(
+      {
+        day: this.dayCount,
+        clanIds,
+        clanPopulation,
+        clanAvgHealth,
+        clanFoodDays,
+        clanShelterCoverage,
+        clanWaterSanitation,
+        clanPowerNetKw,
+        clanStorageCount,
+        clanCultureScore,
+        clanEnvScore,
+        clanTradeOpportunity,
+        domainEvidence,
+      },
+      this.history
+    );
 
     this.lastCarryingCapacity = this.computeCurrentCarryingCapacity();
     this.populationHistory = [];
@@ -1049,7 +1255,13 @@ export class SimulationEngine {
       history: this.history,
     });
 
-    // 6. Cultivated Agriculture, Greenhouses, Crop Growth, Irrigation Coupling & Food Perishability/Spoilage
+    // 6. Cultivated Agriculture, Greenhouses, Crop Growth, Irrigation & Cold-Storage Spoilage Coupling
+    const spoilageProtectionByClan: Record<string, number> = {};
+    for (let i = 0; i < this.society.clans.length; i++) {
+      const cid = this.society.clans[i].id;
+      const mult = this.storageLogistics.getClanSpoilageProtectionFactor(cid);
+      spoilageProtectionByClan[cid] = Math.max(0, Math.min(0.85, Number((1 - mult).toFixed(3))));
+    }
     this.agriculture.stepAgricultureAndSpoilage({
       dtDays,
       dayCount: this.dayCount,
@@ -1060,6 +1272,7 @@ export class SimulationEngine {
       inhabitants: this.inhabitants,
       knowledge: this.knowledge,
       waterSupplyBonusByClan: this.waterEngineering.getClanIrrigationBonuses(),
+      spoilageProtectionByClan,
       history: this.history,
     });
 
@@ -1545,31 +1758,55 @@ export class SimulationEngine {
       return { delivered: false, totalItemsAdded: 0, recipientLabel, reason: 'No receiving storage available' };
     }
 
-    let totalAdded = 0;
-    const summaryParts: string[] = [];
-    for (const item of cleanItems) {
-      let added = addItemToInventory(targetInv, item.materialId, item.quantity, 1.0);
-      const overflow = item.quantity - added;
-      if (overflow > 0 && overflowInv && targetInv !== overflowInv) {
-        added += addItemToInventory(overflowInv, item.materialId, overflow, 1.0);
-      }
-      if (added > 0) {
-        totalAdded += added;
-        this.economy.recordGathered(item.materialId, added);
-        summaryParts.push(`${added} ${getMaterial(item.materialId).name}`);
-      }
+    const primaryInventories: Inventory[] = [targetInv];
+    if (overflowInv && overflowInv !== targetInv) {
+      primaryInventories.push(overflowInv);
     }
 
-    if (totalAdded === 0) {
-      return { delivered: false, totalItemsAdded: 0, recipientLabel, reason: 'Target storage is full' };
+    // Deposit across primary inventories AND all clan storage containers (never drops items on full storage)
+    const dep = this.storageLogistics.depositAcrossAvailableStorage({
+      clanId,
+      items: cleanItems,
+      primaryInventories,
+    });
+
+    const summaryParts: string[] = [];
+    for (const d of dep.depositedByMaterial) {
+      this.economy.recordGathered(d.materialId, d.quantity);
+      summaryParts.push(`${d.quantity} ${getMaterial(d.materialId).name}`);
     }
+
+    // If storage is full for any remainder, place remainder into persistent atomic Wish Reward Escrow!
+    if (dep.totalRemainder > 0) {
+      this.storageLogistics.enqueueWishEscrow({
+        clanId,
+        recipientLabel,
+        items: dep.remainderByMaterial,
+        day: this.dayCount,
+        reason:
+          dep.totalDeposited > 0
+            ? 'Partial storage overflow held safely in escrow until storage expands.'
+            : 'Target storage full; held safely in atomic escrow until storage expands.',
+      });
+    }
+
+    const escrowSummary =
+      dep.totalRemainder > 0
+        ? ` (${dep.totalRemainder} unit${dep.totalRemainder === 1 ? '' : 's'} secured in Wish Reward Escrow awaiting storage expansion)`
+        : '';
 
     this.history.record({
       tick: this.tick,
       day: this.dayCount,
       category: 'intervention',
-      title: `Care Package Delivered to ${recipientLabel}`,
-      description: `A benefactor care package (${summaryParts.join(', ')}) arrived at ${recipientLabel}. Residents will decide autonomously how to allocate it.`,
+      title:
+        dep.totalDeposited > 0
+          ? `Care Package Delivered to ${recipientLabel}`
+          : `Care Package Escrowed for ${recipientLabel}`,
+      description:
+        dep.totalDeposited > 0
+          ? `A benefactor care package (${summaryParts.join(', ')}) arrived at ${recipientLabel}${escrowSummary}. Residents will decide autonomously how to allocate it.`
+          : `Storage at ${recipientLabel} was full; all ${dep.totalRemainder} care-package units were secured in persistent Wish Reward Escrow and will deliver automatically once storage expands.`,
       involvedAgentIds: involvedIds,
       clanId: clanId ?? undefined,
       location: loc,
@@ -1577,18 +1814,28 @@ export class SimulationEngine {
     });
 
     // Recompute prices immediately to reflect incoming supply
-    this.economy.stepEconomy({
-      inhabitants: this.inhabitants,
-      households: this.society.households,
-      stockpiles: this.stockpiles,
-      housing: this.housing,
-      dayCount: this.dayCount,
-    });
+    if (dep.totalDeposited > 0) {
+      this.economy.stepEconomy({
+        inhabitants: this.inhabitants,
+        households: this.society.households,
+        stockpiles: this.stockpiles,
+        housing: this.housing,
+        dayCount: this.dayCount,
+      });
+    }
 
     return {
       delivered: true,
-      totalItemsAdded: totalAdded,
+      totalItemsAdded: dep.totalDeposited,
+      escrowedCount: dep.totalRemainder,
+      partialDelivery: dep.totalDeposited > 0 && dep.totalRemainder > 0,
       recipientLabel,
+      reason:
+        dep.totalRemainder > 0
+          ? dep.totalDeposited > 0
+            ? `Delivered ${dep.totalDeposited} items; ${dep.totalRemainder} escrowed until storage expands.`
+            : `Storage full; ${dep.totalRemainder} items secured in persistent escrow until storage expands.`
+          : undefined,
     };
   }
 
@@ -1889,6 +2136,13 @@ export class SimulationEngine {
       powerLinks: this.energyIndustry.powerLinks,
       waterEngineering: this.waterEngineering.getSummary(),
       waterMetricsByClan: this.society.clans.map((c) => this.waterEngineering.getClanWaterMetrics(c.id)),
+      storageSummary: this.storageLogistics.getSummary(this.stockpiles),
+      storageContainers: this.storageLogistics.containers,
+      escrowQueue: this.storageLogistics.escrowQueue,
+      capabilityReport: this.capabilities.getReport(),
+      expeditions: this.transportation.expeditions,
+      spaceMissions: this.transportation.spaceMissions,
+      lunarSettlements: this.transportation.lunarSettlements,
       sharedTowns: this.society.sharedTowns,
       sharedTownProposals: this.society.sharedTownProposals,
       interClanAgreements: this.society.interClanAgreements,
@@ -2013,6 +2267,8 @@ export class SimulationEngine {
       transportation: this.transportation.exportState(),
       energyIndustry: this.energyIndustry.exportState(),
       waterEngineering: this.waterEngineering.exportState(),
+      storageLogistics: this.storageLogistics.exportState(),
+      capabilities: this.capabilities.exportState(),
       scheduler: this.scheduler.exportState(),
       timeFlow: {
         wallClockDelaySec: this.perf.wallClockDelaySec,
@@ -2205,6 +2461,10 @@ export class SimulationEngine {
     this.energyIndustry.importState(data.energyIndustry);
     this.waterEngineering = new WaterEngineeringSystem();
     this.waterEngineering.importState(data.waterEngineering);
+    this.storageLogistics = new StorageLogisticsSystem();
+    this.storageLogistics.importState(data.storageLogistics);
+    this.capabilities = new CivilizationCapabilitySystem();
+    this.capabilities.importState(data.capabilities);
 
     // Restore deterministic scheduler and rebuild transient spatial index & caches cleanly on load
     this.scheduler = new EventDrivenScheduler();
@@ -2835,12 +3095,13 @@ export class SimulationEngine {
       detail: `Wild fauna=${faunaSummary.totalWild}, livestock=${faunaSummary.totalLivestock}, hearths=${this.fire.hearths.length}`,
     });
 
-    // 27. Save Schema v10 & Wish Council Readiness
+    // 27. Save Schema v11, Storage Escrow & Capability Progression Readiness
     const wishSummary = this.wishes.getSummary();
+    const capRep = this.capabilities.getReport();
     results.push({
-      name: 'Save Schema v10 & Six-Clan 10-Month Wish Council Ready',
-      passed: SAVE_SCHEMA_VERSION === 10 && this.society.clans.length === 6,
-      detail: `Schema v${SAVE_SCHEMA_VERSION}, ${this.society.clans.length} clans, ${wishSummary.totalCouncils} council(s) logged`,
+      name: 'Save Schema v11, Storage Escrow & Capability System Ready',
+      passed: SAVE_SCHEMA_VERSION === 11 && this.society.clans.length === 6 && capRep.domainSummaries.length === 10,
+      detail: `Schema v${SAVE_SCHEMA_VERSION}, ${this.society.clans.length} clans, ${capRep.domainSummaries.length} domains, ${wishSummary.totalCouncils} council(s) logged`,
     });
 
     // --- MASTER ENGINEERING CHECKS (28..30) ---

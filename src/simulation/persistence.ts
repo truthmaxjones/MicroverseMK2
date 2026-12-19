@@ -29,8 +29,10 @@ import type { SerializedModularConstructionState } from './modularConstruction';
 import type { SerializedTransportationState } from './transportation';
 import type { SerializedEnergyIndustryState } from './energyIndustry';
 import type { SerializedWaterEngineeringState } from './waterEngineering';
+import type { SerializedStorageLogisticsState } from './storageLogistics';
+import type { SerializedCivilizationCapabilityState } from './civilizationCapabilities';
 
-export const SAVE_SCHEMA_VERSION = 10;
+export const SAVE_SCHEMA_VERSION = 11;
 export type WorldFormat = 'legacy_single_valley' | 'six_clans_12' | 'planetary_earth_moon';
 const DB_NAME = 'MicroverseMK2_Genesis_DB';
 const DB_VERSION = 1;
@@ -67,6 +69,12 @@ export interface SimulationSettings {
   cameraPanSpeed: number;
   qualityPreset?: QualityPresetId;
   simulationQuality?: SimulationQualityMode;
+  /** Photosensitivity accessibility: bounds sky/light luminance slew rate & softens contrast (default true) */
+  reduceFlashing?: boolean;
+  /** Motion accessibility: calms ambient cloud drift & UI transitions (default true) */
+  reduceMotion?: boolean;
+  /** Visual sky lighting presentation decoupled from 1-5 Hz accelerated clock */
+  lightingMode?: 'gentle_cycle' | 'steady_daylight';
 }
 
 export const DEFAULT_SETTINGS: SimulationSettings = {
@@ -76,6 +84,9 @@ export const DEFAULT_SETTINGS: SimulationSettings = {
   cameraPanSpeed: 1.0,
   qualityPreset: 'auto',
   simulationQuality: 'balanced',
+  reduceFlashing: true,
+  reduceMotion: true,
+  lightingMode: 'gentle_cycle',
 };
 
 export interface WorldSaveData {
@@ -137,6 +148,9 @@ export interface WorldSaveData {
   energyIndustry?: SerializedEnergyIndustryState;
   /** v10 Next Major Civilization Expansion: watersheds, wells, conduits, sanitation & hydraulic dams */
   waterEngineering?: SerializedWaterEngineeringState;
+  /** v11 Master Civilization Advancement: expandable physical storage, wish reward escrow, capability levels & prosperity */
+  storageLogistics?: SerializedStorageLogisticsState;
+  capabilities?: SerializedCivilizationCapabilityState;
 }
 
 export interface SaveSlotSummary {
@@ -294,6 +308,8 @@ export function migrateSaveData(raw: any): WorldSaveData | null {
     transportation: raw.transportation ?? undefined,
     energyIndustry: raw.energyIndustry ?? undefined,
     waterEngineering: raw.waterEngineering ?? undefined,
+    storageLogistics: raw.storageLogistics ?? undefined,
+    capabilities: raw.capabilities ?? undefined,
   };
   return migrated;
 }

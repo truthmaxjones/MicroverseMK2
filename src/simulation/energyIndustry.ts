@@ -22,6 +22,7 @@ export type EnergyNodeKind =
   | 'coal_generator'
   | 'hydro_turbine'
   | 'solar_array'
+  | 'geothermal_plant'
   | 'battery_bank';
 
 export interface EnergyNodeSpec {
@@ -131,6 +132,20 @@ export const ENERGY_NODE_CATALOG: Record<EnergyNodeKind, EnergyNodeSpec> = {
     ],
     requiredKnowledgeIds: ['electrical_generation', 'semiconductor_photovoltaics'],
   },
+  geothermal_plant: {
+    kind: 'geothermal_plant',
+    name: 'Geothermal Steam Turbine Plant',
+    ratedOutputKw: 85.0,
+    storageCapacityKwh: 0,
+    fuelMaterialId: null,
+    fuelPerDayAtFullLoad: 0,
+    requiredMaterials: [
+      { materialId: MaterialId.STEEL_INGOT, quantity: 18 },
+      { materialId: MaterialId.CONCRETE, quantity: 20 },
+      { materialId: MaterialId.COPPER_WIRE, quantity: 14 },
+    ],
+    requiredKnowledgeIds: ['electrical_generation', 'steam_power'],
+  },
   battery_bank: {
     kind: 'battery_bank',
     name: 'Grid Storage Battery Bank',
@@ -159,6 +174,12 @@ export interface EnergyNodeInstance {
   maxStorageKwh: number;
   fuelBuffer: number;
   currentOutputKw: number;
+  /** Solar tilt/orientation efficiency factor (0.4..1.0) */
+  orientationFactor?: number;
+  /** Local terrain/building shading penalty (0.0..0.75) */
+  shadingFactor?: number;
+  /** Cumulative battery charge/discharge cycles (causes gentle real degradation) */
+  batteryCycles?: number;
   builtDay: number;
 }
 
@@ -308,7 +329,13 @@ export type MachineKind =
   | 'electric_motor'
   | 'electric_lamp'
   | 'forge_bellows'
-  | 'fuel_refinery';
+  | 'fuel_refinery'
+  | 'programmable_cnc'
+  | 'robotic_arm'
+  | 'delivery_drone'
+  | 'automated_harvester'
+  | 'computing_mainframe'
+  | 'medical_clinic_unit';
 
 export interface MachineUnit {
   id: string;
@@ -389,6 +416,8 @@ export class EnergyAndIndustrySystem {
     z: number;
     day: number;
     initialFuel?: number;
+    orientationFactor?: number;
+    shadingFactor?: number;
   }): { success: boolean; node: EnergyNodeInstance | null; reason: string } {
     const spec = ENERGY_NODE_CATALOG[params.kind];
     const missingKnow = spec.requiredKnowledgeIds.filter((k) => !params.clanKnowledgeIds.has(k));
@@ -412,6 +441,9 @@ export class EnergyAndIndustrySystem {
       maxStorageKwh: spec.storageCapacityKwh,
       fuelBuffer: spec.fuelMaterialId ? Math.max(0, params.initialFuel ?? 0) : 0,
       currentOutputKw: 0,
+      orientationFactor: params.kind === 'solar_array' ? Math.max(0.4, Math.min(1.0, params.orientationFactor ?? 0.92)) : undefined,
+      shadingFactor: params.kind === 'solar_array' ? Math.max(0, Math.min(0.75, params.shadingFactor ?? 0.06)) : undefined,
+      batteryCycles: params.kind === 'battery_bank' ? 0 : undefined,
       builtDay: params.day,
     };
     this.energyNodes.push(node);
@@ -471,6 +503,12 @@ export class EnergyAndIndustrySystem {
       electric_lamp: { kw: 0.4, electric: true, label: 'Electric Street Lamp' },
       forge_bellows: { kw: 1.2, electric: false, label: 'Mechanized Forge Bellows' },
       fuel_refinery: { kw: 5.0, electric: true, label: 'Fuel Cracking Refinery' },
+      programmable_cnc: { kw: 6.5, electric: true, label: 'Programmable CNC Mill' },
+      robotic_arm: { kw: 4.5, electric: true, label: 'Industrial Robotic Arm' },
+      delivery_drone: { kw: 2.0, electric: true, label: 'Autonomous Delivery Drone' },
+      automated_harvester: { kw: 5.5, electric: true, label: 'Automated Field Harvester' },
+      computing_mainframe: { kw: 8.5, electric: true, label: 'Research Computing Mainframe' },
+      medical_clinic_unit: { kw: 3.5, electric: true, label: 'Powered Diagnostic & Sterilization Unit' },
     };
     const spec = demandMap[params.kind];
     const unit: MachineUnit = {
@@ -599,7 +637,24 @@ export class EnergyAndIndustrySystem {
           addItemToInventory(inv, MaterialId.COKE, 2, 1.0);
           didWork = true;
         }
-      } else if (m.kind === 'forge_bellows' || m.kind === 'electric_motor' || m.kind === 'powered_pump' || m.kind === 'steam_engine') {
+      } else if (m.kind === 'programmable_cnc' || m.kind === 'robotic_arm') {
+        if (getItemCount(inv, MaterialId.STEEL_INGOT) >= 1) {
+          removeItemFromInventory(inv, MaterialId.STEEL_INGOT, 1);
+          addItemToInventory(inv, MaterialId.COMPOSITE_PANEL, 1, 1.0);
+          didWork = true;
+        } else {
+          didWork = true; // standby precision tooling support
+        }
+      } else if (
+        m.kind === 'forge_bellows' ||
+        m.kind === 'electric_motor' ||
+        m.kind === 'powered_pump' ||
+        m.kind === 'steam_engine' ||
+        m.kind === 'delivery_drone' ||
+        m.kind === 'automated_harvester' ||
+        m.kind === 'computing_mainframe' ||
+        m.kind === 'medical_clinic_unit'
+      ) {
         didWork = true;
       }
 
@@ -622,11 +677,13 @@ export class EnergyAndIndustrySystem {
     dtDays: number;
     sunlightFactor: number; // 0..1
     windFactor: number; // 0..1
+    weatherFactor?: number; // 0.25..1.0 cloud/storm attenuation
     demandByClanKw?: Map<string, number>;
     hydroBonusKwByClan?: Map<string, number>;
     clanFuelInventories?: Map<string, Inventory>;
   }): { generatedKwh: number; consumedKwh: number; unmetDemandKwh: number; transmissionLossKwh: number } {
     const { dtDays, sunlightFactor, windFactor } = params;
+    const weatherFactor = Math.max(0.2, Math.min(1.0, params.weatherFactor ?? 0.92));
     if (dtDays <= 0) return { generatedKwh: 0, consumedKwh: 0, unmetDemandKwh: 0, transmissionLossKwh: 0 };
     const dtHours = dtDays * 24;
 
@@ -672,7 +729,12 @@ export class EnergyAndIndustrySystem {
 
       let availFactor = Math.max(0.3, node.condition / 100);
       if (node.kind === 'solar_array') {
-        availFactor *= Math.max(0, Math.min(1, sunlightFactor));
+        const orient = Math.max(0.4, Math.min(1.0, node.orientationFactor ?? 0.92));
+        const shade = Math.max(0, Math.min(0.75, node.shadingFactor ?? 0.06));
+        availFactor *= Math.max(0, Math.min(1, sunlightFactor)) * orient * (1 - shade) * weatherFactor;
+      } else if (node.kind === 'geothermal_plant') {
+        // Geothermal provides steady 24/7 baseload independent of sunlight/weather
+        availFactor *= 0.94;
       } else if (node.kind === 'windmill') {
         availFactor *= Math.max(0.15, Math.min(1, windFactor));
       } else if (spec.fuelMaterialId && spec.fuelPerDayAtFullLoad > 0) {
@@ -797,21 +859,27 @@ export class EnergyAndIndustrySystem {
       if (!gridBlackout && remainingDemand > 0 && batteries.length > 0) {
         for (const bat of batteries) {
           if (remainingDemand <= 0) break;
-          const draw = Math.min(bat.storedKwh, remainingDemand);
+          const dischargeEff = 0.94;
+          const draw = Math.min(bat.storedKwh, remainingDemand / dischargeEff);
+          const delivered = draw * dischargeEff;
           bat.storedKwh = Number((bat.storedKwh - draw).toFixed(3));
-          servedKwh += draw;
-          remainingDemand -= draw;
+          bat.batteryCycles = Number(((bat.batteryCycles ?? 0) + draw / Math.max(1, bat.maxStorageKwh)).toFixed(3));
+          bat.condition = Number(Math.max(20, bat.condition - (draw / Math.max(1, bat.maxStorageKwh)) * 0.12).toFixed(2));
+          servedKwh += delivered;
+          remainingDemand = Math.max(0, remainingDemand - delivered);
         }
       }
 
-      // Store surplus into batteries
+      // Store surplus into batteries (effective capacity degrades gently with condition)
       if (availableKwh > 0 && batteries.length > 0) {
         for (const bat of batteries) {
           if (availableKwh <= 0) break;
-          const room = Math.max(0, bat.maxStorageKwh - bat.storedKwh);
-          const charge = Math.min(room, availableKwh);
-          bat.storedKwh = Number((bat.storedKwh + charge).toFixed(3));
-          availableKwh -= charge;
+          const effectiveCap = bat.maxStorageKwh * Math.max(0.45, bat.condition / 100);
+          const room = Math.max(0, effectiveCap - bat.storedKwh);
+          const chargeInput = Math.min(room / 0.92, availableKwh);
+          const stored = chargeInput * 0.92;
+          bat.storedKwh = Number((bat.storedKwh + stored).toFixed(3));
+          availableKwh -= chargeInput;
         }
       }
 

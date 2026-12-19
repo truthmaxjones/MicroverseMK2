@@ -313,6 +313,102 @@ export function createVoxelMaterials(maxAnisotropy: number, isSoftwareGl: boolea
     return noisyRgb(bright ? saplingBright : saplingLeaf, px, py, 223, 14);
   });
 
+  // 23: Fired Terracotta Brick (staggered kiln-fired masonry with lime mortar)
+  const firedBrickA = hexToRgb('#a64d36');
+  const firedBrickB = hexToRgb('#8f402c');
+  const limeMortar = hexToRgb('#cfc7b8');
+  drawTilePixels(ctx, 23, (px, py) => {
+    const row = Math.floor(py / 6);
+    if (py % 6 === 0 || ((px + (row % 2) * 8) % 16 === 0)) {
+      return noisyRgb(limeMortar, px, py, 231, 8);
+    }
+    const base = tileHash(Math.floor((px + (row % 2) * 8) / 16), row, 232) > 0.5 ? firedBrickA : firedBrickB;
+    return noisyRgb(base, px, py, 233, 10);
+  });
+
+  // 24: Lime Plaster / Stucco (warm architectural troweled finish)
+  const stuccoBase = hexToRgb('#dfd5c3');
+  drawTilePixels(ctx, 24, (px, py) => {
+    const trowel = Math.sin(px * 0.25 + py * 0.35) * 5;
+    const rgb = noisyRgb(stuccoBase, px, py, 241, 8);
+    return [rgb[0] + trowel, rgb[1] + trowel * 0.95, rgb[2] + trowel * 0.85];
+  });
+
+  // 25: Oxidized Copper / Verdigris Patina (weathered bronze-copper roofing)
+  const patinaBase = hexToRgb('#4f9484');
+  const copperWarm = hexToRgb('#9d6b47');
+  drawTilePixels(ctx, 25, (px, py) => {
+    const seam = px % 8 === 0 ? -18 : 0;
+    const raw = tileHash(Math.floor(px / 4), Math.floor(py / 4), 251) > 0.82 ? copperWarm : patinaBase;
+    const rgb = noisyRgb(raw, px, py, 252, 12);
+    return [rgb[0] + seam, rgb[1] + seam, rgb[2] + seam];
+  });
+
+  // 26: Brushed Structural Steel (directional metallic grain + rivets)
+  const steelBase = hexToRgb('#8a96a3');
+  drawTilePixels(ctx, 26, (px, py) => {
+    const brush = (tileHash(0, py, 261) - 0.5) * 14;
+    const rivet = (px === 3 || px === 28) && (py === 3 || py === 28) ? -32 : 0;
+    const border = px === 0 || py === 0 ? -20 : 0;
+    const rgb = noisyRgb(steelBase, px, py, 262, 6);
+    return [rgb[0] + brush + rivet + border, rgb[1] + brush + rivet + border, rgb[2] + brush + rivet + border];
+  });
+
+  // 27: Architectural Glazed Glass (mullion grid + sky specular reflection)
+  const glassBase = hexToRgb('#99cde0');
+  const mullion = hexToRgb('#4b5661');
+  drawTilePixels(ctx, 27, (px, py) => {
+    if (px < 2 || px >= 30 || py < 2 || py >= 30 || px === 16 || py === 16) {
+      return noisyRgb(mullion, px, py, 271, 6);
+    }
+    const diagSheen = Math.abs((px + py) - 24) < 3 ? 28 : 0;
+    const rgb = noisyRgb(glassBase, px, py, 272, 7);
+    return [rgb[0] + diagSheen, rgb[1] + diagSheen, rgb[2] + diagSheen];
+  });
+
+  // 28: Photovoltaic Solar Panel (deep cobalt silicon cells + silver busbars)
+  const pvCell = hexToRgb('#1b325c');
+  const pvBus = hexToRgb('#b6c2cf');
+  drawTilePixels(ctx, 28, (px, py) => {
+    if (px % 8 === 0 || py % 8 === 0) return pvBus;
+    if (px % 4 === 2) {
+      const rgb = noisyRgb(pvCell, px, py, 281, 6);
+      return [rgb[0] + 14, rgb[1] + 18, rgb[2] + 24];
+    }
+    return noisyRgb(pvCell, px, py, 282, 8);
+  });
+
+  // 29: Poured Concrete Slab (matte industrial formwork + expansion joints)
+  const concreteBase = hexToRgb('#a4a8ab');
+  drawTilePixels(ctx, 29, (px, py) => {
+    const joint = px === 0 || py === 16 ? -24 : 0;
+    const pit = tileHash(px, py, 291) > 0.94 ? -16 : 0;
+    const rgb = noisyRgb(concreteBase, px, py, 292, 10);
+    return [rgb[0] + joint + pit, rgb[1] + joint + pit, rgb[2] + joint + pit];
+  });
+
+  // 30: Aerospace Composite Panel (carbon/ceramic thermal tiling)
+  const compBase = hexToRgb('#d8dde3');
+  const compSeam = hexToRgb('#59636e');
+  drawTilePixels(ctx, 30, (px, py) => {
+    if (px % 16 === 0 || py % 16 === 0) return compSeam;
+    const weave = ((px + py) % 2 === 0) ? 5 : -5;
+    const rgb = noisyRgb(compBase, px, py, 301, 5);
+    return [rgb[0] + weave, rgb[1] + weave, rgb[2] + weave];
+  });
+
+  // 31: Lunar Regolith (fine cratered basaltic gray dust)
+  const regolithBase = hexToRgb('#8a8c90');
+  drawTilePixels(ctx, 31, (px, py) => {
+    const d1 = Math.hypot(px - 10, py - 12);
+    const d2 = Math.hypot(px - 23, py - 21);
+    const crater =
+      (d1 < 5 ? (d1 > 3.8 ? 14 : -14) : 0) +
+      (d2 < 4 ? (d2 > 2.9 ? 12 : -12) : 0);
+    const rgb = noisyRgb(regolithBase, px, py, 311, 12);
+    return [rgb[0] + crater, rgb[1] + crater, rgb[2] + crater];
+  });
+
   const atlasTexture = new THREE.CanvasTexture(canvas);
   atlasTexture.colorSpace = THREE.SRGBColorSpace;
   atlasTexture.magFilter = THREE.NearestFilter;

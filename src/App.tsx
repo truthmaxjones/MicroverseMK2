@@ -657,6 +657,7 @@ export default function App() {
       setViewpoints(loadSavedViewpoints(engineRef.current.world.seed));
       sceneRef.current.rebuildAllVisuals();
       sceneRef.current.applySettings();
+      sceneRef.current.syncLightingAfterReload();
       sceneRef.current.resetCameraToCamp();
       setSettings(engineRef.current.settings);
       setSimSpeed(engineRef.current.simSpeed);
@@ -686,6 +687,7 @@ export default function App() {
     seedHistoryCursor(eng.history.events);
     setViewpoints(loadSavedViewpoints(eng.world.seed));
     mgr.rebuildAllVisuals();
+    mgr.syncLightingAfterReload();
     mgr.resetCameraToCamp();
     const data = eng.exportSaveData('autosave', 'Autosave');
     await saveWorldToSlot(data);

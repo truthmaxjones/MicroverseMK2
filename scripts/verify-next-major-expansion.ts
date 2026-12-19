@@ -757,8 +757,8 @@ async function run(): Promise<void> {
   assert(true, 'CivilizationPropsRenderer disposes geometries and materials cleanly');
 
   // 12. Save Schema v10 Round-Trip & Lossless Legacy v2/v3 Migration
-  section('12. Save Schema v10 Round-Trip & Legacy Migration');
-  assert(SAVE_SCHEMA_VERSION === 10, 'SAVE_SCHEMA_VERSION === 10');
+  section('12. Save Schema v11 Round-Trip & Legacy Migration');
+  assert(SAVE_SCHEMA_VERSION === 11, 'SAVE_SCHEMA_VERSION === 11');
   const exported = engine.exportSaveData('test_v10', 'V10 Roundtrip');
   const rehydrated = new SimulationEngine('TEMP-LOAD', undefined, { skipInitialWorld: true });
   rehydrated.importSaveData(exported);
@@ -793,11 +793,11 @@ async function run(): Promise<void> {
   const migratedV2 = migrateSaveData(legacyV2);
   assert(
     migratedV2 !== null &&
-      migratedV2.schemaVersion === 10 &&
+      migratedV2.schemaVersion === 11 &&
       migratedV2.worldFormat === 'legacy_single_valley' &&
       migratedV2.inhabitants.length === 6 &&
       typeof migratedV2.canonicalSimMinutes === 'number',
-    'Legacy v2 6-founder save migrates losslessly to v10 without fabricating founders'
+    'Legacy v2 6-founder save migrates losslessly to v11 without fabricating founders'
   );
 
   const legacyV3 = {
@@ -816,10 +816,10 @@ async function run(): Promise<void> {
   const migratedV3 = migrateSaveData(legacyV3);
   assert(
     migratedV3 !== null &&
-      migratedV3.schemaVersion === 10 &&
+      migratedV3.schemaVersion === 11 &&
       migratedV3.worldFormat === 'six_clans_12' &&
       migratedV3.inhabitants.length === 12,
-    'Legacy v3 12-founder save migrates losslessly to v10 preserving exact founder count'
+    'Legacy v3 12-founder save migrates losslessly to v11 preserving exact founder count'
   );
 
   // 13. Measured Multi-Scale Performance Benchmarks (1k -> 100k Inhabitants)

@@ -1324,6 +1324,73 @@ export const CivilizationAtlas: React.FC<Props> = ({
                 </div>
               </div>
 
+              {/* Civilization Capability Levels (10 Domains × 12 Open-Ended Bands) & Prosperity */}
+              {data.capabilityReport && (
+                <div className="p-3.5 rounded bg-white/[0.025] border border-white/8 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="font-semibold text-white">Civilization Capability Levels (10 Domains)</h3>
+                      <p className="text-[11px] text-slate-400">
+                        Median {data.capabilityReport.bandTitle} · Domain Span Band {data.capabilityReport.lowestBand}–{data.capabilityReport.highestBand} · {data.capabilityReport.emergentCapabilitiesCount} Emergent Prototype(s) ({data.capabilityReport.productionReadyEmergentCount} Production-Ready)
+                      </p>
+                    </div>
+                    <span className="text-[11px] font-mono-num text-slate-300">
+                      Medical: {data.capabilityReport.medicalFacilitiesCount} · Research Inst: {data.capabilityReport.researchInstitutionsCount}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {data.capabilityReport.domainSummaries.map((d) => (
+                      <div key={d.domain} className="p-2.5 rounded bg-white/[0.025] border border-white/8 flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-xs font-medium text-white truncate">{d.label}</div>
+                          <div className="text-[11px] text-slate-400 font-mono-num">
+                            {d.highestMaturity.replace(/_/g, ' ')} · {d.totalActiveFacilities} fac · {d.totalVerifiedOperations} ops
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <div className="text-xs font-mono-num font-semibold text-emerald-300">Band {d.maxBand}</div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  {data.capabilityReport.prosperityByClan.length > 0 && (
+                    <div className="overflow-x-auto border border-white/8 rounded">
+                      <table className="w-full text-left border-collapse text-[11px] font-mono-num">
+                        <thead className="bg-white/[0.04] text-slate-400">
+                          <tr>
+                            <th className="py-1.5 px-2.5 font-sans font-medium">Clan Prosperity</th>
+                            <th className="py-1.5 px-2">Health</th>
+                            <th className="py-1.5 px-2">Food</th>
+                            <th className="py-1.5 px-2">Shelter</th>
+                            <th className="py-1.5 px-2">Water</th>
+                            <th className="py-1.5 px-2">Edu</th>
+                            <th className="py-1.5 px-2">Infra</th>
+                            <th className="py-1.5 px-2">Culture</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-white/8">
+                          {data.capabilityReport.prosperityByClan.map((p) => {
+                            const cname = data.clans.find((c) => c.id === p.clanId)?.name ?? p.clanId;
+                            return (
+                              <tr key={p.clanId} className="hover:bg-white/[0.02]">
+                                <td className="py-1.5 px-2.5 font-sans text-white">{cname}</td>
+                                <td className="py-1.5 px-2 text-emerald-300">{p.health}</td>
+                                <td className="py-1.5 px-2 text-amber-200">{p.foodSecurity}</td>
+                                <td className="py-1.5 px-2 text-slate-200">{p.shelterQuality}</td>
+                                <td className="py-1.5 px-2 text-sky-300">{p.waterSanitation}</td>
+                                <td className="py-1.5 px-2 text-slate-200">{p.education}</td>
+                                <td className="py-1.5 px-2 text-slate-200">{p.infrastructure}</td>
+                                <td className="py-1.5 px-2 text-slate-300">{p.culturalLife}</td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Authoritative Unified Invention Registry */}
               {data.unifiedInventionRegistry && data.unifiedInventionRegistry.length > 0 && (
                 <div className="p-3.5 rounded bg-white/[0.025] border border-white/8 space-y-2">
@@ -1596,6 +1663,62 @@ export const CivilizationAtlas: React.FC<Props> = ({
                     </div>
                   );
                 })}
+              </div>
+
+              {/* Dynamic Expandable Storage & Wish Reward Escrow */}
+              {data.storageSummary && (
+                <div className="p-3.5 rounded bg-white/[0.025] border border-white/8 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="font-semibold text-white">Dynamic Expandable Storage &amp; Wish Reward Escrow</h3>
+                    <span className="text-[11px] font-mono-num text-slate-400">
+                      {data.storageSummary.totalContainers} containers · {Math.round(data.storageSummary.totalUsedMassKg)} / {Math.round(data.storageSummary.totalCapacityKg)} kg ({Math.round(data.storageSummary.utilizationRatio * 100)}%)
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] font-mono-num">
+                    <div className="p-2 rounded bg-white/[0.03] border border-white/8">
+                      <div className="text-slate-400">Warehouses / Granaries</div>
+                      <div className="text-white font-semibold mt-0.5">{data.storageSummary.warehousesAndGranaries}</div>
+                    </div>
+                    <div className="p-2 rounded bg-white/[0.03] border border-white/8">
+                      <div className="text-slate-400">Cold Storage Vaults</div>
+                      <div className="text-sky-300 font-semibold mt-0.5">{data.storageSummary.coldStorageCount}</div>
+                    </div>
+                    <div className="p-2 rounded bg-white/[0.03] border border-white/8">
+                      <div className="text-slate-400">Auto-Expansions / Relocations</div>
+                      <div className="text-emerald-300 font-semibold mt-0.5">
+                        {data.storageSummary.autoExpansionsCompleted} / {data.storageSummary.relocationsCompleted}
+                      </div>
+                    </div>
+                    <div className="p-2 rounded bg-white/[0.03] border border-white/8">
+                      <div className="text-slate-400">Pending Escrow Units</div>
+                      <div className="text-amber-300 font-semibold mt-0.5">
+                        {data.storageSummary.totalEscrowedUnits} ({data.storageSummary.totalEscrowDeliveriesCompleted} delivered)
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Exploration Expeditions & Lunar Spaceflight */}
+              <div className="p-3.5 rounded bg-white/[0.025] border border-white/8 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="font-semibold text-white">Exploration Expeditions &amp; Spaceflight</h3>
+                  <span className="text-[11px] font-mono-num text-slate-400">
+                    Expeditions: {data.expeditions?.length ?? 0} · Space Missions: {data.spaceMissions?.length ?? 0} · Lunar Outposts: {data.lunarSettlements?.length ?? 0}
+                  </span>
+                </div>
+                {(data.lunarSettlements?.length ?? 0) > 0 && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+                    {data.lunarSettlements.map((ls) => (
+                      <div key={ls.id} className="p-2.5 rounded bg-white/[0.03] border border-white/8">
+                        <div className="font-semibold text-white">{ls.name}</div>
+                        <div className="text-slate-400 font-mono-num">
+                          Pop {ls.population} · {ls.solarPowerKw}kW Solar · O₂ {ls.oxygenReserveDays}d · H₂O {ls.waterReserveDays}d
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
           )}

@@ -149,6 +149,8 @@ export interface Greenhouse {
   frostProtected: boolean;
   moistureRetention: number; // 0..1 (reduces evaporative drying)
   yieldMultiplier: number; // 1.25..1.45
+  /** Facility architecture: classic glass greenhouse, hydroponic bay, or powered vertical farm */
+  facilityType?: 'greenhouse' | 'hydroponic_bay' | 'vertical_farm';
   enclosedPlotIds: string[];
   builtDay: number;
 }
@@ -367,9 +369,23 @@ export class AgricultureSystem {
     tick: number;
     enclosePlotIds?: string[];
     poweredHeating?: boolean;
+    facilityType?: 'greenhouse' | 'hydroponic_bay' | 'vertical_farm';
     history?: HistoryLog;
   }): Greenhouse | null {
-    const { clan, householdId, x, y, z, materialSource, day, tick, enclosePlotIds, poweredHeating = false, history } = params;
+    const {
+      clan,
+      householdId,
+      x,
+      y,
+      z,
+      materialSource,
+      day,
+      tick,
+      enclosePlotIds,
+      poweredHeating = false,
+      facilityType = 'greenhouse',
+      history,
+    } = params;
 
     const glazingMat =
       getItemCount(materialSource, MaterialId.GLASS_PANE) >= 2 ? MaterialId.GLASS_PANE : null;
@@ -407,6 +423,21 @@ export class AgricultureSystem {
       }
     }
 
+    const moistureRetention =
+      facilityType === 'vertical_farm' ? 0.92 : facilityType === 'hydroponic_bay' ? 0.85 : 0.65;
+    const yieldMultiplier =
+      facilityType === 'vertical_farm'
+        ? poweredHeating
+          ? 1.85
+          : 1.45
+        : facilityType === 'hydroponic_bay'
+        ? poweredHeating
+          ? 1.55
+          : 1.35
+        : poweredHeating
+        ? 1.4
+        : 1.25;
+
     const gh: Greenhouse = {
       id: ghId,
       clanId: clan.id,
@@ -422,8 +453,9 @@ export class AgricultureSystem {
       poweredHeating,
       temperatureBonusC: poweredHeating ? 14 : 9,
       frostProtected: true,
-      moistureRetention: 0.65,
-      yieldMultiplier: poweredHeating ? 1.4 : 1.25,
+      moistureRetention,
+      yieldMultiplier,
+      facilityType,
       enclosedPlotIds: enclosed,
       builtDay: day,
     };
@@ -529,6 +561,7 @@ export class AgricultureSystem {
     inhabitants: Inhabitant[];
     knowledge: KnowledgeSystem;
     waterSupplyBonusByClan?: Record<string, number>;
+    spoilageProtectionByClan?: Record<string, number>;
     history?: HistoryLog;
   }): void {
     const {
@@ -541,6 +574,7 @@ export class AgricultureSystem {
       inhabitants,
       knowledge,
       waterSupplyBonusByClan,
+      spoilageProtectionByClan,
       history,
     } = params;
     if (dtDays <= 0) return;
@@ -726,13 +760,15 @@ export class AgricultureSystem {
     const decayInventory = (inv: Inventory, clanId: string | null) => {
       const preserved = knowledge.hasClan(clanId, 'food_preservation');
       const preserveFactor = preserved ? 0.5 : 1.0;
+      const coldStorageReduction = clanId ? Math.max(0, Math.min(0.85, spoilageProtectionByClan?.[clanId] ?? 0)) : 0;
+      const storageFactor = 1 - coldStorageReduction;
       const seasonTempFactor = isSummer ? 1.25 : isWinter ? 0.65 : 1.0;
 
       for (let i = inv.items.length - 1; i >= 0; i--) {
         const item = inv.items[i];
         const shelfDays = getFoodShelfLifeDays(item.materialId);
         if (!shelfDays) continue;
-        const decay = (dtDays / shelfDays) * preserveFactor * seasonTempFactor;
+        const decay = (dtDays / shelfDays) * preserveFactor * storageFactor * seasonTempFactor;
         item.condition = Number(Math.max(0, item.condition - decay).toFixed(4));
         if (item.condition <= 0.05) {
           const spoiled = Math.min(item.quantity, Math.max(1, Math.ceil(item.quantity * 0.25)));

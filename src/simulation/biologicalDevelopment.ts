@@ -494,3 +494,83 @@ export function evaluateSizePhysicalCompatibility(params: {
     reason: `Stair clearance (${targetClearanceM.toFixed(1)}m) blocks ${personHeightM.toFixed(1)}m stature.`,
   };
 }
+
+export interface PhysicalTrainingResult {
+  conditioningDelta: number;
+  overtrained: boolean;
+  fatiguePenalty: number;
+  injuryRiskDelta: number;
+  reason: string;
+}
+
+/**
+ * Models realistic physical conditioning, strength, endurance, and agility training.
+ * Requires adequate rest & nutrition; excessive training without recovery triggers overtraining
+ * fatigue and injury risk instead of unbounded stat growth. Strictly decoupled from intelligence or worth.
+ */
+export function applyPhysicalTraining(params: {
+  bio: BiologicalDevelopmentState;
+  ageYears: number;
+  health: number;
+  nutritionQuality: number; // 0..1
+  trainingHours: number;
+  restHours: number;
+  baseHeightM?: number;
+}): PhysicalTrainingResult {
+  const { bio, ageYears, health, nutritionQuality, trainingHours, restHours, baseHeightM = 1.7 } = params;
+  if (trainingHours <= 0 || health < 25) {
+    return {
+      conditioningDelta: 0,
+      overtrained: false,
+      fatiguePenalty: 0,
+      injuryRiskDelta: 0,
+      reason: health < 25 ? 'Health too low for safe physical training.' : 'No training performed.',
+    };
+  }
+
+  const safeRatio = restHours / Math.max(0.5, trainingHours);
+  const overtrained = trainingHours > 4.5 || safeRatio < 1.2 || bio.recoveryScore < 0.35;
+
+  if (overtrained) {
+    const fatiguePenalty = Number(Math.min(28, (trainingHours - Math.min(trainingHours, 3.0)) * 4.5 + (safeRatio < 1.2 ? 6 : 0)).toFixed(1));
+    const injuryRiskDelta = Number(Math.min(0.35, 0.06 + fatiguePenalty * 0.008).toFixed(3));
+    bio.recoveryScore = Number(Math.max(0.1, bio.recoveryScore - 0.14).toFixed(3));
+    bio.conditioningScore = Number(Math.max(0.15, bio.conditioningScore - 0.015).toFixed(3));
+    const scaled = computeScaledPhysicalMultipliers(bio.sizeMultiplier, bio.conditioningScore, baseHeightM);
+    bio.strengthMultiplier = scaled.strengthMultiplier;
+    bio.carryCapacityMultiplier = scaled.carryCapacityMultiplier;
+    bio.speedMultiplier = scaled.speedMultiplier;
+    bio.enduranceMultiplier = scaled.enduranceMultiplier;
+    bio.workCapacityMultiplier = scaled.workCapacityMultiplier;
+    return {
+      conditioningDelta: -0.015,
+      overtrained: true,
+      fatiguePenalty,
+      injuryRiskDelta,
+      reason: 'Overtraining without adequate recovery caused fatigue and elevated strain risk.',
+    };
+  }
+
+  const ageFactor = ageYears < 14 ? 0.65 : ageYears > 65 ? 0.55 : 1.0;
+  const nutritionFactor = 0.45 + Math.max(0, Math.min(1, nutritionQuality)) * 0.55;
+  const rawGain = Math.min(0.065, trainingHours * 0.014) * ageFactor * nutritionFactor * (1.15 - bio.conditioningScore * 0.5);
+  const prev = bio.conditioningScore;
+  bio.conditioningScore = Number(Math.min(1.0, prev + rawGain).toFixed(3));
+  const delta = Number((bio.conditioningScore - prev).toFixed(3));
+
+  const scaled = computeScaledPhysicalMultipliers(bio.sizeMultiplier, bio.conditioningScore, baseHeightM);
+  bio.strengthMultiplier = scaled.strengthMultiplier;
+  bio.carryCapacityMultiplier = scaled.carryCapacityMultiplier;
+  bio.speedMultiplier = scaled.speedMultiplier;
+  bio.enduranceMultiplier = scaled.enduranceMultiplier;
+  bio.workCapacityMultiplier = scaled.workCapacityMultiplier;
+
+  return {
+    conditioningDelta: delta,
+    overtrained: false,
+    fatiguePenalty: Number((trainingHours * 2.2).toFixed(1)),
+    injuryRiskDelta: 0.005,
+    reason: `Conditioning improved by +${delta.toFixed(3)} with healthy recovery balance.`,
+  };
+}
+

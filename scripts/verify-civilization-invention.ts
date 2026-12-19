@@ -49,7 +49,7 @@ function runSuite(): void {
     initialAtlas.clanIntelligence.every((ci) => Boolean(ci.culture) && ci.priorityExplanations.length > 0);
   record(
     '1. Aquatic Fish Ecosystem, Emergent Culture & Clan Intelligence Init',
-    initialFishShoals >= 6 && initialTotalFish >= 60 && allClansHaveCulture && SAVE_SCHEMA_VERSION === 10,
+    initialFishShoals >= 6 && initialTotalFish >= 60 && allClansHaveCulture && SAVE_SCHEMA_VERSION === 11,
     `shoals=${initialFishShoals}, fish=${initialTotalFish}, clanIntel=${initialAtlas.clanIntelligence.length}/6, schema=v${SAVE_SCHEMA_VERSION}`
   );
 

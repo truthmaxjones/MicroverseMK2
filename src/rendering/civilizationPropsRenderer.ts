@@ -35,6 +35,10 @@ export class CivilizationPropsRenderer {
   private vehicleInst: THREE.InstancedMesh;
   private sharedTownPlazaInst: THREE.InstancedMesh;
   private sharedTownCanopyInst: THREE.InstancedMesh;
+  private storageFacilityInst: THREE.InstancedMesh;
+  private craneRigInst: THREE.InstancedMesh;
+  private civicFacilityInst: THREE.InstancedMesh;
+  private spaceportPadInst: THREE.InstancedMesh;
 
   private readonly dummy = new THREE.Object3D();
   private readonly color = new THREE.Color();
@@ -181,6 +185,38 @@ export class CivilizationPropsRenderer {
       16,
       true
     );
+
+    // 7. Dynamic Storage Containers & Warehouses (granaries, silos, warehouses, cold storage, fuel depots)
+    this.storageFacilityInst = makeInst(
+      makeBox(2.4, 2.0, 2.8),
+      trackMat(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.76, metalness: 0.14 })),
+      96,
+      true
+    );
+
+    // 8. Climbing, Scaffolding & Crane Derricks
+    this.craneRigInst = makeInst(
+      makeBox(0.9, 5.2, 0.9),
+      trackMat(new THREE.MeshStandardMaterial({ color: 0xc7923a, roughness: 0.65, metalness: 0.35 })),
+      48,
+      true
+    );
+
+    // 9. Civic Medical Clinics, Hospitals & Research Institutions
+    this.civicFacilityInst = makeInst(
+      makeBox(3.8, 2.9, 4.2),
+      trackMat(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.7, metalness: 0.1 })),
+      48,
+      true
+    );
+
+    // 10. Spaceport Launchpads & Airfield Pads
+    this.spaceportPadInst = makeInst(
+      makeCyl(5.2, 5.8, 0.55, 12),
+      trackMat(new THREE.MeshStandardMaterial({ color: 0x6b747d, roughness: 0.82, metalness: 0.25 })),
+      16,
+      true
+    );
   }
 
   public sync(engine: SimulationEngine, nowMs: number, animTimeSec: number): void {
@@ -283,6 +319,8 @@ export class CivilizationPropsRenderer {
       this.color.setHex(
         g.kind === 'solar_array'
           ? 0x1e3a5f
+          : g.kind === 'geothermal_plant'
+          ? 0x4f7d78
           : g.kind === 'coal_generator' || g.kind === 'steam_boiler'
           ? 0x5c534c
           : 0xd8dee6
@@ -389,6 +427,111 @@ export class CivilizationPropsRenderer {
     this.sharedTownCanopyInst.count = townCount;
     this.sharedTownPlazaInst.instanceMatrix.needsUpdate = true;
     this.sharedTownCanopyInst.instanceMatrix.needsUpdate = true;
+
+    // 9. Dynamic Storage Containers & Warehouses
+    let storageCount = 0;
+    const containers = engine.storageLogistics?.containers ?? [];
+    for (let i = 0; i < containers.length && storageCount < 96; i++) {
+      const c = containers[i];
+      const gy = getY(c.x, c.z);
+      const isLarge =
+        c.kind === 'warehouse' ||
+        c.kind === 'cold_storage' ||
+        c.kind === 'silo' ||
+        c.kind === 'granary' ||
+        c.kind === 'fuel_depot' ||
+        c.kind === 'hazmat_vault';
+      const sx = isLarge ? 1.45 : c.kind === 'root_cellar' ? 1.05 : 0.45;
+      const sy = c.kind === 'silo' ? 2.1 : isLarge ? 1.35 : c.kind === 'root_cellar' ? 0.95 : 0.42;
+      const sz = isLarge ? 1.45 : c.kind === 'root_cellar' ? 1.05 : 0.45;
+      this.dummy.position.set(c.x, gy + sy, c.z);
+      this.dummy.rotation.set(0, 0, 0);
+      this.dummy.scale.set(sx, sy, sz);
+      this.dummy.updateMatrix();
+      this.storageFacilityInst.setMatrixAt(storageCount, this.dummy.matrix);
+      this.color.setHex(
+        c.kind === 'cold_storage'
+          ? 0x8fb8cc
+          : c.kind === 'fuel_depot'
+          ? 0x616973
+          : c.kind === 'hazmat_vault'
+          ? 0x8f7d3a
+          : c.kind === 'silo' || c.kind === 'granary'
+          ? 0xc8a97e
+          : 0x9c7248
+      );
+      this.storageFacilityInst.setColorAt(storageCount, this.color);
+      storageCount++;
+    }
+    this.storageFacilityInst.count = storageCount;
+    this.storageFacilityInst.instanceMatrix.needsUpdate = true;
+    if (this.storageFacilityInst.instanceColor) this.storageFacilityInst.instanceColor.needsUpdate = true;
+
+    // 10. Cranes, Hoists & Scaffolding Rigs
+    let craneCount = 0;
+    const comps = engine.modularConstruction?.components ?? [];
+    for (let i = 0; i < comps.length && craneCount < 48; i++) {
+      const comp = comps[i];
+      if (comp.kind !== 'crane_derrick' && comp.kind !== 'hoist_rig' && comp.kind !== 'scaffolding') continue;
+      const prop = engine.housing?.properties?.find((p) => p.id === comp.propertyId);
+      if (!prop) continue;
+      const gy = getY(prop.origin.x + 2, prop.origin.z + 2);
+      const scaleY = comp.kind === 'crane_derrick' ? 1.6 : comp.kind === 'hoist_rig' ? 0.9 : 0.65;
+      this.dummy.position.set(prop.origin.x + 2, gy + 2.6 * scaleY, prop.origin.z + 2);
+      this.dummy.rotation.set(0, 0, 0);
+      this.dummy.scale.set(1, scaleY, 1);
+      this.dummy.updateMatrix();
+      this.craneRigInst.setMatrixAt(craneCount++, this.dummy.matrix);
+    }
+    this.craneRigInst.count = craneCount;
+    this.craneRigInst.instanceMatrix.needsUpdate = true;
+
+    // 11. Medical Facilities & Research Institutions
+    let civicCount = 0;
+    const medFacilities = engine.capabilities?.medicalFacilities ?? [];
+    for (let i = 0; i < medFacilities.length && civicCount < 48; i++) {
+      const f = medFacilities[i];
+      const gy = getY(f.x, f.z);
+      this.dummy.position.set(f.x, gy + 1.45, f.z);
+      this.dummy.rotation.set(0, 0, 0);
+      this.dummy.scale.set(f.kind === 'hospital' ? 1.4 : 0.95, f.kind === 'hospital' ? 1.35 : 0.9, f.kind === 'hospital' ? 1.4 : 0.95);
+      this.dummy.updateMatrix();
+      this.civicFacilityInst.setMatrixAt(civicCount, this.dummy.matrix);
+      this.color.setHex(0xe2e8ee);
+      this.civicFacilityInst.setColorAt(civicCount, this.color);
+      civicCount++;
+    }
+    const institutions = engine.capabilities?.researchInstitutions ?? [];
+    for (let i = 0; i < institutions.length && civicCount < 48; i++) {
+      const inst = institutions[i];
+      const gy = getY(inst.x, inst.z);
+      this.dummy.position.set(inst.x, gy + 1.5, inst.z);
+      this.dummy.rotation.set(0, 0, 0);
+      this.dummy.scale.set(inst.kind === 'university' ? 1.45 : 1.0, inst.kind === 'university' ? 1.3 : 1.0, inst.kind === 'university' ? 1.45 : 1.0);
+      this.dummy.updateMatrix();
+      this.civicFacilityInst.setMatrixAt(civicCount, this.dummy.matrix);
+      this.color.setHex(0xc9b48c);
+      this.civicFacilityInst.setColorAt(civicCount, this.color);
+      civicCount++;
+    }
+    this.civicFacilityInst.count = civicCount;
+    this.civicFacilityInst.instanceMatrix.needsUpdate = true;
+    if (this.civicFacilityInst.instanceColor) this.civicFacilityInst.instanceColor.needsUpdate = true;
+
+    // 12. Spaceport & Airfield Pads
+    let padCount = 0;
+    for (const infra of engine.transportation.infrastructure) {
+      if (padCount >= 16) break;
+      if (infra.kind !== 'spaceport' && infra.kind !== 'airfield') continue;
+      const gy = getY(infra.from.x, infra.from.z);
+      this.dummy.position.set(infra.from.x, gy + 0.3, infra.from.z);
+      this.dummy.rotation.set(0, 0, 0);
+      this.dummy.scale.set(infra.kind === 'spaceport' ? 1.3 : 1.0, 1, infra.kind === 'spaceport' ? 1.3 : 1.0);
+      this.dummy.updateMatrix();
+      this.spaceportPadInst.setMatrixAt(padCount++, this.dummy.matrix);
+    }
+    this.spaceportPadInst.count = padCount;
+    this.spaceportPadInst.instanceMatrix.needsUpdate = true;
   }
 
   public dispose(): void {

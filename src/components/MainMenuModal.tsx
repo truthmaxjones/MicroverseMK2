@@ -349,6 +349,69 @@ export const MainMenuModal: React.FC<Props> = ({
                   ))}
                 </div>
               </div>
+
+              <div className="flex items-center justify-between gap-4 pt-3 border-t border-white/10">
+                <div>
+                  <div className="font-medium text-white">Reduce Flashing (Photosensitivity Safety)</div>
+                  <div className="text-xs text-slate-400">Enforces calm, slew-rate-limited sky & light blending across 1x–5x speeds.</div>
+                </div>
+                <button
+                  onClick={() =>
+                    onUpdateSettings({ ...settings, reduceFlashing: settings.reduceFlashing === false })
+                  }
+                  className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    settings.reduceFlashing !== false
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-white/10 text-slate-300'
+                  }`}
+                >
+                  {settings.reduceFlashing !== false ? 'Enabled' : 'Standard'}
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between gap-4 pt-3 border-t border-white/10">
+                <div>
+                  <div className="font-medium text-white">Reduce Motion</div>
+                  <div className="text-xs text-slate-400">Calms cloud drift, transitions, and ambient motion while keeping simulation intact.</div>
+                </div>
+                <button
+                  onClick={() =>
+                    onUpdateSettings({ ...settings, reduceMotion: settings.reduceMotion === false })
+                  }
+                  className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    settings.reduceMotion !== false
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-white/10 text-slate-300'
+                  }`}
+                >
+                  {settings.reduceMotion !== false ? 'Enabled' : 'Off'}
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between gap-4 pt-3 border-t border-white/10">
+                <div>
+                  <div className="font-medium text-white">Sky Lighting Presentation</div>
+                  <div className="text-xs text-slate-400">Decoupled visual sky rhythm (canonical 10 yr/hr simulation clock stays exact).</div>
+                </div>
+                <div className="flex items-center gap-1 bg-black/40 p-1 rounded-md border border-white/10">
+                  {[
+                    { label: 'Gentle Cycle', val: 'gentle_cycle' as const },
+                    { label: 'Steady Daylight', val: 'steady_daylight' as const },
+                  ].map((opt) => (
+                    <button
+                      key={opt.val}
+                      onClick={() => onUpdateSettings({ ...settings, lightingMode: opt.val })}
+                      className={`px-2.5 py-1 text-xs rounded transition-colors whitespace-nowrap shrink-0 ${
+                        (settings.lightingMode ?? 'gentle_cycle') === opt.val
+                          ? 'bg-emerald-600 text-white'
+                          : 'text-slate-300 hover:bg-white/10'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
             </div>
           )}
         </div>

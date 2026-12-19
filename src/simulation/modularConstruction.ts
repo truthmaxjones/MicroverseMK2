@@ -31,7 +31,11 @@ export type ModularComponentKind =
   | 'furniture_bed'
   | 'furniture_table'
   | 'storage_chest'
-  | 'scaffolding';
+  | 'scaffolding'
+  | 'ladder'
+  | 'hoist_rig'
+  | 'crane_derrick'
+  | 'elevator_shaft';
 
 export interface ModularComponent {
   id: string;
@@ -57,6 +61,16 @@ export interface ModularComponent {
   storyLevel?: number;
   /** Architectural style tag derived from clan craft culture or post-contact hybridization */
   architecturalStyle?: string;
+  /** Rated safe load limit in kg for hoists, cranes, scaffolding, and elevators */
+  loadLimitKg?: number;
+  /** Whether inhabitants can safely climb this access component */
+  climbable?: boolean;
+  /** Whether anchored with safety harness/tie-off */
+  safetyAnchored?: boolean;
+  /** Whether active electrical/mechanical power is required for lift operation */
+  requiresPower?: boolean;
+  /** Deterministic procedural PBR surface finish tag */
+  surfaceFinish?: string;
 }
 
 export interface StructuralValidationResult {
@@ -135,6 +149,25 @@ const DEFAULT_COMPONENT_MATERIALS: Record<ModularComponentKind, { units: number;
   furniture_table: { units: 2, loadBearing: false, w: 1.2, h: 0.85, l: 1.6 },
   storage_chest: { units: 2, loadBearing: false, w: 1.0, h: 0.8, l: 0.8 },
   scaffolding: { units: 2, loadBearing: false, w: 1.4, h: 2.5, l: 1.4 },
+  ladder: { units: 1, loadBearing: false, w: 0.6, h: 3.2, l: 0.25 },
+  hoist_rig: { units: 3, loadBearing: true, w: 1.4, h: 4.0, l: 1.4 },
+  crane_derrick: { units: 6, loadBearing: true, w: 2.4, h: 9.5, l: 2.4 },
+  elevator_shaft: { units: 6, loadBearing: true, w: 2.0, h: 6.0, l: 2.0 },
+};
+
+const COMPONENT_ACCESS_SPECS: Partial<
+  Record<
+    ModularComponentKind,
+    { loadLimitKg: number; climbable: boolean; safetyAnchored: boolean; requiresPower: boolean }
+  >
+> = {
+  scaffolding: { loadLimitKg: 420, climbable: true, safetyAnchored: true, requiresPower: false },
+  ladder: { loadLimitKg: 180, climbable: true, safetyAnchored: true, requiresPower: false },
+  ladder_ramp: { loadLimitKg: 240, climbable: true, safetyAnchored: true, requiresPower: false },
+  staircase: { loadLimitKg: 650, climbable: true, safetyAnchored: true, requiresPower: false },
+  hoist_rig: { loadLimitKg: 850, climbable: false, safetyAnchored: true, requiresPower: false },
+  crane_derrick: { loadLimitKg: 4800, climbable: true, safetyAnchored: true, requiresPower: true },
+  elevator_shaft: { loadLimitKg: 2200, climbable: false, safetyAnchored: true, requiresPower: true },
 };
 
 export class ModularConstructionSystem {
@@ -159,6 +192,8 @@ export class ModularConstructionSystem {
     lockedByHouseholdId?: string | null;
     storyLevel?: number;
     architecturalStyle?: string;
+    surfaceFinish?: string;
+    safetyAnchored?: boolean;
     enforceStructuralSupport?: boolean;
   }): ModularComponent {
     if (params.enforceStructuralSupport) {
@@ -168,6 +203,7 @@ export class ModularConstructionSystem {
       }
     }
     const defaults = DEFAULT_COMPONENT_MATERIALS[params.kind];
+    const accessSpec = COMPONENT_ACCESS_SPECS[params.kind];
     const quality = params.quality ?? 'ordinary';
     const eng = getMaterialEngineeringProperties(params.materialId, quality);
 
@@ -191,6 +227,11 @@ export class ModularConstructionSystem {
       lastMaintainedDay: params.day,
       storyLevel: params.storyLevel ?? (params.kind === 'foundation' ? 0 : 1),
       architecturalStyle: params.architecturalStyle,
+      loadLimitKg: accessSpec ? Math.round(accessSpec.loadLimitKg * (eng.durability / 75)) : undefined,
+      climbable: accessSpec?.climbable,
+      safetyAnchored: params.safetyAnchored ?? accessSpec?.safetyAnchored,
+      requiresPower: accessSpec?.requiresPower,
+      surfaceFinish: params.surfaceFinish,
     };
 
     this.components.push(comp);
@@ -216,8 +257,14 @@ export class ModularConstructionSystem {
     );
     const hasWall = existing.some((c) => c.kind === 'wall_section' && c.condition > 20);
 
-    if (kind === 'foundation' || kind === 'scaffolding') {
-      return { valid: true, reason: 'Ground-anchored structural element.', missingSupportKinds: [] };
+    if (
+      kind === 'foundation' ||
+      kind === 'scaffolding' ||
+      kind === 'ladder' ||
+      kind === 'hoist_rig' ||
+      kind === 'crane_derrick'
+    ) {
+      return { valid: true, reason: 'Ground-anchored structural or access element.', missingSupportKinds: [] };
     }
     if (!hasFoundation && kind !== 'ladder_ramp') {
       return {
@@ -248,6 +295,87 @@ export class ModularConstructionSystem {
       };
     }
     return { valid: true, reason: 'Structural load path verified.', missingSupportKinds: [] };
+  }
+
+  /**
+   * Validates heavy lifting via hoist_rig, crane_derrick, or elevator_shaft against
+   * rated load limits, structural condition, safety anchoring, and power availability.
+   */
+  public validateLiftOperation(
+    componentId: string,
+    loadKg: number,
+    hasPower: boolean
+  ): { allowed: boolean; maxSafeKg: number; reason: string } {
+    const comp = this.components.find((c) => c.id === componentId);
+    if (!comp) return { allowed: false, maxSafeKg: 0, reason: 'Lifting component not found.' };
+    if (comp.condition < 30) {
+      return { allowed: false, maxSafeKg: 0, reason: `${comp.kind} condition too low (${comp.condition}%) for safe lifting.` };
+    }
+    if (comp.safetyAnchored === false) {
+      return { allowed: false, maxSafeKg: 0, reason: `${comp.kind} is not safely anchored.` };
+    }
+    if (comp.requiresPower && !hasPower) {
+      return { allowed: false, maxSafeKg: 0, reason: `${comp.kind} requires active power supply.` };
+    }
+    const rated = comp.loadLimitKg ?? 0;
+    const maxSafeKg = Math.round(rated * Math.max(0.4, comp.condition / 100));
+    if (maxSafeKg <= 0) {
+      return { allowed: false, maxSafeKg: 0, reason: `${comp.kind} is not rated for vertical lifting.` };
+    }
+    if (loadKg > maxSafeKg) {
+      return {
+        allowed: false,
+        maxSafeKg,
+        reason: `Load (${loadKg}kg) exceeds safe working limit (${maxSafeKg}kg) of ${comp.kind}.`,
+      };
+    }
+    return { allowed: true, maxSafeKg, reason: `Safe lift approved (${loadKg}kg / ${maxSafeKg}kg max).` };
+  }
+
+  /**
+   * Checks whether a property has continuous, safe climbable vertical access (ladders, scaffolding,
+   * stairs, cranes, or powered elevators) to reach `targetHeightM`.
+   */
+  public validateClimbingAccess(
+    propertyId: string,
+    targetHeightM: number,
+    hasPower = false
+  ): { reachable: boolean; maxReachableHeightM: number; accessKinds: ModularComponentKind[]; reason: string } {
+    if (targetHeightM <= 2.2) {
+      return { reachable: true, maxReachableHeightM: 2.2, accessKinds: [], reason: 'Ground reach sufficient.' };
+    }
+    const comps = this.getPropertyComponents(propertyId).filter((c) => c.condition >= 30);
+    let maxHeight = 2.2;
+    const kinds: ModularComponentKind[] = [];
+    for (const c of comps) {
+      if (c.kind === 'elevator_shaft') {
+        if (hasPower) {
+          maxHeight += c.heightM;
+          kinds.push(c.kind);
+        }
+      } else if (
+        c.climbable ||
+        c.kind === 'ladder' ||
+        c.kind === 'ladder_ramp' ||
+        c.kind === 'scaffolding' ||
+        c.kind === 'staircase' ||
+        c.kind === 'crane_derrick'
+      ) {
+        if (c.safetyAnchored !== false) {
+          maxHeight += c.heightM;
+          kinds.push(c.kind);
+        }
+      }
+    }
+    const reachable = maxHeight >= targetHeightM;
+    return {
+      reachable,
+      maxReachableHeightM: Number(maxHeight.toFixed(1)),
+      accessKinds: kinds,
+      reason: reachable
+        ? `Safe vertical access verified up to ${maxHeight.toFixed(1)}m via ${kinds.join(', ')}.`
+        : `Height ${targetHeightM.toFixed(1)}m exceeds safe access (${maxHeight.toFixed(1)}m); erect ladders, scaffolding, or stairs.`,
+    };
   }
 
   /**

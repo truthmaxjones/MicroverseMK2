@@ -12,6 +12,10 @@ import {
   updateInhabitantRig,
 } from './inhabitantRenderer';
 import { CivilizationPropsRenderer } from './civilizationPropsRenderer';
+import {
+  AuthoritativeDayNightController,
+  type DayNightLightingState,
+} from './dayNightController';
 
 import {
   CubeSpherePlanetRenderer,
@@ -197,6 +201,8 @@ export class MicroverseSceneManager {
   private hemiLight: THREE.HemisphereLight;
   private sunDisc: THREE.Mesh;
   private fog: THREE.FogExp2;
+  private dayNightController = new AuthoritativeDayNightController();
+  private lastLightingState: DayNightLightingState | null = null;
 
   // Interactive hover & raycasting (Observer inspection only)
   private raycaster = new THREE.Raycaster();
@@ -2024,63 +2030,77 @@ export class MicroverseSceneManager {
     }
   }
 
+  public getLightingState(): DayNightLightingState | null {
+    return this.lastLightingState;
+  }
+
+  public syncLightingAfterReload(): void {
+    this.dayNightController.syncOnWorldLoad(this.engine.timeOfDay, {
+      reduceFlashing: this.engine.settings.reduceFlashing !== false,
+      reduceMotion: this.engine.settings.reduceMotion !== false,
+      lightingMode: this.engine.settings.lightingMode ?? 'gentle_cycle',
+    });
+  }
+
   private updateAtmosphereAndLighting(dt: number): void {
-    const h = this.engine.timeOfDay; // 0..24
-    // Sun angle: 6:00 sunrise (0), 12:00 zenith (PI/2), 18:00 sunset (PI)
-    const sunAngle = ((h - 6) / 24) * Math.PI * 2;
-    const sunElev = Math.sin(sunAngle);
-    const sunAzim = Math.cos(sunAngle);
+    const reduceMotion = this.engine.settings.reduceMotion !== false;
+    const lighting = this.dayNightController.update({
+      realDtSec: dt,
+      canonicalTimeOfDay: this.engine.timeOfDay,
+      dayCount: this.engine.dayCount,
+      simSpeed: this.engine.simSpeed,
+      paused: this.engine.paused,
+      config: {
+        reduceFlashing: this.engine.settings.reduceFlashing !== false,
+        reduceMotion,
+        lightingMode: this.engine.settings.lightingMode ?? 'gentle_cycle',
+      },
+    });
+    this.lastLightingState = lighting;
 
     const target = this.controls.target;
     const sunDist = 62;
     this.sunLight.position.set(
-      target.x + sunAzim * sunDist,
-      target.y + Math.max(8, Math.abs(sunElev) * sunDist),
+      target.x + lighting.sunAzimuth * sunDist,
+      target.y + lighting.sunLightHeightFactor * sunDist,
       target.z + 24
     );
     this.sunLight.target.position.copy(target);
     this.sunLight.target.updateMatrixWorld();
 
-    // Visible celestial disc position
+    // Visible celestial disc smoothly tracks elevation without horizon snaps
     this.sunDisc.position.set(
-      target.x + sunAzim * 130,
-      target.y + Math.max(-15, sunElev * 120),
+      target.x + lighting.sunAzimuth * 130,
+      target.y + Math.max(-12, lighting.sunElevation * 118),
       target.z + 48
     );
 
-    const dayFactor = THREE.MathUtils.clamp((sunElev + 0.12) / 0.55, 0, 1);
-    const duskFactor = THREE.MathUtils.clamp(1 - Math.abs(sunElev - 0.06) / 0.28, 0, 1);
+    // Apply slew-rate-limited, C^2 blended colors directly (zero per-frame allocations!)
+    const bg = this.scene.background as THREE.Color;
+    bg.setRGB(lighting.skyColor.r, lighting.skyColor.g, lighting.skyColor.b);
+    this.fog.color.setRGB(lighting.skyColor.r, lighting.skyColor.g, lighting.skyColor.b);
 
-    // Blend sky color: Night deep indigo -> Dawn/Dusk warm apricot-slate -> Crisp Earth daylight blue
-    const nightSky = _colorA.set('#141c2c');
-    const daySky = _colorB.set('#93c2e6');
-    const skyColor = nightSky.clone().lerp(daySky, dayFactor);
-    if (duskFactor > 0.05) {
-      skyColor.lerp(new THREE.Color('#d98c5f'), duskFactor * 0.48);
-    }
+    this.sunLight.intensity = lighting.sunIntensity;
+    this.sunLight.color.setRGB(lighting.sunColor.r, lighting.sunColor.g, lighting.sunColor.b);
 
-    (this.scene.background as THREE.Color).copy(skyColor);
-    this.fog.color.copy(skyColor);
+    this.hemiLight.intensity = lighting.hemiIntensity;
+    this.hemiLight.color.setRGB(lighting.skyColor.r, lighting.skyColor.g, lighting.skyColor.b);
+    this.hemiLight.groundColor.setRGB(lighting.groundColor.r, lighting.groundColor.g, lighting.groundColor.b);
 
-    // Sun light warmth & intensity (moonlit soft glow at night so world remains inspectable)
-    this.sunLight.intensity = 0.45 + dayFactor * 1.75;
-    this.sunLight.color.set('#a8c5eb').lerp(new THREE.Color('#fff1d4'), dayFactor);
-    if (duskFactor > 0.1) {
-      this.sunLight.color.lerp(new THREE.Color('#ffad6b'), duskFactor * 0.55);
-    }
-
-    this.hemiLight.intensity = 0.36 + dayFactor * 0.46;
-    this.hemiLight.color.copy(skyColor);
-    this.hemiLight.groundColor.set('#28241e').lerp(new THREE.Color('#6b5e4a'), dayFactor);
-
-    (this.sunDisc.material as THREE.MeshBasicMaterial).color.set(
-      sunElev >= 0 ? '#fff4c9' : '#c6d8f2'
+    (this.sunDisc.material as THREE.MeshBasicMaterial).color.setRGB(
+      lighting.discColor.r,
+      lighting.discColor.g,
+      lighting.discColor.b
     );
 
-    // Drift procedural clouds gently
+    // Keep renderer toneMappingExposure fixed — zero auto-exposure pumping
+    this.renderer.toneMappingExposure = lighting.exposure;
+
+    // Drift procedural clouds gently (calmly slowed when reduceMotion is active)
+    const cloudSpeedScale = reduceMotion ? 0.35 : 1.0;
     for (let i = 0; i < this.cloudOffsets.length; i++) {
       const c = this.cloudOffsets[i];
-      c.x += c.speed * dt;
+      c.x += c.speed * cloudSpeedScale * dt;
       if (c.x > target.x + 95) c.x = target.x - 95;
       _dummy.position.set(c.x, c.y, c.z);
       _dummy.rotation.set(0, 0, 0);

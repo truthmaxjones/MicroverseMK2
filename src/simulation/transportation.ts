@@ -460,14 +460,75 @@ export interface LogisticsShipment {
   routeCostMultiplier: number;
 }
 
+export type ExpeditionRole = 'scout' | 'cartographer' | 'medic' | 'engineer';
+
+export interface ExplorationExpedition {
+  id: string;
+  clanId: string;
+  name: string;
+  origin: { x: number; z: number };
+  target: { x: number; z: number };
+  currentPos: { x: number; z: number };
+  crewRoles: ExpeditionRole[];
+  foodSupplyDays: number;
+  waterSupplyDays: number;
+  vehicleId: string | null;
+  status: 'outward' | 'mapping' | 'returning' | 'completed' | 'aborted';
+  distanceMappedM: number;
+  landmarksDiscovered: string[];
+  contactedClanIds: string[];
+  launchedDay: number;
+  completedDay: number | null;
+}
+
+export type SpaceMissionKind = 'orbital_satellite' | 'crewed_orbit' | 'lunar_flyby' | 'lunar_landing' | 'lunar_resupply';
+
+export interface SpaceMission {
+  id: string;
+  clanId: string;
+  name: string;
+  kind: SpaceMissionKind;
+  vehicleId: string;
+  crewCount: number;
+  fuelLoaded: number;
+  lifeSupportDays: number;
+  status: 'launched' | 'in_orbit' | 'lunar_transit' | 'succeeded' | 'aborted';
+  launchedDay: number;
+  completedDay: number | null;
+  outcomeNotes: string;
+}
+
+export interface LunarSettlement {
+  id: string;
+  clanId: string;
+  name: string;
+  siteLatitudeDeg: number;
+  siteLongitudeDeg: number;
+  population: number;
+  habitatModules: number;
+  solarPowerKw: number;
+  waterReserveDays: number;
+  foodReserveDays: number;
+  oxygenReserveDays: number;
+  establishedDay: number;
+  missionId: string;
+  operational: boolean;
+}
+
 export interface SerializedTransportationState {
   vehicles: VehicleInstance[];
   infrastructure: TransportInfrastructureNode[];
   shipments: LogisticsShipment[];
   deliveredShipmentIds: string[];
+  expeditions?: ExplorationExpedition[];
+  spaceMissions?: SpaceMission[];
+  lunarSettlements?: LunarSettlement[];
   nextVehicleSeq: number;
   nextInfraSeq: number;
   nextShipmentSeq: number;
+  nextExpeditionSeq?: number;
+  nextMissionSeq?: number;
+  nextLunarSeq?: number;
 }
 
 const INFRA_TRAVEL_COST_MULT: Record<TransportInfraKind, number> = {
@@ -487,10 +548,16 @@ export class TransportationSystem {
   public vehicles: VehicleInstance[] = [];
   public infrastructure: TransportInfrastructureNode[] = [];
   public shipments: LogisticsShipment[] = [];
+  public expeditions: ExplorationExpedition[] = [];
+  public spaceMissions: SpaceMission[] = [];
+  public lunarSettlements: LunarSettlement[] = [];
   private deliveredShipmentIds: Set<string> = new Set();
   private nextVehicleSeq = 1;
   private nextInfraSeq = 1;
   private nextShipmentSeq = 1;
+  private nextExpeditionSeq = 1;
+  private nextMissionSeq = 1;
+  private nextLunarSeq = 1;
 
   /**
    * Registers physical transport infrastructure (trail, road, bridge, dock, harbor, railway, airfield, spaceport).
@@ -915,6 +982,245 @@ export class TransportationSystem {
     });
   }
 
+  /**
+   * Launches an organized exploration expedition with real supplies, crew roles,
+   * and optional vehicle support for cartography and causal first-contact discovery.
+   */
+  public launchExpedition(params: {
+    clanId: string;
+    name: string;
+    origin: { x: number; z: number };
+    target: { x: number; z: number };
+    crewRoles: ExpeditionRole[];
+    foodSupplyDays: number;
+    waterSupplyDays: number;
+    vehicleId?: string | null;
+    day: number;
+  }): { launched: boolean; expedition: ExplorationExpedition | null; reason: string } {
+    if (params.crewRoles.length === 0) {
+      return { launched: false, expedition: null, reason: 'Expedition requires at least one crew member.' };
+    }
+    if (params.foodSupplyDays < 2 || params.waterSupplyDays < 2) {
+      return { launched: false, expedition: null, reason: 'Expedition requires at least 2 days of food and water supplies.' };
+    }
+    const expedition: ExplorationExpedition = {
+      id: `exp_${this.nextExpeditionSeq++}`,
+      clanId: params.clanId,
+      name: params.name,
+      origin: { x: Math.round(params.origin.x), z: Math.round(params.origin.z) },
+      target: { x: Math.round(params.target.x), z: Math.round(params.target.z) },
+      currentPos: { x: Math.round(params.origin.x), z: Math.round(params.origin.z) },
+      crewRoles: [...params.crewRoles],
+      foodSupplyDays: params.foodSupplyDays,
+      waterSupplyDays: params.waterSupplyDays,
+      vehicleId: params.vehicleId ?? null,
+      status: 'outward',
+      distanceMappedM: 0,
+      landmarksDiscovered: [],
+      contactedClanIds: [],
+      launchedDay: params.day,
+      completedDay: null,
+    };
+    this.expeditions.push(expedition);
+    return { launched: true, expedition, reason: `Expedition '${expedition.name}' departed.` };
+  }
+
+  /**
+   * Advances active exploration expeditions, consuming real supplies, mapping terrain distance,
+   * discovering landmarks, and detecting causal proximity contact with other clans.
+   */
+  public stepExpeditions(params: {
+    dtDays: number;
+    day: number;
+    clanCenters?: Array<{ clanId: string; x: number; z: number }>;
+  }): { newlyContacted: Array<{ fromClanId: string; toClanId: string; expeditionId: string }>; completedExpeditions: ExplorationExpedition[] } {
+    const newlyContacted: Array<{ fromClanId: string; toClanId: string; expeditionId: string }> = [];
+    const completedExpeditions: ExplorationExpedition[] = [];
+    if (params.dtDays <= 0) return { newlyContacted, completedExpeditions };
+
+    for (const exp of this.expeditions) {
+      if (exp.status === 'completed' || exp.status === 'aborted') continue;
+
+      const hasCartographer = exp.crewRoles.includes('cartographer');
+      const hasScout = exp.crewRoles.includes('scout');
+      const speedMult = (hasScout ? 1.25 : 1.0) * (exp.vehicleId ? 1.85 : 1.0);
+      const stepDist = 55 * speedMult * params.dtDays;
+
+      exp.foodSupplyDays = Number(Math.max(0, exp.foodSupplyDays - params.dtDays).toFixed(2));
+      exp.waterSupplyDays = Number(Math.max(0, exp.waterSupplyDays - params.dtDays).toFixed(2));
+
+      if ((exp.foodSupplyDays <= 0.5 || exp.waterSupplyDays <= 0.5) && exp.status === 'outward') {
+        exp.status = 'returning';
+      }
+      if (exp.foodSupplyDays <= 0 && exp.waterSupplyDays <= 0) {
+        exp.status = 'aborted';
+        exp.completedDay = params.day;
+        continue;
+      }
+
+      const goal = exp.status === 'returning' ? exp.origin : exp.target;
+      const dx = goal.x - exp.currentPos.x;
+      const dz = goal.z - exp.currentPos.z;
+      const dist = Math.hypot(dx, dz);
+
+      if (dist <= stepDist || dist < 1) {
+        exp.currentPos.x = goal.x;
+        exp.currentPos.z = goal.z;
+        exp.distanceMappedM = Number((exp.distanceMappedM + dist * (hasCartographer ? 1.35 : 1.0)).toFixed(1));
+        if (exp.status === 'outward') {
+          const landmark = `Survey Marker (${goal.x}, ${goal.z})`;
+          if (!exp.landmarksDiscovered.includes(landmark)) exp.landmarksDiscovered.push(landmark);
+          exp.status = 'returning';
+        } else if (exp.status === 'returning') {
+          exp.status = 'completed';
+          exp.completedDay = params.day;
+          completedExpeditions.push(exp);
+        }
+      } else {
+        exp.currentPos.x = Number((exp.currentPos.x + (dx / dist) * stepDist).toFixed(1));
+        exp.currentPos.z = Number((exp.currentPos.z + (dz / dist) * stepDist).toFixed(1));
+        exp.distanceMappedM = Number((exp.distanceMappedM + stepDist * (hasCartographer ? 1.35 : 1.0)).toFixed(1));
+      }
+
+      // Causal first-contact detection when expedition physically enters sight range of another clan
+      if (params.clanCenters) {
+        for (const other of params.clanCenters) {
+          if (other.clanId === exp.clanId) continue;
+          const d = Math.hypot(other.x - exp.currentPos.x, other.z - exp.currentPos.z);
+          if (d <= 45 && !exp.contactedClanIds.includes(other.clanId)) {
+            exp.contactedClanIds.push(other.clanId);
+            newlyContacted.push({ fromClanId: exp.clanId, toClanId: other.clanId, expeditionId: exp.id });
+          }
+        }
+      }
+    }
+
+    return { newlyContacted, completedExpeditions };
+  }
+
+  /**
+   * Launches a strictly prerequisite-gated Space Mission (requires built spaceport,
+   * operational orbital_rocket or lunar_lander, adequate fuel, and trained crew with life support).
+   */
+  public launchSpaceMission(params: {
+    clanId: string;
+    name: string;
+    kind: SpaceMissionKind;
+    vehicleId: string;
+    crewCount: number;
+    lifeSupportDays: number;
+    clanKnowledgeIds: Set<string>;
+    day: number;
+  }): { launched: boolean; mission: SpaceMission | null; reason: string } {
+    const hasSpaceport = this.infrastructure.some(
+      (n) => n.clanId === params.clanId && n.kind === 'spaceport' && n.condition >= 40
+    );
+    if (!hasSpaceport) {
+      return { launched: false, mission: null, reason: 'Space mission requires an operational spaceport.' };
+    }
+    const veh = this.vehicles.find((v) => v.id === params.vehicleId && v.clanId === params.clanId);
+    if (!veh || veh.domain !== 'space') {
+      return { launched: false, mission: null, reason: 'Valid spaceflight vehicle (orbital_rocket or lunar_lander) required.' };
+    }
+    if (params.kind === 'lunar_landing' && veh.typeId !== 'lunar_lander') {
+      return { launched: false, mission: null, reason: 'Lunar landing requires a built lunar_lander vehicle.' };
+    }
+    if (veh.condition < 60) {
+      return { launched: false, mission: null, reason: 'Spacecraft condition too low (<60%) for safe launch.' };
+    }
+    if (veh.fuelUnits < 8) {
+      return { launched: false, mission: null, reason: 'Insufficient rocket propellant loaded (<8 units).' };
+    }
+    if (!params.clanKnowledgeIds.has('orbital_mechanics') || !params.clanKnowledgeIds.has('rocketry_propulsion')) {
+      return { launched: false, mission: null, reason: 'Missing orbital_mechanics or rocketry_propulsion knowledge.' };
+    }
+    if (params.crewCount > 0 && (!params.clanKnowledgeIds.has('life_support_systems') || params.lifeSupportDays < 10)) {
+      return { launched: false, mission: null, reason: 'Crewed spaceflight requires life_support_systems and >=10 days life support.' };
+    }
+
+    const fuelConsumed = Math.min(veh.fuelUnits, params.kind === 'lunar_landing' ? 10 : 8);
+    veh.fuelUnits = Number((veh.fuelUnits - fuelConsumed).toFixed(2));
+    veh.totalTrips += 1;
+    veh.condition = Number(Math.max(20, veh.condition - 12).toFixed(1));
+
+    const mission: SpaceMission = {
+      id: `smis_${this.nextMissionSeq++}`,
+      clanId: params.clanId,
+      name: params.name,
+      kind: params.kind,
+      vehicleId: veh.id,
+      crewCount: Math.max(0, params.crewCount),
+      fuelLoaded: fuelConsumed,
+      lifeSupportDays: params.lifeSupportDays,
+      status: 'succeeded',
+      launchedDay: params.day,
+      completedDay: params.day,
+      outcomeNotes: `${params.kind.replace(/_/g, ' ')} succeeded with ${veh.name}.`,
+    };
+    this.spaceMissions.push(mission);
+    return { launched: true, mission, reason: mission.outcomeNotes };
+  }
+
+  /**
+   * Establishes a persistent Lunar Settlement ONLY after a succeeded lunar_landing mission
+   * with sufficient power, water, food, and oxygen reserves.
+   */
+  public establishLunarSettlement(params: {
+    clanId: string;
+    missionId: string;
+    name: string;
+    population: number;
+    solarPowerKw: number;
+    waterReserveDays: number;
+    foodReserveDays: number;
+    oxygenReserveDays: number;
+    siteLatitudeDeg?: number;
+    siteLongitudeDeg?: number;
+    day: number;
+  }): { established: boolean; settlement: LunarSettlement | null; reason: string } {
+    const mission = this.spaceMissions.find(
+      (m) => m.id === params.missionId && m.clanId === params.clanId && m.kind === 'lunar_landing' && m.status === 'succeeded'
+    );
+    if (!mission) {
+      return { established: false, settlement: null, reason: 'Requires a completed lunar_landing mission.' };
+    }
+    if (
+      params.solarPowerKw < 10 ||
+      params.waterReserveDays < 14 ||
+      params.foodReserveDays < 14 ||
+      params.oxygenReserveDays < 14
+    ) {
+      return {
+        established: false,
+        settlement: null,
+        reason: 'Lunar outpost requires >=10kW solar power and >=14 days of water, food, and oxygen reserves.',
+      };
+    }
+
+    const settlement: LunarSettlement = {
+      id: `lunar_${this.nextLunarSeq++}`,
+      clanId: params.clanId,
+      name: params.name,
+      siteLatitudeDeg: params.siteLatitudeDeg ?? -89.2,
+      siteLongitudeDeg: params.siteLongitudeDeg ?? 12.5,
+      population: Math.max(2, params.population),
+      habitatModules: 1,
+      solarPowerKw: params.solarPowerKw,
+      waterReserveDays: params.waterReserveDays,
+      foodReserveDays: params.foodReserveDays,
+      oxygenReserveDays: params.oxygenReserveDays,
+      establishedDay: params.day,
+      missionId: mission.id,
+      operational: true,
+    };
+    this.lunarSettlements.push(settlement);
+    return {
+      established: true,
+      settlement,
+      reason: `Established persistent lunar outpost '${settlement.name}' (${settlement.population} crew).`,
+    };
+  }
+
   public getSummary() {
     const byDomain: Record<TransportDomain, number> = { land: 0, water: 0, air: 0, space: 0 };
     for (const v of this.vehicles) byDomain[v.domain]++;
@@ -924,6 +1230,10 @@ export class TransportationSystem {
       infrastructureCount: this.infrastructure.length,
       inTransitShipments: this.shipments.filter((s) => s.status === 'in_transit').length,
       deliveredShipments: this.deliveredShipmentIds.size,
+      activeExpeditions: this.expeditions.filter((e) => e.status === 'outward' || e.status === 'returning').length,
+      completedExpeditions: this.expeditions.filter((e) => e.status === 'completed').length,
+      spaceMissionsCount: this.spaceMissions.length,
+      lunarSettlementsCount: this.lunarSettlements.length,
     };
   }
 
@@ -933,9 +1243,15 @@ export class TransportationSystem {
       infrastructure: JSON.parse(JSON.stringify(this.infrastructure)),
       shipments: JSON.parse(JSON.stringify(this.shipments)),
       deliveredShipmentIds: Array.from(this.deliveredShipmentIds),
+      expeditions: JSON.parse(JSON.stringify(this.expeditions)),
+      spaceMissions: JSON.parse(JSON.stringify(this.spaceMissions)),
+      lunarSettlements: JSON.parse(JSON.stringify(this.lunarSettlements)),
       nextVehicleSeq: this.nextVehicleSeq,
       nextInfraSeq: this.nextInfraSeq,
       nextShipmentSeq: this.nextShipmentSeq,
+      nextExpeditionSeq: this.nextExpeditionSeq,
+      nextMissionSeq: this.nextMissionSeq,
+      nextLunarSeq: this.nextLunarSeq,
     };
   }
 
@@ -944,18 +1260,30 @@ export class TransportationSystem {
       this.vehicles = [];
       this.infrastructure = [];
       this.shipments = [];
+      this.expeditions = [];
+      this.spaceMissions = [];
+      this.lunarSettlements = [];
       this.deliveredShipmentIds.clear();
       this.nextVehicleSeq = 1;
       this.nextInfraSeq = 1;
       this.nextShipmentSeq = 1;
+      this.nextExpeditionSeq = 1;
+      this.nextMissionSeq = 1;
+      this.nextLunarSeq = 1;
       return;
     }
     this.vehicles = JSON.parse(JSON.stringify(data.vehicles ?? []));
     this.infrastructure = JSON.parse(JSON.stringify(data.infrastructure ?? []));
     this.shipments = JSON.parse(JSON.stringify(data.shipments ?? []));
+    this.expeditions = JSON.parse(JSON.stringify(data.expeditions ?? []));
+    this.spaceMissions = JSON.parse(JSON.stringify(data.spaceMissions ?? []));
+    this.lunarSettlements = JSON.parse(JSON.stringify(data.lunarSettlements ?? []));
     this.deliveredShipmentIds = new Set(data.deliveredShipmentIds ?? []);
     this.nextVehicleSeq = Number(data.nextVehicleSeq ?? this.vehicles.length + 1);
     this.nextInfraSeq = Number(data.nextInfraSeq ?? this.infrastructure.length + 1);
     this.nextShipmentSeq = Number(data.nextShipmentSeq ?? this.shipments.length + 1);
+    this.nextExpeditionSeq = Number(data.nextExpeditionSeq ?? this.expeditions.length + 1);
+    this.nextMissionSeq = Number(data.nextMissionSeq ?? this.spaceMissions.length + 1);
+    this.nextLunarSeq = Number(data.nextLunarSeq ?? this.lunarSettlements.length + 1);
   }
 }
