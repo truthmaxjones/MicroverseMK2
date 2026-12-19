@@ -33,7 +33,15 @@ export type VehicleTypeId =
   | 'prop_aircraft'
   | 'jet_aircraft'
   | 'orbital_rocket'
-  | 'lunar_lander';
+  | 'lunar_lander'
+  | 'horse_cart'
+  | 'motorcycle'
+  | 'electric_car'
+  | 'tractor'
+  | 'ferry'
+  | 'cargo_ship'
+  | 'submarine'
+  | 'helicopter';
 
 export type TransportInfraKind =
   | 'trail'
@@ -408,6 +416,116 @@ export const VEHICLE_CATALOG: Record<VehicleTypeId, VehicleBlueprintSpec> = {
     wearPer100m: 2.8,
     maintenanceMaterialId: MaterialId.COMPOSITE_PANEL,
   },
+  horse_cart: {
+    typeId: 'horse_cart', name: 'Light Horse Cart', domain: 'land',
+    components: ['timber_chassis', 'iron_rim_wheels', 'axle_bearings', 'harness', 'brake_shoe'],
+    requiredMaterials: [
+      { materialId: MaterialId.TIMBER_PLANK, quantity: 7 },
+      { materialId: MaterialId.IRON_INGOT, quantity: 2 },
+      { materialId: MaterialId.LEATHER, quantity: 2 },
+      { materialId: MaterialId.CORDAGE, quantity: 2 },
+    ],
+    requiredKnowledgeIds: ['wheel_and_axle', 'animal_husbandry'],
+    requiredInfrastructure: 'dirt_road', energySource: 'draft_animal', fuelMaterialId: null,
+    fuelPer100m: 0, speedMultiplier: 2.0, cargoCapacityKg: 360, passengerCapacity: 3,
+    defaultDesignScale: 1.0, wearPer100m: 0.72, maintenanceMaterialId: MaterialId.TIMBER_PLANK,
+  },
+  motorcycle: {
+    typeId: 'motorcycle', name: 'Combustion Motorcycle', domain: 'land',
+    components: ['steel_tube_frame', 'small_combustion_engine', 'chain_drive', 'two_wheels', 'fuel_tank', 'brakes'],
+    requiredMaterials: [
+      { materialId: MaterialId.STEEL_INGOT, quantity: 5 },
+      { materialId: MaterialId.COPPER_WIRE, quantity: 2 },
+      { materialId: MaterialId.LEATHER, quantity: 1 },
+    ],
+    requiredKnowledgeIds: ['metallurgy_steel', 'internal_combustion', 'mechanical_gearing'],
+    requiredInfrastructure: 'stone_road', energySource: 'fuel', fuelMaterialId: MaterialId.REFINED_FUEL,
+    fuelPer100m: 0.16, speedMultiplier: 6.0, cargoCapacityKg: 25, passengerCapacity: 2,
+    defaultDesignScale: 1.0, wearPer100m: 0.72, maintenanceMaterialId: MaterialId.STEEL_INGOT,
+  },
+  electric_car: {
+    typeId: 'electric_car', name: 'Battery Electric Car', domain: 'land',
+    components: ['lightweight_chassis', 'electric_motor', 'battery_pack', 'controller', 'four_wheels', 'brakes'],
+    requiredMaterials: [
+      { materialId: MaterialId.STEEL_INGOT, quantity: 7 },
+      { materialId: MaterialId.COPPER_WIRE, quantity: 8 },
+      { materialId: MaterialId.SILICON_WAFER, quantity: 3 },
+      { materialId: MaterialId.COMPOSITE_PANEL, quantity: 3 },
+    ],
+    requiredKnowledgeIds: ['metallurgy_steel', 'electrical_engineering', 'battery_storage', 'motor_control'],
+    requiredInfrastructure: 'stone_road', energySource: 'electric', fuelMaterialId: null,
+    fuelPer100m: 0, speedMultiplier: 5.5, cargoCapacityKg: 280, passengerCapacity: 5,
+    defaultDesignScale: 1.0, wearPer100m: 0.48, maintenanceMaterialId: MaterialId.STEEL_INGOT,
+  },
+  tractor: {
+    typeId: 'tractor', name: 'Agricultural Utility Tractor', domain: 'land',
+    components: ['reinforced_chassis', 'diesel_engine', 'traction_wheels', 'power_takeoff', 'three_point_hitch'],
+    requiredMaterials: [
+      { materialId: MaterialId.STEEL_INGOT, quantity: 14 },
+      { materialId: MaterialId.IRON_INGOT, quantity: 5 },
+      { materialId: MaterialId.COPPER_WIRE, quantity: 3 },
+    ],
+    requiredKnowledgeIds: ['metallurgy_steel', 'internal_combustion', 'mechanical_power_transmission', 'agricultural_mechanization'],
+    requiredInfrastructure: 'dirt_road', energySource: 'fuel', fuelMaterialId: MaterialId.REFINED_FUEL,
+    fuelPer100m: 0.28, speedMultiplier: 2.6, cargoCapacityKg: 1800, passengerCapacity: 1,
+    defaultDesignScale: 1.0, wearPer100m: 0.58, maintenanceMaterialId: MaterialId.STEEL_INGOT,
+  },
+  ferry: {
+    typeId: 'ferry', name: 'Coastal and River Ferry', domain: 'water',
+    components: ['reinforced_hull', 'deck', 'ramp', 'rudder', 'propulsion_system', 'safety_rails'],
+    requiredMaterials: [
+      { materialId: MaterialId.TIMBER_PLANK, quantity: 24 },
+      { materialId: MaterialId.IRON_INGOT, quantity: 8 },
+      { materialId: MaterialId.CORDAGE, quantity: 6 },
+    ],
+    requiredKnowledgeIds: ['woodworking_hull', 'sailing_navigation', 'marine_engineering'],
+    requiredInfrastructure: 'dock', energySource: 'wind', fuelMaterialId: null,
+    fuelPer100m: 0, speedMultiplier: 2.7, cargoCapacityKg: 2600, passengerCapacity: 24,
+    defaultDesignScale: 1.0, wearPer100m: 0.52, maintenanceMaterialId: MaterialId.TIMBER_PLANK,
+  },
+  cargo_ship: {
+    typeId: 'cargo_ship', name: 'Ocean Cargo Vessel', domain: 'water',
+    components: ['reinforced_hull', 'cargo_hold', 'engine_or_sail_rig', 'navigation_suite', 'bilge_pumps'],
+    requiredMaterials: [
+      { materialId: MaterialId.STEEL_INGOT, quantity: 30 },
+      { materialId: MaterialId.IRON_INGOT, quantity: 18 },
+      { materialId: MaterialId.COPPER_WIRE, quantity: 8 },
+      { materialId: MaterialId.TIMBER_PLANK, quantity: 12 },
+    ],
+    requiredKnowledgeIds: ['metallurgy_steel', 'marine_engineering', 'sailing_navigation'],
+    requiredInfrastructure: 'harbor', energySource: 'coal_steam', fuelMaterialId: MaterialId.COAL,
+    fuelPer100m: 0.9, speedMultiplier: 4.0, cargoCapacityKg: 18000, passengerCapacity: 18,
+    defaultDesignScale: 1.0, wearPer100m: 0.44, maintenanceMaterialId: MaterialId.STEEL_INGOT,
+  },
+  submarine: {
+    typeId: 'submarine', name: 'Research Submersible', domain: 'water',
+    components: ['pressure_hull', 'ballast_tanks', 'electric_propulsion', 'life_support', 'sonar', 'navigation_controls'],
+    requiredMaterials: [
+      { materialId: MaterialId.STEEL_INGOT, quantity: 28 },
+      { materialId: MaterialId.COPPER_WIRE, quantity: 10 },
+      { materialId: MaterialId.GLASS_PANE, quantity: 4 },
+      { materialId: MaterialId.SILICON_WAFER, quantity: 5 },
+    ],
+    requiredKnowledgeIds: ['metallurgy_steel', 'marine_engineering', 'electrical_engineering', 'life_support_systems', 'underwater_navigation'],
+    requiredInfrastructure: 'harbor', energySource: 'electric', fuelMaterialId: null,
+    fuelPer100m: 0, speedMultiplier: 2.2, cargoCapacityKg: 900, passengerCapacity: 4,
+    defaultDesignScale: 1.0, wearPer100m: 0.62, maintenanceMaterialId: MaterialId.STEEL_INGOT,
+  },
+  helicopter: {
+    typeId: 'helicopter', name: 'Utility Helicopter', domain: 'air',
+    components: ['turboshaft_engine', 'main_rotor', 'tail_rotor', 'fuselage', 'landing_skids', 'flight_controls'],
+    requiredMaterials: [
+      { materialId: MaterialId.COMPOSITE_PANEL, quantity: 16 },
+      { materialId: MaterialId.STEEL_INGOT, quantity: 12 },
+      { materialId: MaterialId.COPPER_WIRE, quantity: 7 },
+      { materialId: MaterialId.GLASS_PANE, quantity: 3 },
+    ],
+    requiredKnowledgeIds: ['aerodynamics_basics', 'flight_control', 'internal_combustion', 'rotorcraft_dynamics'],
+    requiredInfrastructure: 'airfield', energySource: 'fuel', fuelMaterialId: MaterialId.REFINED_FUEL,
+    fuelPer100m: 1.0, speedMultiplier: 10.5, cargoCapacityKg: 850, passengerCapacity: 6,
+    defaultDesignScale: 1.0, wearPer100m: 0.7, maintenanceMaterialId: MaterialId.COMPOSITE_PANEL,
+  },
+
 };
 
 export interface VehicleInstance {
