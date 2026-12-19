@@ -876,11 +876,15 @@ export class TransportationSystem {
     distanceM: number;
     infrastructureUsed: TransportInfraKind[];
     costMultiplier: number;
+    roadSpeedBoost: number;
     effectiveSpeedMultiplier: number;
     estimatedTravelDays: number;
   } {
     const distanceM = Math.max(1, Math.hypot(destination.x - origin.x, destination.z - origin.z));
     let bestInfraMult = 1.0;
+    // Roads are an explicit civilization-development incentive: using a road
+    // grants a 1.5x travel-speed multiplier rather than stacking its old cost factor.
+    let roadSpeedBoost = 1.0;
     const used: TransportInfraKind[] = [];
 
     for (const node of this.infrastructure) {
@@ -894,6 +898,11 @@ export class TransportationSystem {
         Math.hypot(node.to.x - destination.x, node.to.z - destination.z)
       );
       if (dOrigin <= 36 || dDest <= 36) {
+        if (node.kind === 'dirt_road' || node.kind === 'stone_road') {
+          roadSpeedBoost = 1.5;
+          if (!used.includes(node.kind)) used.push(node.kind);
+          continue;
+        }
         const mult = INFRA_TRAVEL_COST_MULT[node.kind];
         if (mult < bestInfraMult) {
           bestInfraMult = mult;
@@ -904,7 +913,7 @@ export class TransportationSystem {
 
     const veh = vehicleId ? this.vehicles.find((v) => v.id === vehicleId) : undefined;
     const vehSpeed = veh && veh.condition >= 20 ? VEHICLE_CATALOG[veh.typeId].speedMultiplier : 1.0;
-    const effectiveSpeedMultiplier = Number((vehSpeed / bestInfraMult).toFixed(2));
+    const effectiveSpeedMultiplier = Number((vehSpeed * roadSpeedBoost / bestInfraMult).toFixed(2));
     // Baseline walking/porter speed ~65m per simulated day across planetary terrain
     const estimatedTravelDays = Number(Math.max(0.08, distanceM / (65 * effectiveSpeedMultiplier)).toFixed(3));
 
@@ -912,6 +921,7 @@ export class TransportationSystem {
       distanceM: Number(distanceM.toFixed(1)),
       infrastructureUsed: used,
       costMultiplier: Number(bestInfraMult.toFixed(2)),
+      roadSpeedBoost,
       effectiveSpeedMultiplier,
       estimatedTravelDays,
     };
