@@ -817,7 +817,9 @@ export class EnergyAndIndustrySystem {
     for (const clanId of allClanIds) {
       let availableKwh = generatedByClanKwh.get(clanId) ?? 0;
       const demandKw = demandByClanKw.get(clanId) ?? 0;
-      const demandKwh = demandKw * dtHours;
+      // Civilization-wide efficiency upgrade: the same useful work now requires half the energy.
+      // Keep generation, transmission losses, battery accounting and served-kWh conservation unchanged.
+      const demandKwh = demandKw * dtHours * 0.5;
 
       // Apply wired transmission links if present for this clan
       const links = clanLinks.get(clanId) ?? [];

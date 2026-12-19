@@ -241,7 +241,7 @@ export function selectSixEarthFoundingAnchors(
     score: number;
   }> = [];
 
-  const MIN_SEPARATION_CANONICAL_M = 2000; // 2,000 m canonical = 2,000 km real Earth
+  const MIN_SEPARATION_CANONICAL_M = 1200; // 1,200 m canonical = 1,200 km real Earth; closer contact without collapsing regional diversity
 
   for (const zone of SIX_EARTH_MACRO_ZONES) {
     const candidates: Array<{ sample: EarthGeoSample; score: number }> = [];

@@ -701,7 +701,7 @@ export class AgricultureSystem {
         const sp = stockpiles.find((s) => s.clanId === clan.id);
         const hh = households.find((h) => h.clanId === clan.id) ?? null;
 
-        if (clanPlots.length < 5 && sp && getItemCount(sp.inventory, MaterialId.SEEDS) >= 2) {
+        if (clanPlots.length < 10 && sp && getItemCount(sp.inventory, MaterialId.SEEDS) >= 2) {
           const existingFamilies = new Set(clanPlots.map((p) => p.crop));
           let crop: CropFamilyId = 'vegetables';
           if (!existingFamilies.has('vegetables')) crop = 'vegetables';
@@ -734,7 +734,7 @@ export class AgricultureSystem {
         if (
           sp &&
           clanPlots.length >= 2 &&
-          clanGreenhouses.length < 2 &&
+          clanGreenhouses.length < 4 &&
           knowledge.hasClan(clan.id, 'glassmaking')
         ) {
           const firstOpenPlot = clanPlots.find((p) => !p.greenhouseId);

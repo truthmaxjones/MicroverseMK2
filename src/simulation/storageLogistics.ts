@@ -680,7 +680,7 @@ export class StorageLogisticsSystem {
       const hasWaitingEscrow = this.escrowQueue.some((e) => e.clanId === clan.id && e.status !== 'delivered');
       const utilization = usedKg / Math.max(1, capKg);
 
-      if (utilization >= 0.82 || hasWaitingEscrow) {
+      if (utilization >= 0.72 || hasWaitingEscrow) {
         const knows = params.clanKnowledgeIds(clan.id);
         const offsetAngle = (clanContainers.length * 1.15) % (Math.PI * 2);
         const dist = 4 + (clanContainers.length % 4) * 2;
@@ -688,7 +688,7 @@ export class StorageLogisticsSystem {
         const cz = sp.position.z + Math.round(Math.sin(offsetAngle) * dist);
 
         // Prefer building progressive storage tier matching available knowledge & real materials
-        const candidateKinds: StorageContainerKind[] = ['warehouse', 'granary', 'root_cellar', 'crate', 'basket'];
+        const candidateKinds: StorageContainerKind[] = ['warehouse', 'granary', 'silo', 'root_cellar', 'cold_storage', 'fuel_depot', 'crate', 'barrel', 'sack', 'basket'];
         let built = false;
         for (const kind of candidateKinds) {
           const res = this.buildContainer({
