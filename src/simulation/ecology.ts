@@ -626,6 +626,7 @@ export class EcologySystem {
           const ny = canopyBase + dy;
           const nz = plant.z + dz;
           if (ny >= CHUNK_HEIGHT - 1) continue;
+          if (ny < world.getSafeGroundY(nx, nz) + 2) continue;
           if (world.getVoxel(nx, ny, nz) === MaterialId.AIR) {
             world.setVoxel(nx, ny, nz, MaterialId.LEAVES, true, 0);
           }

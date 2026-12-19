@@ -235,7 +235,7 @@ console.log('=== MICROVERSE MK2 MASTER CIVILIZATION VERIFICATION SUITE ===\n');
   const e = new SimulationEngine('ACTIVITY-TEST-01');
   e.stepTicks(160);
   const living = e.inhabitants.filter((a) => a.alive);
-  let allProfilesReadable = living.length === 12;
+  let allProfilesReadable = living.length === 24;
   for (const a of living) {
     const prof = buildReadableActivityProfile(a);
     if (!prof.statusLabel || !prof.goalLabel || !prof.actionLabel || !prof.plainReason || !prof.nextActionLabel) {
@@ -259,14 +259,14 @@ console.log('=== MICROVERSE MK2 MASTER CIVILIZATION VERIFICATION SUITE ===\n');
         s.trading +
         s.resting +
         s.blockedOrIdle;
-      return bucketSum === s.livingTotal && s.livingTotal === 2;
+      return bucketSum === s.livingTotal && s.livingTotal === 4;
     });
 
   record(
     3,
     'Founder Dynamic Priorities & Readable Activity Profiles',
     allProfilesReadable && summarySumOk,
-    `12/12 profiles readable=${allProfilesReadable}, 6 clan summaries exact partition=${summarySumOk}`
+    `24/24 profiles readable=${allProfilesReadable}, 6 clan summaries exact partition=${summarySumOk}`
   );
 }
 
@@ -825,16 +825,16 @@ console.log('=== MICROVERSE MK2 MASTER CIVILIZATION VERIFICATION SUITE ===\n');
         ? loader.wishes.councils.length === (legacy.wishes?.councils?.length ?? 0)
         : loader.wishes.councils.length === 0 && loader.wishes.lastGeneratedWeek === loader.completedWeeks;
     const popPreserved = loader.inhabitants.length === legacy.inhabitants.length;
-    const upgradedToV8 = reExport.schemaVersion === SAVE_SCHEMA_VERSION && SAVE_SCHEMA_VERSION === 8;
+    const upgradedToV9 = reExport.schemaVersion === SAVE_SCHEMA_VERSION && SAVE_SCHEMA_VERSION === 9;
     const goalsHydrated = loader.inhabitants.every((a) => Boolean(a.longTermGoal) && Boolean(a.activePlan));
-    const ok = speedClamped && noDuplicateSpam && popPreserved && upgradedToV8 && goalsHydrated;
+    const ok = speedClamped && noDuplicateSpam && popPreserved && upgradedToV9 && goalsHydrated;
     if (!ok) allMigratedCleanly = false;
     details.push(`v${v}->v${reExport.schemaVersion}(spd=${loader.simSpeed},pop=${loader.inhabitants.length})`);
   }
 
   record(
     12,
-    'Save Schema v8 Migration (v1..v7 -> v8)',
+    'Save Schema v9 Migration (v1..v8 -> v9)',
     allMigratedCleanly,
     details.join(' | ')
   );

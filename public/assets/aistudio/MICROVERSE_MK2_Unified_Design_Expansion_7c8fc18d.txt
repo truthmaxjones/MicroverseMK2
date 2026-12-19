@@ -1,0 +1,1255 @@
+MICROVERSE MK2 — UNIFIED IMPLEMENTATION PROMPT
+Functional Construction, Materials, Tools, Transportation, 24 Founders, Founding Lineage Survival, Population Scalability, and Adaptive Biological Development
+
+PURPOSE
+Integrate the design decisions and systems in this document into the existing MICROVERSE MK2 project. This is an expansion of the current project, not permission to discard working systems or rebuild unrelated parts. First inspect the existing architecture, current implementation, tests, save schemas, simulation scheduler, three-tier simulation model, rendering, and persistence. Reuse and extend existing systems where appropriate.
+
+Do not assume a feature is already implemented because it appears in this design. Audit first, report what exists, what is partial, and what is missing. Preserve existing behavior unless a deliberate, documented migration or correction is required. Avoid duplicate systems and parallel sources of truth.
+
+PROJECT IDENTITY AND CORE PRINCIPLES
+- Project name: MICROVERSE MK2.
+- The world is a persistent autonomous civilization simulation.
+- The player is primarily an observer and limited benefactor, not a direct commander, builder, terraformer, or inventory editor.
+- Humans make their own decisions, pursue goals, form families, learn, experiment, construct, trade, explore, and develop civilizations.
+- The world must be physically functional, not merely decorative.
+- The player can observe, follow, inspect, and understand people, households, clans, settlements, inventions, infrastructure, and historical events.
+- Preserve individual identity, family relationships, personality, memory, skills, goals, plans, inventory, health, and meaningful life history across simulation detail tiers.
+- The world should generate unscripted stories through interacting systems rather than rely on scripted outcomes.
+- Human inventions should emerge from physical rules, materials, knowledge, skills, experimentation, and social learning. Do not reduce civilization to a fixed unlock tree.
+
+CONFIRMED DESIGN DECISIONS
+
+Construction:
+- Fully modular construction combined with learned blueprints.
+- Structures are assembled physically, component by component.
+- Humans can learn, save, improve, teach, trade, and adapt blueprints.
+- Blueprints describe learned construction knowledge and are not magical instant-build buttons.
+
+Materials:
+- Deep, expandable material universe: natural resources, refined materials, alloys, composites, and advanced materials.
+- Support hundreds of materials over time where justified by gameplay and performance.
+- Materials must have physical properties and practical uses.
+
+Tools and inventions:
+- Hybrid approach: establish useful foundational technologies and physical principles, while allowing emergent experimentation and novel combinations.
+- Humans should discover variations and new designs beyond a hardcoded catalogue.
+
+Building implementation:
+- Physically assembled structures with visible construction stages and individual components.
+
+Deterioration:
+- Light but meaningful deterioration, maintenance, repair, weathering, wear, rot, rust, and damage.
+- Do not create an excessively burdensome decay simulator. Prioritize structures and components where condition materially affects use, safety, or appearance.
+
+Cultural appearance:
+- Each clan can develop distinct architecture, clothing, decoration, craftsmanship, and design traditions.
+- Shared technologies and techniques can spread between clans while local styles remain recognizable.
+- Cultural styles evolve through materials, climate, history, wealth, trade, migration, and contact rather than being permanently fixed.
+
+Functional requirement:
+- Everything should be physically functional, not just decorative.
+
+Transportation:
+- Full progression across land, water, air, and space.
+- Both private and public/shared vehicle ownership and services.
+- Vehicles and infrastructure must have functional physical properties and meaningful operating requirements.
+
+Founding lineage survival:
+- Maximum reasonable priority for early lineage survival until each founding clan has a stable, self-sustaining population.
+- Protect the opportunity for continuity without guaranteeing births, spawning replacement people, resurrecting founders, or overriding individual biology and agency.
+- No population target should justify coercion, forced reproduction, sacrificing health, or unrealistic behavior.
+
+BIOLOGICAL DEVELOPMENT AND SIZE — DESIGN INTENT
+The user proposes a fictional biological development system in which sustained food abundance and excellent conditions can allow humans to grow up to 5 times the current average adult size. At 2x size, the intended game-design direction is approximately 2x physical strength, carrying capacity, speed, and other positive physical capabilities, with further progression toward 5x.
+
+Treat this as a fictional simulation mechanic, not a claim about real human biology. Make scaling internally consistent with mass, strength, joint loading, movement, collision, structures, tools, furniture, vehicles, and the 1:1000 world scale.
+
+Proposed size stages:
+- 1.0x: baseline.
+- 1.25x: enhanced.
+- 1.5x: advanced.
+- 2.0x: exceptional.
+- 3.0x: extraordinary.
+- 4.0x: legendary.
+- 5.0x: maximum.
+
+The exact thresholds and progression rates are tunable design parameters, not hardcoded assumptions. 5x should be exceptionally difficult and require sustained excellent conditions. Do not let ordinary excess calories instantly cause extreme growth.
+
+Biological development should consider:
+- Overall nutrition and food security.
+- Protein and essential nutrients.
+- Childhood and adolescent development.
+- Genetics and inherited potential.
+- Physical activity and conditioning.
+- Sleep and recovery.
+- Health, disease, injury, and environmental stress.
+- Individual variation and developmental history.
+
+Separate:
+1. Individual development during a person's lifetime.
+2. Heritable genetic traits passed to descendants.
+
+Do not automatically make large people more intelligent. Mental development (memory, learning, concentration, reasoning) should be represented separately from body size. Size and strength are not universal measures of health, worth, leadership, or intelligence.
+
+Potential enhanced attributes:
+- Strength and lifting capacity.
+- Carrying capacity.
+- Movement speed and acceleration.
+- Endurance and stamina.
+- Physical work capacity.
+- Recovery.
+- Coordination and precision.
+- Resistance to some physical stresses.
+- Environmental tolerance where biologically justified.
+- General health and healthy lifespan only where supported by the model.
+
+Use a coherent scaling model rather than blindly multiplying every attribute by size. The user’s intended design target is that a 2x-developed individual receives approximately 2x improvements to key physical performance and carrying attributes, with further improvement at higher levels. Define caps, costs, tradeoffs, and physical constraints so the simulation remains stable and believable.
+
+At the current Earth/Moon 1:1000 scale, a 1.7 m person is represented at about 1.7 mm; a 5x individual would be about 8.5 mm. Maintain canonical world dimensions and do not distort planetary scale. Ensure camera presentation, precision, collision, navigation, doors, stairs, furniture, tools, vehicles, and buildings correctly accommodate different body sizes. Do not simply scale the visual mesh while leaving physical interactions unchanged.
+
+OPEN DESIGN QUESTION — DO NOT SILENTLY ASSUME
+The user has not yet finalized whether adults can continue growing in size throughout adulthood or whether most size growth occurs during childhood and adolescence, with adults improving strength, speed, endurance, and other capabilities through nutrition and conditioning. Implement this as a configurable design decision or leave the adult size-growth rule explicitly pending. A reasonable provisional approach is that most size growth occurs during childhood/adolescence, while adult physical conditioning can improve capabilities; exceptional biological development should remain possible only if the user later confirms it.
+
+SYSTEM 1 — FOUNDING LINEAGE SURVIVAL AND FAMILY CONTINUITY
+
+Starting population:
+- Use exactly 24 original founders: six founding clans, each beginning with two adult male founders and two adult female founders, all exactly 18 years old at the start of the simulation.
+- Each four-person founding clan begins in its own geographically separated region and initially does not know the other clans exist. The four founders are not assigned predetermined reproductive pairings.
+- Preserve the six-clan geographic layout and starting-world design. The approved founder-count change is deliberate: replace the previous 12-founder setup with exactly 24 founders, four per clan.
+
+Early clan priorities:
+1. Secure safe drinking water.
+2. Establish dependable food supplies.
+3. Establish safe shelter.
+4. Maintain health and recover from illness or injury.
+5. Develop and maintain family relationships.
+6. Pursue reproduction when biologically possible, mutually appropriate, and conditions are sufficiently safe.
+7. Protect and raise children.
+8. Establish resources and skills to support growing households.
+9. Develop multiple surviving family branches.
+10. Expand into exploration, trade, construction, and invention as survival allows.
+
+Founding Lineage Protection System:
+- Recognize the special vulnerability of a clan with only its founding couple or a small number of descendants.
+- Make family formation, household stability, childcare, food security, health, and viable reproduction high-priority goals during the vulnerable early generations.
+- Consider relationship quality, health, fertility/biological constraints, age, nutrition, household safety, resources, and individual agency.
+- Do not force reproduction, guarantee pregnancy, spawn children, resurrect founders, or override biology.
+- Do not create a hidden immortality or plot armor system for founders.
+- Do not sacrifice mothers, children, or other people to meet a population target.
+- Support realistic infant care, feeding, protection, illness, development, childhood, education, maturation, and transition to adulthood.
+- Households should plan for food, shelter, rooms, beds, supplies, and care as children arrive.
+- Children should learn from parents, relatives, mentors, and the wider community.
+- Adult descendants can establish independent households and new family branches.
+- Family continuity should be a meaningful long-term goal, not an automatic outcome.
+
+Lineage resilience:
+Track and expose:
+- Living population by clan.
+- Births and deaths.
+- Pregnancies, where already supported by the biological model and appropriate privacy/UI.
+- Infants, children, adolescents, adults, and elders.
+- Number of living descendants.
+- Number of independent family branches.
+- Number of viable adult descendants.
+- Household count and household stability.
+- Food, water, and shelter security.
+- Health and mortality trends.
+- Close-relative relationship risks and genetic diversity where the model supports them.
+- Lineage extinction risk and reasons for that risk.
+
+A clan with multiple independent family branches should be more resilient than a clan whose entire population depends on one household. Do not define resilience solely by headcount.
+
+Adaptive simulation priority:
+- Give urgent lineage risks appropriate scheduling attention, including a clan reduced to one surviving adult, a household with vulnerable infants, severe food shortages, or a collapsing family branch.
+- Prioritize childcare and household needs when relevant.
+- Prioritize family continuity without freezing all other simulation systems.
+- Ensure births, deaths, family events, and lineage outcomes are camera-independent.
+- Distant simulation must not silently stop reproduction, childcare, aging, illness, or meaningful family events.
+- Preserve all individual identities and family relationships across nearby, regional, and distant simulation tiers.
+
+Population and lineage dashboard:
+- Show clan population, births, deaths, age distribution, family trees, generational history, households, surviving family branches, and lineage risk.
+- Distinguish verified events from forecasts or risk estimates.
+- Provide clear explanations for population changes and lineage threats.
+- Integrate significant family events into the Chronicle.
+
+SYSTEM 2 — MODULAR CONSTRUCTION AND FUNCTIONAL ARCHITECTURE
+
+Build a modular construction model using physical components and learned blueprints.
+
+Structural components:
+- Foundations and footings.
+- Floor sections, joists, supports, and subfloors.
+- Individual wall sections, corners, partitions, and load-bearing walls.
+- Beams, columns, braces, arches, and structural connectors.
+- Roof frames, rafters, trusses, shingles, tiles, thatch, and other roof coverings.
+- Ceilings, balconies, porches, terraces, and platforms.
+- Scaffolding and temporary construction supports.
+
+Access and openings:
+- Single and double doors.
+- Sliding doors, gates, shutters, locks, and hinges.
+- Door frames and functional openings.
+- Wooden, stone, and other suitable staircases.
+- Spiral stairs, ladders, ramps, bridges, walkways, and platforms.
+- Windows, glass panes, shutters, skylights, chimneys, and ventilation openings.
+
+Interior components:
+- Beds, tables, chairs, benches, shelves, chests, cabinets, counters, and work surfaces.
+- Fireplaces, stoves, cooking stations, lighting, heating, and ventilation equipment.
+- Storage and household fixtures.
+- Specialized furniture and equipment as technologies develop.
+
+Functional behavior:
+- Doors open and close, permit or block passage, and can be secured where locks exist.
+- Stairs connect navigable elevations and must be physically traversable by inhabitants and compatible vehicles or equipment where appropriate.
+- Ladders, ramps, bridges, and walkways must have valid physical connections.
+- Walls block movement and provide structural or environmental functions as appropriate.
+- Windows admit light and can affect ventilation and weather exposure.
+- Roofs protect interiors from precipitation and environmental exposure.
+- Furniture has dimensions, placement requirements, and actual uses.
+- Storage has capacity and ownership/access rules.
+- Construction components must connect correctly and obey collision and structural rules.
+
+Construction intelligence:
+Humans should learn through observation, experimentation, failure, teaching, and practice:
+- Structural support and load-bearing.
+- Foundations and ground stability.
+- Material strength and suitability.
+- Roof framing, drainage, and weather protection.
+- Interior space and room layout.
+- Door and stair placement.
+- Fire safety.
+- Heating, insulation, and ventilation.
+- Safe construction sequence and temporary supports.
+
+Construction process:
+- Gather and transport materials.
+- Prepare a site.
+- Create or improve foundations.
+- Manufacture components.
+- Transport components to the worksite.
+- Assemble structures in visible stages.
+- Inspect, repair, renovate, expand, or dismantle.
+- Recover reusable materials when structures are dismantled.
+- Construction requires labor, tools, knowledge, skills, time, and suitable materials.
+- No instant magical completion for complex structures.
+- Support multiple workers collaborating on a project without duplicate resource consumption or conflicting work.
+
+Blueprints:
+- Humans can record successful designs and construction methods.
+- Blueprints can be taught, copied, traded, inherited, adapted, and improved.
+- Blueprints represent knowledge and do not remove physical material, labor, or construction requirements.
+- Allow different designs to solve the same problem.
+- Support local cultural variants and hybrid designs after inter-clan contact.
+
+Building types and evolution:
+- Homes: huts, cottages, houses, multi-room homes, apartments, mansions, and future residential forms.
+- Agriculture: barns, granaries, stables, greenhouses, animal shelters, irrigation facilities.
+- Production: workshops, sawmills, kilns, forges, foundries, mills, factories.
+- Commerce: markets, shops, warehouses, trading posts, logistics facilities.
+- Community: schools, town halls, libraries, public halls, hospitals or care facilities where supported by the health model.
+- Infrastructure: wells, roads, bridges, docks, harbors, tunnels, water channels, power facilities.
+- Science: laboratories, observatories, research facilities.
+- Industry: factories, power stations, mines, refineries, manufacturing plants.
+- Advanced: airports, spaceports, launch facilities, orbital and lunar infrastructure.
+
+Household evolution:
+- Families may add rooms, bedrooms, kitchens, workshops, storage, heating, sanitation, and other facilities as needs and means change.
+- Children and household growth can drive home expansion.
+- Support property ownership, buying, selling, renting, inheritance, and conversion to businesses where the economy and legal systems support it.
+- Room size, privacy, occupancy, furniture, storage, comfort, safety, and access should matter.
+
+SYSTEM 3 — MATERIAL UNIVERSE AND PROCESSING
+
+Create an expandable material system. Avoid a flat list of decorative material names.
+
+Natural materials:
+- Timber, logs, branches, bark, bamboo, reeds, plant fibers, grasses, thatch, rope fibers.
+- Granite, limestone, sandstone, slate, flint, clay, sand, gravel, soil, and other regionally available stone/earth resources.
+- Animal hides, wool, bone, horn, and other usable biological materials where ecologically and ethically represented.
+
+Refined materials:
+- Planks, beams, charcoal, bricks, mortar, ceramics, pottery, glass, leather, textiles, rope, tiles, and processed stone.
+
+Metals and minerals:
+- Copper, tin, bronze, iron, steel, gold, silver, lead, zinc, aluminum, and other materials when appropriate geological resources and technology exist.
+- Alloys and specialized grades should emerge from knowledge and processing capability.
+
+Industrial and advanced materials:
+- Concrete and reinforced materials.
+- Polymers and plastics.
+- Composite materials.
+- Specialized alloys.
+- Engineered ceramics.
+- Electrical conductors and insulators.
+- Electronic and advanced manufacturing materials.
+- New materials discovered through experimentation.
+
+Material properties:
+- Strength and load-bearing capacity.
+- Hardness and abrasion resistance.
+- Density and weight.
+- Flexibility and brittleness.
+- Thermal conductivity and heat resistance.
+- Electrical conductivity and insulation.
+- Combustibility and fire behavior.
+- Water resistance and corrosion behavior.
+- Workability and processing difficulty.
+- Durability and maintenance requirements.
+- Availability, scarcity, and environmental impact where supported.
+
+Material quality:
+- Poor, ordinary, fine, masterwork, or a similarly extensible quality scale.
+- Quality should reflect source, processing, workmanship, and defects.
+- Quality must affect actual performance where appropriate.
+- Do not let quality labels become meaningless cosmetic tiers.
+
+Processing:
+- Raw resource extraction.
+- Sorting and preparation.
+- Cutting, drying, shaping, smelting, refining, firing, weaving, curing, or other appropriate processes.
+- Intermediate components.
+- Final products.
+- Recycling and reuse.
+- Each stage needs appropriate facilities, labor, tools, energy, and knowledge.
+- Support recipes and processes as known foundations while allowing emergent combinations and discoveries.
+
+SYSTEM 4 — TOOLS, MACHINES, AND EMERGENT INVENTION
+
+Create a broad, extensible tool and machinery ecosystem.
+
+Primitive tools:
+- Stone axes, flint knives, scrapers, hammers, digging sticks, simple cutting and hunting implements.
+
+Early craft:
+- Wooden mallets, saws, chisels, adzes, hand drills, planes, measuring tools.
+
+Agriculture:
+- Hoes, sickles, scythes, rakes, plows, threshers, irrigation tools, harvesting equipment.
+
+Construction and masonry:
+- Hammers, trowels, levels, measuring tools, lifting equipment, scaffolding, pulleys, winches.
+
+Metalworking:
+- Forges, anvils, tongs, files, molds, bellows, casting and shaping equipment.
+
+Mechanical:
+- Levers, gears, wheels, axles, bearings, pulleys, winches, cranks, presses, pumps, mills, lathes.
+
+Industrial:
+- Steam machinery, machine tools, drill presses, industrial presses, powered saws, pumps, engines, manufacturing equipment.
+
+Electrical and modern:
+- Electric drills, motors, generators, welding equipment, precision instruments, computers, robotics, automated fabrication.
+
+Advanced:
+- Advanced sensors, autonomous machines, precision robotics, specialized aerospace and space engineering tools.
+
+Tool behavior:
+- Tools are physical objects with materials, components, durability, condition, maintenance, quality, ownership, and manufacturing requirements.
+- Tool effectiveness depends on design, condition, materials, and user skill.
+- Tools can break, wear out, be repaired, improved, traded, inherited, or recycled.
+- Tool specialization should create meaningful differences in task capability and quality.
+- Workshops and suitable equipment should be required for complex manufacturing.
+
+Emergent invention:
+- Combine existing materials, tools, knowledge, skills, and processes.
+- Humans can experiment with unfamiliar combinations.
+- Experiments can fail, consume resources, produce partial results, or yield useful discoveries.
+- Failed experiments may teach something or reveal unexpected properties.
+- Successful inventions can be recorded, named, improved, taught, and traded.
+- Support independent invention by different clans.
+- Allow inventions to spread through migration, trade, observation, teaching, and cultural contact.
+- Avoid hardcoding every possible final invention. Define physical rules, component compatibility, material properties, and discovery logic so new combinations are possible.
+- Keep invention causal, reproducible, and auditable. Do not create impossible items without the resources and processes needed to produce them.
+
+SYSTEM 5 — TRANSPORTATION, VEHICLES, AND LOGISTICS
+
+Support complete technological progression across land, water, air, and space.
+
+Land transport progression:
+- Walking, running, carrying, dragging, and sledges.
+- Wheelbarrows and handcarts.
+- Animal-drawn carts, wagons, and carriages.
+- Bicycles and other human-powered vehicles.
+- Motorcycles, cars, trucks, buses, and specialized vehicles.
+- Trains and rail transport.
+- Construction, mining, agricultural, and industrial vehicles.
+- Future and advanced ground transportation where technology permits.
+
+Water transport progression:
+- Rafts, canoes, and simple boats.
+- Fishing vessels and cargo boats.
+- Sailing ships and advanced sailing vessels.
+- Steamships and motorboats.
+- Cargo ships, passenger ships, submarines, and specialized vessels.
+- Advanced maritime technology where discovered.
+
+Air transport progression:
+- Gliders, balloons, and airships.
+- Propeller aircraft.
+- Helicopters.
+- Jet aircraft.
+- Cargo aircraft and passenger aircraft.
+- Advanced aviation and aerospace vehicles.
+
+Space transport progression:
+- Rockets and launch vehicles.
+- Orbital spacecraft.
+- Cargo and passenger spacecraft.
+- Lunar landers.
+- Space stations and orbital construction vehicles.
+- Reusable launch vehicles.
+- Interplanetary spacecraft.
+- Lunar and other off-world transport systems.
+
+Vehicle ownership:
+- Support private ownership by individuals, households, and businesses.
+- Support public, communal, government-operated, and commercial passenger/freight services.
+- People and organizations may buy, sell, rent, share, operate, and maintain vehicles where the economy supports it.
+- Public transportation should arise when population density, demand, infrastructure, financing, and technology make it viable.
+
+Vehicle physical functionality:
+- Physical dimensions and collision.
+- Passenger and cargo capacity.
+- Weight and load limits.
+- Chassis, frame, wheels, axles, bearings, suspension, steering, brakes, hulls, sails, engines, wings, propulsion, control systems, or other relevant components.
+- Speed, acceleration, range, reliability, terrain and environmental limitations.
+- Fuel or energy requirements.
+- Maintenance, repairs, spare parts, and operating costs.
+- Operators, crew, training, and skill requirements.
+- Safety and accident behavior.
+- Manufacturing cost, resources, and required facilities.
+
+Vehicle design and invention:
+- Vehicles must be assembled from appropriate functional components.
+- A wagon needs a frame, wheels, axles, a load platform, and an appropriate pulling or propulsion method.
+- Ships need suitable hulls, buoyancy, steering, propulsion, and navigation.
+- Aircraft need appropriate lift, propulsion, control, structural integrity, and landing capability.
+- Spacecraft require advanced engineering, propulsion, navigation, life support, power, and appropriate mission infrastructure.
+- Humans can experiment with different configurations and improve existing designs.
+- Do not make complex vehicles available simply because a technology label was unlocked.
+
+Transportation infrastructure:
+- Trails, footpaths, dirt roads, gravel roads, stone roads, engineered roads, bridges, tunnels, railways, stations, docks, harbors, canals, airports, runways, fuel depots, repair facilities, logistics hubs, spaceports, launch facilities, and off-world infrastructure.
+- Infrastructure should emerge where it provides value.
+- Repeated foot travel can form trails; regular trade can motivate road improvement; river bottlenecks can motivate bridges; maritime trade can motivate harbors; industrial demand can motivate railways.
+- Infrastructure must reduce real travel or logistics costs and open new opportunities.
+- Roads and routes must respect terrain, slope, water, obstacles, and physical navigation.
+
+Logistics:
+- Track resource location, quantity, ownership, demand, storage, transport capacity, routes, travel time, cost, and delivery status.
+- Household logistics move food, water, fuel, tools, and materials.
+- Settlement logistics connect farms, mines, workshops, warehouses, markets, and homes.
+- Civilization logistics connect distant settlements, regions, and continents.
+- Shipments must conserve resources. No duplication, disappearance, or double consumption when changing simulation tiers or saving/loading.
+- Nearby deliveries can be visibly simulated. Distant deliveries can use scheduled causal shipment events while preserving identity, ownership, quantities, timing, and consequences.
+- Include freight businesses, passenger services, repair shops, depots, vehicle manufacturers, shipbuilders, road builders, mechanics, drivers, pilots, sailors, and logistics planners as emergent roles.
+
+SYSTEM 6 — ROADS, TRADE, PROPERTY, AND CIVILIZATION GROWTH
+
+- Repeated travel and trade should create demand for routes and infrastructure.
+- Settlements can specialize in particular crafts, materials, crops, manufacturing, or transport services.
+- Trade routes can connect settlements and clans.
+- Transportation lowers the cost of moving goods and people and expands viable settlement locations.
+- Markets should reflect supply, demand, scarcity, ownership, production, transport cost, and purchasing power.
+- Support private businesses, household enterprises, public services, and government projects.
+- Property ownership and household wealth should influence construction and vehicle decisions.
+- Governments may fund roads, bridges, ports, railways, public transportation, and other infrastructure when institutions and resources permit.
+- Large projects should require financing, labor, materials, engineering knowledge, logistics, planning, and time.
+- Example projects include a bridge across a river, a railway between major settlements, a harbor, a large factory, or eventually a spaceport.
+- Projects can fail, stall, change design, or succeed depending on resources and decisions.
+
+SYSTEM 7 — ENERGY AND POWER
+
+Design energy as a physical industrial system that supports tools, manufacturing, transportation, homes, and infrastructure.
+
+Potential progression:
+- Human and animal muscle power.
+- Fire and heat.
+- Water wheels and water power.
+- Windmills and wind power.
+- Steam engines.
+- Combustion engines.
+- Electrical generation and motors.
+- Batteries and energy storage.
+- Solar, wind, and hydroelectric power.
+- Advanced energy systems as discoveries justify them.
+
+Physical energy infrastructure:
+- Mills, boilers, engines, generators, turbines, fuel storage, batteries, power lines, substations, charging facilities, and distribution equipment.
+- Power systems require materials, construction, fuel or natural energy sources, maintenance, and suitable technical knowledge.
+- Factories and advanced vehicles must require actual power and energy supply.
+- Energy production, storage, transmission, and consumption must be conserved and auditable.
+- Support local, settlement-wide, and regional power networks as civilization advances.
+
+SYSTEM 8 — MANUFACTURING AND INDUSTRY
+
+- Workshops and specialized production facilities should emerge from demand, skills, resources, and technology.
+- Production chains should connect extraction, processing, component manufacture, assembly, storage, distribution, and repair.
+- Support woodworking, masonry, pottery, textiles, leatherworking, glassmaking, metalworking, shipbuilding, vehicle manufacturing, machinery, electronics, and advanced fabrication as appropriate.
+- Complex manufacturing needs appropriate workstations, tools, energy, skills, labor, materials, and knowledge.
+- People should physically transport resources and components where nearby simulation supports it.
+- Production lines and automation can develop when mechanical and electrical technologies make them possible.
+- Avoid requiring every repeated unit of distant production to be individually animated. Use causal batch processing without losing individual ownership, resource conservation, quality, or meaningful labor consequences.
+- Industrialization should change settlement layouts, occupations, trade, wealth, pollution, resource demand, and infrastructure.
+
+SYSTEM 9 — COMMUNICATION AND KNOWLEDGE SHARING (DESIGN DIRECTION)
+
+Explore and design a progression including:
+- Speech, symbols, and writing.
+- Records, maps, letters, messengers, and postal services.
+- Printing and mass-produced books.
+- Telegraphs and long-distance signaling.
+- Radio and broadcasting.
+- Telephones.
+- Computers and digital networks.
+- Internet, satellites, and advanced communications.
+
+Communication technologies should require appropriate materials, tools, energy, infrastructure, institutions, and knowledge. They should change how fast inventions, news, maps, culture, and political information spread.
+
+This is a design direction to integrate with the existing knowledge and technology systems. Do not assume every stage is already implemented.
+
+SYSTEM 10 — CULTURAL AND ARCHITECTURAL IDENTITY
+
+- Each clan should develop recognizable styles in architecture, clothing, decoration, craftsmanship, and design.
+- Local climate, terrain, available materials, history, wealth, beliefs, and practical needs influence style.
+- Styles should evolve over time.
+- Shared technologies can spread while visual and cultural differences remain.
+- Inter-clan trade and contact can create hybrid designs and new traditions.
+- Different clans can solve the same construction or engineering problem in different ways.
+- Cultural identity should not be a static skin or an arbitrary clan color.
+
+SYSTEM 11 — LIGHT DETERIORATION, REPAIR, AND RECYCLING
+
+- Structures, tools, vehicles, and infrastructure can experience wear and condition changes.
+- Weather, water, fire, corrosion, material properties, usage, workmanship, and maintenance influence deterioration.
+- Use light, meaningful deterioration rather than constant micromanagement.
+- Condition matters when it affects safety, performance, appearance, or usefulness.
+- Humans should inspect, repair, maintain, renovate, reinforce, and replace components.
+- Poor maintenance can cause failures or accidents when causally appropriate.
+- Old buildings can be dismantled and useful materials recovered.
+- Vehicles require maintenance, spare parts, and repair facilities.
+- Distant simulation should use scheduled condition updates and meaningful events rather than wastefully recalculating every object every frame.
+
+SYSTEM 12 — PHYSICAL WORLD INTERACTION AND SCALE
+
+All systems must work together in the actual world:
+- Humans carry materials to worksites.
+- Workers cut, shape, process, and assemble components.
+- Construction uses scaffolding and suitable access.
+- People use doors, stairs, ladders, furniture, tools, vehicles, and machinery.
+- Vehicles carry real passengers and cargo within capacity.
+- Roads, bridges, docks, and stations connect valid routes.
+- Buildings provide actual shelter, storage, production, commerce, education, or other functions.
+- Materials and components have physical dimensions and compatibility.
+- Different body sizes must be accommodated in collision, navigation, furniture, doors, vehicles, and tools.
+- Do not use visual-only props as substitutes for functional objects.
+
+Preserve the existing Earth and Moon 1:1000 scale:
+- Earth mean diameter approximately 12.742 km in simulation.
+- Moon mean diameter approximately 3.475 km in simulation.
+- Earth–Moon center distance approximately 384.4 km in simulation.
+- A 1.7 m human corresponds to approximately 1.7 mm at this scale.
+- Do not silently enlarge the planet, shrink the Moon distance, or distort canonical physics to make rendering easier.
+- Use precision-safe coordinates, camera presentation, near-field detail, and appropriate multiresolution rendering.
+
+SYSTEM 13 — AUTONOMOUS HUMAN DECISION-MAKING
+
+Humans should make context-sensitive decisions:
+- Evaluate survival, household, social, economic, construction, transport, and exploration needs.
+- Set persistent goals and plans.
+- Consider available skills, knowledge, tools, materials, energy, labor, and routes.
+- Choose between making, buying, trading, repairing, or adapting an item.
+- Cooperate, teach, apprentice, specialize, and form businesses.
+- Propose projects and inventions.
+- Respond to failures and revise plans.
+- Preserve personal agency and variation. Not every person should become an engineer, inventor, parent, trader, or leader.
+- Goals should persist across ticks, save/load, and simulation tier changes.
+- Avoid constant goal resets and oscillating behavior.
+- Make decisions explainable through recorded reasons or relevant causal context.
+
+SYSTEM 14 — PERFORMANCE, SIMULATION TIERS, AND SCALE
+
+The project must preserve its established performance architecture:
+
+1. Event-driven scheduler:
+   - Update entities and systems when needed.
+   - Use scheduled events for births, growth, construction stages, deliveries, repairs, production, maintenance, travel, and other time-based processes.
+   - Ensure distant populations continue living and producing meaningful outcomes.
+
+2. Three simulation-detail tiers:
+   - Nearby: full individual and physical fidelity.
+   - Regional: retain individual identities while batching or simplifying suitable operations.
+   - Distant: event-driven causal simulation, not anonymous population replacement.
+   - Outcomes must be camera-independent.
+
+3. Hierarchical geographic spatial partitioning:
+   - Planetary, regional, settlement, and local levels.
+   - Efficient queries for people, resources, structures, routes, and vehicles.
+
+4. Persistent individual identity:
+   - Preserve people, families, personalities, memories, skills, health, inventory, goals, plans, ownership, and history across all tiers.
+
+5. Separate simulation and rendering:
+   - Render detail should adapt to camera distance and device performance.
+   - Distant simulation must not freeze merely because objects are not rendered.
+   - Use instancing, pooling, LOD, and efficient batching where appropriate.
+
+6. Data-oriented processing:
+   - Use ECS-style or equivalent data-oriented processing for large populations and repeated systems where it improves performance.
+   - Avoid excessive object churn, duplicate calculations, and unnecessary pathfinding.
+
+7. Adaptive quality:
+   - Adapt nonessential update frequency, distant rendering, animation, and batching.
+   - Do not change core causal outcomes, silently suppress births, erase distant families, stop production, or discard simulation time.
+   - Preserve important events and individual identities.
+
+8. Navigation:
+   - Hierarchical pathfinding from region to settlement to building to destination.
+   - Spatial indexing, route reuse, path caching, collision avoidance, and stuck-agent recovery.
+   - Vehicle navigation must respect vehicle dimensions, terrain, road suitability, and route constraints.
+
+9. Simulation time:
+   - Preserve existing clock rules: 1x means one simulated week per five real minutes; 5x means one simulated week per one real minute.
+   - Preserve pause and speed semantics.
+   - Never silently drop elapsed simulation time. Use bounded catch-up with retained debt or another verified safe method.
+   - Prevent duplicate execution of events after save/load or catch-up.
+
+10. Population scalability:
+   - Test progressively at 100, 500, 1,000, 5,000, 10,000, and larger populations.
+   - Treat 25,000 and 100,000 as stretch goals, not claims of current capacity.
+   - Measure frame time, simulation time per simulated week, memory, scheduler backlog, pathfinding, AI decision cost, save/load time, and causal correctness.
+   - Population tests must include births, deaths, households, food, production, construction, transport, and family continuity, not only seeded static headcounts.
+
+SYSTEM 15 — USER INTERFACE AND OBSERVABILITY
+
+Add or extend dashboards and inspection views for:
+- Clan population and lineage.
+- Family trees and generations.
+- Household composition and housing.
+- Births, deaths, health, and development.
+- Individual body size and physical attributes, where appropriate.
+- Food reserves and nutrition.
+- Materials, stockpiles, and production chains.
+- Tools, machinery, inventions, and blueprints.
+- Buildings and component condition.
+- Vehicles, ownership, passengers, cargo, routes, and maintenance.
+- Roads, bridges, ports, railways, airports, and space infrastructure.
+- Energy production, storage, and consumption.
+- Businesses, markets, trade, and logistics.
+- Research, knowledge, and technology spread.
+- Chronicle of significant discoveries, construction projects, family milestones, accidents, journeys, and historical events.
+
+Show meaningful reasons for system outcomes. For example:
+- Why a clan's lineage risk is high.
+- Why a household is not expanding.
+- Why a vehicle cannot use a route.
+- Why a factory is idle.
+- Why a construction project is stalled.
+- Why a person has not achieved further biological development.
+- Why a material or invention is unavailable.
+
+Do not overwhelm the player with constant alerts. Prioritize important events and provide drill-down details.
+
+IMPLEMENTATION AND ENGINEERING REQUIREMENTS
+
+Phase 0 — Audit and architecture map:
+- Inspect current code, tests, data models, systems, scheduler, simulation tiers, persistence, rendering, and UI.
+- Identify existing functionality, partial functionality, missing functionality, and conflicting implementations.
+- Reuse existing modules and avoid duplicate sources of truth.
+- Report risks and propose a dependency-aware implementation sequence before major changes.
+
+Phase 1 — Founding lineage and family continuity:
+- Audit founder data, family relationships, reproduction, childcare, aging, death, household needs, and population dashboards.
+- Implement or strengthen lineage resilience and adaptive priorities.
+- Ensure distant-tier continuity and save/load persistence.
+- Add deterministic tests for vulnerable clans and multiple generations.
+
+Phase 2 — Physical attributes and biological development:
+- Add the biological development model only after checking existing body, health, nutrition, genetics, and scale systems.
+- Keep individual development separate from heritable traits.
+- Implement size, physical attributes, physical interaction, and performance scaling consistently.
+- Keep adult size-growth behavior configurable/pending until the user confirms it.
+- Add tests for nutrition, growth, inheritance, caps, physical compatibility, and save/load.
+
+Phase 3 — Materials, components, construction, and blueprints:
+- Establish material properties and processing.
+- Establish modular physical components and structural compatibility.
+- Implement staged construction, tools, worksite logistics, and functional doors/stairs/windows/roofs/interiors.
+- Implement blueprint recording, teaching, trading, and adaptation.
+- Add tests for structural validity, traversability, material conservation, construction stages, and persistence.
+
+Phase 4 — Tools, machines, manufacturing, and invention:
+- Expand tool and machine components.
+- Implement workstations, production chains, quality, durability, repair, and experimentation.
+- Support emergent combinations while preserving physical feasibility and reproducibility.
+- Add tests for tool use, manufacturing requirements, invention discovery, and resource conservation.
+
+Phase 5 — Transportation and logistics:
+- Implement vehicles as component-based functional objects.
+- Add private and public ownership/service models.
+- Add land, water, air, and space progression, gated by real prerequisites.
+- Implement routes, infrastructure, capacity, cargo, passengers, energy, maintenance, and logistics.
+- Add tests for route validity, cargo conservation, capacity, travel time, ownership, and tier transitions.
+
+Phase 6 — Energy, industry, communication, and large projects:
+- Integrate energy generation, storage, distribution, and consumption.
+- Develop industrial production and automation.
+- Extend communication and knowledge diffusion.
+- Add large public and private projects with financing, labor, materials, planning, and progress.
+- Do not implement advanced technologies as instant unlocks without dependencies.
+
+Phase 7 — Cultural evolution, deterioration, and observability:
+- Integrate clan-specific architecture and evolving cultural styles.
+- Add light deterioration, maintenance, repair, and recycling.
+- Complete dashboards, Chronicle events, and causal explanations.
+
+Testing and validation:
+- Add deterministic tests for reproduction and lineage continuity, including early founder deaths and vulnerable clans.
+- Test that no hidden spawning, resurrection, forced reproduction, or lineage-protection cheat occurs.
+- Test family identity, family trees, and inheritance across save/load and all simulation tiers.
+- Test nutrition and physical development without instant growth from excess calories.
+- Test 1x through 5x size interactions with doors, stairs, furniture, tools, vehicles, structures, collision, and navigation.
+- Test material properties, transformation, quality, and conservation.
+- Test modular building assembly, structural support, traversability, roof/weather function, doors, windows, and repairs.
+- Test blueprint learning, teaching, copying, adaptation, and construction prerequisites.
+- Test vehicle capacity, component requirements, ownership, fuel/energy, maintenance, navigation, and cargo conservation.
+- Test public and private transportation.
+- Test routes and infrastructure across nearby, regional, and distant simulation tiers.
+- Test event scheduler idempotency, catch-up, save/load, migration, and no silently dropped simulation time.
+- Test that camera position does not change population, births, deaths, family continuity, production, or transport outcomes.
+- Benchmark on low-end Android-class hardware and desktop.
+- Run existing project tests plus newly added targeted tests. Do not claim tests passed unless they were actually executed and results are available.
+
+DATA, PERSISTENCE, AND MIGRATION
+- Extend existing save schemas safely.
+- Persist new attributes, family/lineage metrics, material inventories, component structures, blueprints, tools, machines, vehicles, ownership, routes, shipments, energy systems, maintenance, and development history as needed.
+- Preserve backward compatibility with existing saves.
+- Add versioned migrations with deterministic tests.
+- Prevent duplicate births, construction steps, shipments, production, repairs, or other scheduled events after loading or catching up.
+- Preserve individual identity and ownership through all migrations.
+- Do not silently discard unsupported data. Provide explicit migration handling and reporting.
+
+NON-GOALS AND GUARDRAILS
+- Do not replace the existing project with a simplified prototype.
+- Do not create decorative-only construction, tools, vehicles, or infrastructure.
+- Do not hardcode every possible invention or building as a static technology tree.
+- Do not make complex machines operate without required materials, components, energy, skills, labor, and maintenance.
+- Do not guarantee founding lineage survival through spawning, resurrection, coercion, or plot armor.
+- Do not equate body size with intelligence or human worth.
+- Do not allow 5x body size to break the 1:1000 planetary scale or physical simulation.
+- Do not silently freeze or erase distant populations.
+- Do not silently drop simulation time.
+- Do not claim target population capacity without measured tests.
+- Do not remove existing working features without documenting the reason and migration plan.
+- Do not push, commit, merge, or publish changes unless explicitly authorized by the user.
+
+FINAL ENGINEERING REPORT
+After implementation, provide:
+1. Summary of what was actually implemented.
+2. Existing systems reused and modified.
+3. New files and modules.
+4. Data model and save-schema changes.
+5. Confirmed design decisions implemented.
+6. Items still pending, especially adult size-growth behavior.
+7. Tests actually executed and exact results.
+8. Performance measurements and hardware profile.
+9. Known limitations, risks, and follow-up work.
+10. Confirmation that no unrequested Git push, commit, merge, or publication was performed.
+
+DEFINITION OF SUCCESS
+MICROVERSE MK2 should support a persistent world where:
+- The six founding clans have intelligent, realistic opportunities to establish surviving lineages.
+- Families grow, care for children, develop households, and form multiple generations.
+- Food security supports survival and, under sustained excellent conditions, biological development.
+- Physical development changes actual capabilities and interactions, not just appearance.
+- Humans gather, refine, combine, and reuse a broad range of materials.
+- Tools and machines are physically manufactured, used, maintained, and improved.
+- Buildings are assembled from functional modular components and learned designs.
+- Clan architecture and craftsmanship evolve culturally.
+- Vehicles and transport infrastructure emerge across land, water, air, and space.
+- Logistics, energy, manufacturing, trade, and communication enable larger civilizations.
+- Inventions emerge from knowledge, experimentation, and physical possibility.
+- Every person retains identity and meaningful outcomes at every simulation tier.
+- The simulation remains performant, persistent, testable, and causally coherent.
+
+IMPORTANT: This document consolidates the current design direction. Where a design choice is explicitly marked pending or described as a direction to explore, do not silently convert it into a final irreversible rule. Audit, report, and seek clarification when necessary. Do not start by implementing every subsystem in one unreviewable change; use the phased plan and verify each dependency.
+
+SYSTEM 16 — EXPANDED WISH COUNCIL, ACCEPT ALL, AND CREATIVE CLAN AMBITIONS
+
+PURPOSE
+The Wish Council is the player's primary channel for limited benefactor intervention. It should become a rich, creative, context-aware interface through which autonomous clans express needs, ambitions, discoveries, plans, and unusual ideas. Wishes must emerge from each clan's actual situation, knowledge, culture, resources, people, environment, history, and goals. Do not make wishes a generic random task list.
+
+PLAYER ROLE
+- The player remains an observer and limited benefactor, not a direct commander.
+- The player may accept, decline, or ignore individual wishes.
+- The player may use Accept All to accept every currently pending wish in the council.
+- Accepting a wish grants or authorizes the requested intervention/opportunity; it does not guarantee success.
+- A clan remains autonomous after a wish is accepted, declined, or ignored.
+- The player does not directly build, assign jobs, edit inventories, command people, or guarantee outcomes through the Wish Council.
+
+WISH COUNCIL ACTIONS AND INTERFACE
+
+Individual actions:
+- Accept: approve the selected wish and initiate the appropriate intervention or opportunity.
+- Decline: explicitly reject the wish. The clan is informed or otherwise records the rejection according to the social model, and continues autonomously.
+- Ignore: take no action. Ignoring is distinct from declining; the wish remains pending unless the established product behavior explicitly marks it as deferred. The clan must not interpret silence as approval or rejection.
+- Show context: reveal why the clan made the request, what it knows, what it has, what it lacks, and what it hopes to achieve.
+- Show consequences: summarize likely costs, risks, dependencies, and possible outcomes without pretending uncertain outcomes are guaranteed.
+
+Accept All:
+- Add a clearly visible “Accept All” button to the Wish Council.
+- It accepts all wishes that are pending at the moment the player activates it.
+- Show the number of pending wishes that will be accepted before execution, and require a clear confirmation when the batch is non-trivial or could trigger substantial resource/benefactor expenditure.
+- The action must not accept wishes that arrive after the button's pending-wish snapshot was taken.
+- Process each wish through the same validation and acceptance pathway as individual Accept. Do not create a separate shortcut that bypasses rules.
+- Preserve each wish's own identity, request, clan, timestamp, dependencies, and outcome.
+- If some wishes cannot be accepted because of invalid state, missing prerequisites, conflicts, or unavailable intervention capacity, report those individually and do not silently mark them accepted.
+- Prevent duplicate acceptance, duplicate intervention, or duplicate execution on repeated clicks, retries, save/load, or catch-up.
+- Show a clear result: accepted count, already-resolved count, and any failed/blocked wishes with reasons.
+- Support partial success safely. One invalid wish must not corrupt the rest of the batch.
+- Consider an undo/cancel option only where the intervention has not yet begun and can safely be reversed. Do not promise reversibility for actions with real consequences.
+- Provide a “Decline All” counterpart only if consistent with the existing council design and user-approved behavior; it must also operate on a snapshot of currently pending wishes and preserve individual outcomes. Do not replace or remove existing individual actions.
+- Ensure the council remains usable on mobile and desktop, with clear touch targets and no accidental batch acceptance.
+
+WISH LIFECYCLE AND PERSISTENCE
+Each wish should have:
+- Unique stable ID.
+- Clan and originating individual/leader/household where applicable.
+- Creation time and relevant simulation week.
+- Wish category and structured request details.
+- Natural-language explanation authored by the clan AI.
+- Reasons and context grounded in the clan's current situation.
+- Known information and uncertainty.
+- Required resources, skills, knowledge, facilities, people, and dependencies where applicable.
+- Estimated cost, risk, and potential benefits where these can be reasonably estimated.
+- Status: pending, accepted, declined, ignored/deferred, in progress, fulfilled, partially fulfilled, failed, expired, or another clearly defined state.
+- Player decision and timestamp.
+- Intervention details and execution state.
+- Outcome and follow-up Chronicle events.
+
+Persistence requirements:
+- Wishes and decisions survive save/load and schema migration.
+- A wish must not be duplicated when the simulation catches up, reloads, or changes tiers.
+- Batch acceptance must be idempotent.
+- A wish's accepted status must not be confused with successful completion.
+- Pending wishes remain pending until the player decides, unless a separately defined expiry rule is explicitly adopted.
+- The simulation continues while the player reviews wishes unless the player separately pauses the simulation.
+- Unanswered wishes must not be automatically accepted, declined, or discarded.
+- Maintain a durable audit trail of the wish, decision, intervention, and outcome.
+
+WISH GENERATION PRINCIPLES
+
+1. Contextual and individual:
+- Wishes reflect real clan circumstances, individual personalities, leader priorities, cultural values, current problems, available resources, and long-term goals.
+- Different clans should ask for different things based on their environments and histories.
+- Wishes should not be identical across all clans or generated from a fixed rotating template.
+- The AI should be able to explain why the clan wants something.
+
+2. Knowledge-bounded creativity:
+- A clan can only deliberately request something it can imagine, understand, infer, or learn about.
+- A clan should not ask for an advanced computer, aircraft, or spacecraft before it has a plausible conceptual path to such an idea.
+- However, clans may express curiosity, vague ambitions, observations, or speculative questions that lead toward discoveries.
+- A wish can request resources for an experiment without knowing what the experiment will discover.
+- New knowledge can unlock entirely new categories of wishes.
+
+3. Ambitious but grounded:
+- Wishes can be small, practical, ambitious, unusual, collaborative, or long-term.
+- A wish may be far beyond the clan's current capabilities, but the clan should have a plausible reason for proposing it and should understand that it may require stages.
+- The player can accept an opportunity even when success is uncertain.
+- Accepted wishes do not bypass physical, economic, biological, or technological requirements.
+- Do not turn every wish into a demand for free resources. Some wishes can ask for permission, information, an opportunity, a challenge, or support for a project.
+
+4. Diversity and novelty:
+- Generate a wide variety of wish categories and combinations.
+- Avoid repetitive requests and duplicate wishes unless a meaningful new circumstance justifies repetition.
+- Track recent wishes and outcomes so the AI can vary its proposals and learn from prior decisions.
+- Permit creative combinations of known needs, materials, skills, inventions, and goals.
+- Support clan-specific ambitions and rivalries without forcing conflict.
+
+5. Agency and consequences:
+- Accepting a wish should create an opportunity, resource, permission, or intervention that the clan can use.
+- The clan decides how to act on the accepted wish.
+- The clan can fail, adapt, abandon, or succeed.
+- Declining or ignoring a wish can influence future proposals, trust, expectations, or strategy where appropriate, but must not create punitive or manipulative behavior.
+- Wishes should never be used to secretly control the clan or force a predetermined story.
+
+EXPANDED WISH CATEGORIES AND EXAMPLES
+
+A. Immediate survival and family welfare
+- Request additional food reserves during a harsh season.
+- Request seeds, livestock, clean water, medicine, or shelter materials.
+- Request support for a household with newborns or vulnerable children.
+- Request help preparing for winter, drought, flooding, disease, or another credible environmental threat.
+- Request materials to expand a home for a growing family.
+- Request tools or knowledge to improve food production.
+- Request assistance protecting a threatened household or settlement.
+- Request resources for a community storehouse or shared well.
+
+B. Agriculture, food, and ecology
+- Request unfamiliar seeds or plant varieties for controlled experiments.
+- Request animals suitable for domestication or breeding, where ecologically appropriate.
+- Request irrigation materials, greenhouse materials, farming tools, or soil-improvement experiments.
+- Request resources to establish orchards, fish ponds, apiaries, or seed banks.
+- Request support to test crop rotation, composting, preservation, fermentation, or new cooking methods.
+- Request assistance restoring damaged farmland or protecting a valuable ecosystem.
+- Request resources for a food reserve or community kitchen.
+
+C. Construction, architecture, and household development
+- Request timber, stone, clay, metal, glass, or advanced materials for a specific construction project.
+- Request support for a bridge, road, well, granary, school, workshop, market, harbor, or public building.
+- Request unusual building components or a new architectural experiment.
+- Request materials to develop a clan-specific architectural style.
+- Request support to improve insulation, roofing, drainage, sanitation, ventilation, or fire safety.
+- Request help constructing a larger family home, additional rooms, or accessible facilities.
+- Request resources to test a new foundation, arch, roof, or structural technique.
+
+D. Tools, machinery, and invention
+- Request rare or unfamiliar materials to experiment with.
+- Request a specialized workbench, forge, kiln, lathe, press, pump, or machine component.
+- Request precision instruments or measuring equipment.
+- Request resources to improve an existing tool or machine.
+- Request support for a risky but plausible prototype.
+- Request an experimental workshop or shared invention facility.
+- Request help reproducing, testing, or improving an invention.
+- Request components to combine two known technologies in a new way.
+
+E. Transportation and exploration
+- Request materials to build a cart, wagon, boat, ship, or other known vehicle.
+- Request resources for a new road, bridge, dock, harbor, railway, station, airport, or repair depot.
+- Request maps, navigation tools, surveying equipment, or a funded expedition.
+- Request supplies for an expedition to a distant region, island, mountain, ocean, or other location.
+- Request support for a passenger or freight service.
+- Request an experimental vehicle design.
+- Request resources for a long-distance trade route.
+- In an advanced civilization, request support for aircraft, spacecraft, orbital infrastructure, lunar exploration, or a lunar settlement.
+
+F. Science, education, and knowledge
+- Request books, writing materials, instruments, teachers, or a school.
+- Request a library, archive, observatory, laboratory, research workshop, or university-like institution when development supports it.
+- Request resources to investigate a natural phenomenon.
+- Request support to test a scientific hypothesis.
+- Request maps, samples, instruments, or equipment for research.
+- Request permission or resources to study unfamiliar materials, organisms, geology, climate, astronomy, or engineering.
+- Request help preserving important knowledge after a disaster or leadership change.
+- Request an exchange of teachers, apprentices, researchers, or knowledge with another clan.
+
+G. Health, biological development, and public welfare
+- Request better food quality, medical supplies, sanitation, clean water, or care facilities.
+- Request support for childbirth care, infant care, elder care, or injury recovery.
+- Request resources for nutrition research or safe physical training facilities.
+- Request support to investigate a disease or environmental health threat.
+- Request improved housing or infrastructure to reduce illness and injury.
+- Wishes must not request forced reproduction, coercive medical intervention, or harmful biological experimentation.
+- Any biological-development request must respect individual health, consent, and the established physical-development model.
+
+H. Economy, trade, and business
+- Request startup resources for a workshop, shop, farm, transport service, or other plausible enterprise.
+- Request a market, warehouse, trading post, or commercial district.
+- Request trade agreements, access to a route, or a meeting with another clan.
+- Request tools or materials to specialize in a valuable craft.
+- Request support for a new production chain or business experiment.
+- Request a loan, grant, contract, or public investment only if the economic and governance systems support that mechanism.
+- Request help during a supply shortage or after a major trade disruption.
+
+I. Culture, art, and community
+- Request materials for a gathering place, monument, festival, theatre, music space, sports field, or cultural center.
+- Request support for preserving a tradition, language, story, craft, or historical record.
+- Request resources for art, sculpture, textiles, clothing, decoration, or architecture.
+- Request a celebration of a major birth, invention, discovery, settlement, or historical milestone.
+- Request a cultural exchange or visiting artisans from another clan.
+- Request support for a community competition or cooperative event.
+- Wishes should reflect the clan's own culture and values rather than generic decorations.
+
+J. Government, diplomacy, and public projects
+- Request support for a town hall, council chamber, public archive, court, or administrative facility when institutions exist.
+- Request help organizing a public works project.
+- Request a diplomatic meeting, peace initiative, trade agreement, alliance, or coordinated expedition.
+- Request resources to respond to a public emergency.
+- Request support for public transport, roads, bridges, water supply, energy, or communication infrastructure.
+- Request help resolving a resource dispute or coordinating shared infrastructure.
+- Do not make the player a direct ruler or commander through these wishes.
+
+K. Defense, security, and disaster preparedness
+- Request stronger shelters, firebreaks, warning systems, safe storage, evacuation routes, or emergency supplies.
+- Request support to protect people and infrastructure from credible environmental or security threats.
+- Request resources for non-coercive community safety measures and emergency training.
+- Requests involving conflict or weapons must remain subject to the project's safety rules and should not turn the player into a tactical commander.
+- Prioritize civilian safety, prevention, resilience, and de-escalation where possible.
+
+L. Advanced civilization and space ambitions
+Only when the clan has developed the required conceptual knowledge:
+- Request telescopes, observatories, astronomy projects, or sky surveys.
+- Request resources for aviation research, aircraft prototypes, or an airport.
+- Request support for advanced power generation or a major research facility.
+- Request satellite development, launch infrastructure, or orbital research.
+- Request a lunar reconnaissance mission, lunar lander, life-support research, or a lunar settlement.
+- Request interplanetary exploration or advanced spacecraft research when the technology chain plausibly supports it.
+- These wishes do not bypass the enormous material, scientific, engineering, energy, logistics, and safety requirements of spaceflight.
+
+M. Creative and unexpected wishes
+The AI should be allowed to propose original ideas that do not fit neatly into the categories above. Examples:
+- A clan wants to build a giant public clock so distant settlements can coordinate.
+- A group of artisans wants to create a traveling exhibition of inventions.
+- A settlement wants to construct a covered winter market.
+- A family wants to establish a school where children from several households learn together.
+- A coastal community wants to build a chain of lighthouses.
+- A clan wants to create a public botanical garden to study useful plants.
+- Engineers want to test a new bridge shape using small prototypes first.
+- A trading community wants to establish a regular caravan or shipping schedule.
+- Researchers want to create a long-term weather observation network.
+- A civilization wants to build a museum preserving the history of its founding families.
+- A group wants to create a new sport, craft tradition, festival, or artistic movement.
+- A settlement wants to build a public bathhouse, observatory, library, or communal workshop.
+- A clan proposes an ambitious project combining several existing technologies in an unfamiliar way.
+
+These are examples, not a fixed wish catalogue. The AI should generate new contextually plausible ideas from its knowledge and situation.
+
+WISH STRUCTURE AND QUALITY
+
+Each generated wish should include:
+- A concise, human-readable title.
+- A natural-language explanation in the clan's voice.
+- The clan and originating person or institution.
+- The problem, ambition, or opportunity behind the request.
+- Why the clan believes it is worthwhile now.
+- What support or permission is requested.
+- What the clan will contribute itself.
+- Known dependencies and missing prerequisites.
+- Approximate resource/time needs when estimable.
+- Potential benefits and risks.
+- Whether it is urgent, routine, exploratory, or a long-term ambition.
+- A confidence/knowledge level so speculative ideas are distinguishable from well-understood plans.
+
+Wish quality rules:
+- Wishes must be understandable and specific enough for the player to make a decision.
+- Avoid vague requests such as “make us advanced” unless framed as a genuine aspiration with a proposed first step.
+- Avoid impossible requests that have no connection to the clan's knowledge, but permit speculative curiosity and ambitious research proposals.
+- Do not generate duplicate wishes every week without changed circumstances.
+- Do not flood the council with low-value requests. Prioritize the most meaningful proposals.
+- Each clan should have a distinct voice and priorities.
+- A wish should not claim the clan knows about a resource, place, technology, or event it has not discovered.
+- The clan may request an experiment without knowing whether it will work.
+- The AI may combine categories and propose multi-stage projects.
+- The wish-generation model should use recent history, prior accept/decline/ignore decisions, outcomes, current projects, and clan goals to avoid repetition and adapt intelligently.
+
+WISH COUNCIL WEEKLY GENERATION
+Preserve the existing design of three wishes per clan per completed simulation week, for six clans and up to 18 newly generated wishes per week, unless the existing implementation has a documented and user-approved change.
+- Do not generate duplicate batches on save/load or catch-up.
+- A wish can be urgent or important without requiring all wishes to be accepted.
+- If a clan has no meaningful new request, it may propose a thoughtful research question or long-term ambition rather than fabricate an urgent need.
+- Maintain pending wishes until the player decides; avoid unbounded accumulation through sensible visibility, grouping, and filters without deleting the underlying records.
+- Allow filtering by clan, category, urgency, status, and project.
+- Make pending, accepted, declined, ignored/deferred, in-progress, completed, partially completed, and failed states visually clear.
+- Show which accepted wishes are awaiting action and which have produced actual outcomes.
+
+WISH ACCEPTANCE AND CAUSAL EXECUTION
+- Accepting a wish is an intervention decision, not a guaranteed result.
+- Translate accepted wishes into a structured intervention, opportunity, resource grant, permission, information, or project authorization.
+- Validate the request and determine what the player is actually granting.
+- If the player grants resources, record exact quantities, source, destination, and transfer.
+- If the player grants permission or an opportunity, preserve the clan's autonomy and let its AI decide whether and how to act.
+- If the player accepts a complex project, the clan must still acquire missing materials, knowledge, labor, tools, facilities, financing, and infrastructure.
+- A project may be delayed, modified, abandoned, fail, or succeed.
+- Record causal steps and outcomes in the Chronicle.
+- Do not use wish acceptance to bypass technology prerequisites, material conservation, vehicle physics, construction rules, or biological constraints.
+- Provide follow-up information so the player can see what happened after accepting a wish.
+
+WISH SYSTEM TESTS
+- Test individual Accept, Decline, and Ignore semantics.
+- Test Accept All against a snapshot of currently pending wishes.
+- Test that wishes arriving after the snapshot are not accidentally accepted.
+- Test partial batch failure and clear per-wish reporting.
+- Test idempotency under repeated clicks, retries, save/load, and catch-up.
+- Test that accepted does not mean fulfilled.
+- Test that ignored remains distinct from declined and accepted.
+- Test persistence of wishes, context, decisions, interventions, and outcomes.
+- Test that wishes are generated from actual clan knowledge and circumstances.
+- Test that clans have distinct and evolving wish profiles.
+- Test novelty, duplicate prevention, and history-aware generation.
+- Test that speculative or advanced wishes remain knowledge-bounded and do not bypass prerequisites.
+- Test that all six clans can continue generating and resolving wishes at distant simulation tier.
+- Test the weekly wish-generation schedule and prevent duplicate 18-wish batches.
+- Test mobile and desktop usability of the Wish Council.
+
+WISH COUNCIL DEFINITION OF SUCCESS
+The Wish Council should let the player feel that six autonomous civilizations are independently thinking, planning, hoping, and asking for opportunities. The player can accept one request or use Accept All for the currently pending batch. Accepted wishes become real causal opportunities, not guaranteed scripted outcomes. The AI can be practical, ambitious, imaginative, and occasionally surprising while remaining grounded in what each clan knows and can plausibly attempt.
+
+
+SYSTEM 17 — UPDATED 24-FOUNDER START AND POPULATION SCALABILITY FRAMEWORK
+
+A. UPDATED FOUNDING POPULATION — REQUIRED CHANGE
+
+Replace the previous 12-founder configuration. The new starting population is exactly 24 original founders across the six existing founding clans.
+- Six founding clans.
+- Exactly four founders per clan.
+- Exactly two adult male founders and two adult female founders per clan.
+- Every founder begins at exactly 18 years old.
+- Total starting population: 24 original founders, 12 male and 12 female.
+- Preserve the existing six geographically separated clan starting regions and their biome/environmental identities.
+- Members of each clan begin in their own founding region. The six clans initially have no knowledge of the existence or location of the other clans.
+- Do not preassign fixed couples, mates, pregnancies, children, or guaranteed reproductive outcomes. The four founders have individual personalities, preferences, health, fertility/biological constraints, social compatibility, histories, and agency. Relationships and family formation emerge through simulation.
+- Give each clan more than one possible family branch from the outset. Model genetic diversity and close-relative risks responsibly as populations develop. Do not assume all four founders are unrelated unless the existing founder-generation model explicitly creates them as unrelated; validate the initial kinship graph and avoid accidental close-kin starting relationships.
+- Give the four founders complementary but not perfectly optimized skills and personalities. Preserve individual variation and avoid creating four identical templates in every clan.
+- Do not create guaranteed births or special founder plot armor. The larger starting group improves opportunities and resilience; it does not guarantee survival or growth.
+- Update all spawn logic, population counters, clan rosters, family trees, UI, save data, tests, deterministic seed generation, migration logic, and documentation that still assumes 12 founders or one male/female per clan.
+- Ensure old saves are migrated safely without duplicating or deleting existing people. Existing worlds must not be silently reset or have founders retroactively added. Apply the 24-founder setup to new worlds; preserve legacy saves according to their actual historical state.
+- Add a clear new-game validation test proving exactly 24 founders, six clans, four per clan, two male/two female per clan, and age 18 for all founders.
+
+B. POPULATION CAPACITY IS NOT THE SAME AS ACTIVE OR RENDERED POPULATION
+
+Create a Population Scalability Framework with three independently measured capacities:
+1. Simulation capacity: how many individually persistent people can continue living, aging, forming relationships, reproducing, learning, working, migrating, and contributing to civilization over time.
+2. Active-detail capacity: how many people can receive high-fidelity nearby simulation at once, including detailed movement, interactions, navigation, construction, and immediate needs.
+3. Rendering capacity: how many people can be displayed at once at the target frame rate, using instancing, level of detail, culling, pooling, and streaming.
+
+These are not interchangeable limits. The world may simulate a very large population while displaying only nearby people. A person must not stop existing or living because they are outside the camera, outside the loaded visual region, or beyond the nearby-detail radius.
+
+Do not introduce an arbitrary hard population cap as a substitute for efficient architecture. Hardware limits are real, so measure sustainable capacity and degrade detail gracefully. If a practical safety ceiling is necessary, make it explicit, configurable, justified by profiling, and visible in diagnostics; never silently discard, merge, despawn, or overwrite individual people to remain below it.
+
+C. THREE-TIER SIMULATION SCALING
+
+Retain and strengthen the established three-tier model:
+- Nearby full-fidelity tier: detailed individual movement, local navigation, collisions, social interactions, work, construction, object use, and immediate environmental interactions.
+- Regional batched/simplified tier: preserve individual identities and causal actions while batching routine needs, household activity, work, production, travel, and social updates efficiently.
+- Distant causal/event tier: process individuals through scheduled meaningful events and causal state transitions without expensive per-frame movement, fine collision, or full local pathfinding. People continue to age, form relationships, reproduce, raise children, work, learn, travel, trade, experience illness and injury, die, and affect their communities when those events are due.
+
+The camera must never determine simulation outcomes. Moving the camera, changing visual quality, switching simulation quality, unloading a region, or changing detail tier must not create or prevent births, deaths, discoveries, resource production, travel outcomes, or other meaningful events.
+
+Preserve per-person identity, family relationships, lineage, personality, memory, goals, plans, skills, health, inventory/ownership, knowledge, and meaningful history across all tiers. Do not replace distant populations with anonymous headcounts or aggregate-only demographic records. Aggregates may accelerate calculations and provide statistics, but the underlying individuals and their state must remain recoverable and causally consistent.
+
+D. EVENT-DRIVEN SCHEDULING AND COMPUTATION EFFICIENCY
+
+- Use event-driven scheduling so people and systems update when something meaningful is due or when relevant state changes, rather than recalculating every entity every frame.
+- Schedule next actions and reevaluation times based on needs, goals, resources, travel, work, health, relationships, environment, and dependencies.
+- Process urgent events promptly: starvation, dehydration, injury, illness, danger, infant care, critical household shortages, births, deaths, lineage threats, and major infrastructure failures.
+- Batch compatible routine calculations and use data-oriented/ECS-style processing where beneficial.
+- Separate simulation from rendering completely. Rendering should consume simulation snapshots/interpolated state and must not own authoritative life or economy logic.
+- Cache derived values and invalidate them only when dependencies change. Avoid repeated pathfinding, repeated resource searches, redundant relationship calculations, and unnecessary geometry creation.
+- Use hierarchical spatial partitioning at planetary, regional, settlement, and local scales. Use efficient indexes for people, households, resources, buildings, roads, and destinations.
+- Use deterministic or reproducible event ordering where required for save/load, replay, tests, and causal consistency. Avoid double-processing events during catch-up or tier transitions.
+- Preserve all elapsed simulation time. If a device falls behind, use bounded catch-up batches and resumable work queues rather than dropping weeks or skipping population events.
+- Keep the existing 1x–5x time controls and one-simulated-week-per-five-real-minutes at 1x unless explicitly changed by the user. Simulation speed must not change the underlying rules or outcomes.
+
+E. POPULATION-AWARE SETTLEMENT AND HOUSEHOLD ORGANIZATION
+
+As populations grow, people should naturally form households, extended families, neighborhoods, villages, towns, cities, and specialized districts.
+- Children and dependents remain individually simulated and receive realistic care, food, protection, education, and social development.
+- Households can split or form new households as adults establish independent lives, subject to relationships, resources, housing, culture, and opportunity.
+- Extended families and trusted community members can contribute to childcare and elder care without erasing parental relationships.
+- Households plan for housing, rooms, beds, food, water, sanitation, storage, and care as their size changes.
+- Settlements can expand through new neighborhoods, farms, workshops, markets, public facilities, roads, and satellite communities.
+- Large settlements can develop distinct residential, commercial, agricultural, industrial, civic, educational, and transport areas where geography and demand justify them.
+- Do not spawn instant buildings or instant services to support population. Infrastructure must be planned, financed, supplied, built, maintained, and operated through the existing physical systems.
+- Maintain individual property, household, employment, family, and resource ownership records through migration and settlement growth.
+
+F. REGIONAL MIGRATION AND ORGANIC SETTLEMENT EXPANSION
+
+Enable autonomous migration within and between regions when motivated by realistic conditions, including food availability, water, safety, climate, employment, housing, family ties, trade, resources, education, and opportunity.
+- Individuals and households evaluate destinations using knowledge they actually possess. Do not grant omniscient knowledge of the entire planet.
+- Migration requires travel time, route knowledge, transport capacity, supplies, environmental risk, and the ability to reach the destination.
+- Families should consider dependents and vulnerable members when planning migration.
+- New settlements emerge when groups have sufficient people, resources, skills, access, and reasons to establish them.
+- Trails can emerge through repeated travel; roads, bridges, ports, stations, and logistics facilities develop as demand, resources, knowledge, and institutions permit.
+- Trade routes and migration can connect previously isolated clans and create cultural exchange, cooperation, competition, and conflict through existing social systems.
+- Preserve exact individual identity and household membership when people move between simulation regions or tiers.
+- Do not duplicate people during migration, save/load, region streaming, or settlement creation.
+
+G. RESOURCE AND SERVICE SCALING FOR LARGE POPULATIONS
+
+Population growth must be supported by functioning production, distribution, and public services rather than a population counter alone. Scale the existing systems for:
+- Food production, crop diversity, livestock, fishing, storage, preservation, distribution, and trade.
+- Water collection, wells, reservoirs, treatment where technology allows, sanitation, and waste management.
+- Housing, construction materials, maintenance, repairs, and land use.
+- Healthcare, medicine, childbirth support, childcare, elder care, education, and public safety.
+- Employment, specialization, markets, businesses, finance where supported, taxation/government where established, and trade.
+- Roads, bridges, vehicles, public transit, ports, railways, airports, and logistics.
+- Energy generation, storage, transmission, fuel, and industrial demand.
+
+Use causal supply-and-demand calculations. Track production, consumption, ownership, storage, spoilage, transport losses, trade, and scarcity. Prevent infinite resource generation, duplicate deliveries, and double-counting. A large population must face realistic bottlenecks and respond through planning, innovation, trade, migration, or institutional development.
+
+H. RENDERING AND MEMORY SCALABILITY
+
+- Use instanced rendering for repeated humans, animals, vegetation, structures, and props where appropriate.
+- Use level-of-detail models, impostors, distance culling, occlusion, batching, and pooled objects.
+- Avoid creating and destroying expensive visual objects for every entity every frame.
+- Stream terrain, buildings, and environmental detail around the observer while retaining authoritative world state outside the rendered area.
+- Keep visual animation and cosmetic updates independent from authoritative simulation.
+- Use compact, versioned persistence for large populations, with indexes and incremental/delta saves where safe.
+- Ensure save/load remains correct at large population sizes and does not duplicate people, relationships, households, inventories, events, or resources.
+- Profile memory growth, garbage collection, asset residency, save size, load time, and long-running memory leaks.
+- On low-end Android, prioritize stable frame pacing and responsive controls while preserving simulation correctness. Desktop can use higher visual/detail budgets, but simulation rules must remain consistent across devices.
+
+I. QUALITY GOVERNOR MUST NOT CHANGE CIVILIZATION OUTCOMES
+
+Simulation quality settings and visual quality settings remain separate. High, Balanced, and Eco may change how work is scheduled, batched, rendered, or deferred, but must not silently alter biological rules, birth rates, mortality, food consumption, resource conservation, knowledge, migration, relationships, or causal outcomes.
+- A lower detail tier can delay non-urgent computation but must process it correctly and in causal order.
+- Urgent life-safety and lineage events must receive sufficient priority at every tier.
+- If the device cannot keep up, reduce visual detail and batch routine computation before changing simulation fidelity.
+- Provide diagnostics showing tick cost, backlog, population by tier, event queue size, memory use, and dropped/failed work. The desired dropped-work count is zero; any unavoidable failure must be logged and recoverable.
+
+J. POPULATION STRESS TESTING AND MEASURED CAPACITY
+
+Create repeatable population benchmarks at increasing scales. Use these as test scenarios, not claims that the current code already supports them:
+- 1,000 individually persistent people.
+- 5,000 individually persistent people.
+- 10,000 individually persistent people.
+- 25,000 individually persistent people.
+- 50,000 individually persistent people.
+- 100,000 individually persistent people.
+
+For each benchmark, measure and report:
+- Average, median, p95, and worst-case simulation tick/event processing time.
+- Frame rate and frame-time stability while rendering representative nearby scenes.
+- CPU and memory usage, garbage collection, save size, save time, and load time.
+- Event queue growth, backlog recovery, and catch-up behavior.
+- Births, deaths, aging, childcare, household formation, migration, and family-tree consistency.
+- Food and material conservation, production/consumption, trade, and delivery correctness.
+- Navigation, stuck-agent recovery, travel completion, and region transitions.
+- Camera independence and equivalent outcomes across nearby, regional, and distant tiers.
+- Long-duration stability and save/load continuation.
+
+Test seeded populations and organically grown populations separately. A seeded stress test proves processing at a given population size; it does not prove the civilization can naturally reach or sustainably maintain that population. Include multi-generation runs with realistic time spans and validate that family structures, resource systems, settlement infrastructure, and individual state remain coherent.
+
+Report the highest measured sustainable population for each target device and quality mode. Do not claim 100,000 or one million people are supported without reproducible benchmark evidence. If a target fails, identify the bottleneck and optimize it rather than hiding or deleting entities.
+
+K. REQUIRED VALIDATION AND REGRESSION TESTS
+
+Add tests for:
+1. Exactly 24 new-world founders across six clans.
+2. Exactly four founders per clan, two male and two female, all age 18.
+3. No accidental fixed reproductive pairings or guaranteed pregnancies.
+4. Correct family-tree and kinship initialization.
+5. Legacy save migration without resetting existing worlds or adding duplicate founders.
+6. Identity persistence across nearby, regional, and distant tier transitions.
+7. Camera-independent births, deaths, aging, relationships, migration, and resource outcomes.
+8. Event scheduler idempotency, cancellation, catch-up, and zero silent time loss.
+9. Persistent individual goals and plans across ticks, tiers, save/load, and region streaming.
+10. Population stress benchmarks and diagnostics at each target size.
+11. Household formation, family splitting, childcare, and settlement expansion.
+12. Migration without duplicate or lost individuals.
+13. Resource conservation and population-level supply/demand.
+14. Rendering performance independent of total simulated population.
+15. Save/load integrity for large populations and long-running worlds.
+16. Equivalent causal outcomes across High, Balanced, and Eco simulation quality modes.
+17. Multi-generation lineage resilience and natural population growth, not only seeded population tests.
+
+L. IMPLEMENTATION AND REPORTING REQUIREMENTS
+
+Before changing code, inspect the current repository and report which relevant systems already exist, which are partial, and which are missing. Reuse the current event scheduler, simulation tiers, distant causal simulation, spatial partitioning, performance governor, rendering manager, persistence, and test infrastructure where appropriate. Do not create duplicate systems or parallel sources of truth.
+
+Implement in safe, testable stages. Preserve all unrelated working systems, existing user-created worlds, Earth/Moon scale and geography, player observer/benefactor boundaries, Wish Council semantics, material conservation, physical construction, transportation, and autonomous AI behavior.
+
+After implementation, provide:
+- Exact files and systems changed.
+- New and modified save-schema/migration details.
+- Tests actually run and their real results, including failures.
+- Population benchmarks actually measured on each available device/profile.
+- Known limitations, bottlenecks, and remaining work.
+- Any behavior that remains unimplemented or only simulated approximately.
+
+Do not report a test as passed unless it was actually executed and passed. Do not claim a population capacity that has not been measured. Do not push, commit, merge, or publish changes unless the user explicitly authorizes that action.
+
+END OF POPULATION SCALABILITY EXPANSION

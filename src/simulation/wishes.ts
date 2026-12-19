@@ -40,6 +40,9 @@ export type WishStatus =
 
 export type WishUrgency = 'low' | 'normal' | 'high' | 'urgent';
 
+export type WishConfidenceLevel = 'established' | 'exploratory' | 'speculative';
+export type WishAmbitionKind = 'urgent' | 'routine' | 'exploratory' | 'long_term';
+
 export type WishCategory =
   | 'survival'
   | 'shelter'
@@ -135,6 +138,26 @@ export interface ClanWish {
   interventionId: string | null;
   outcomeEvaluated: boolean;
   outcomeSummary: string | null;
+  /** What the clan itself contributes (labor, planning, materials) toward this ambition */
+  clanContribution?: string;
+  /** Explicit physical/knowledge dependencies required for full realization */
+  dependencies?: string[];
+  confidenceLevel?: WishConfidenceLevel;
+  ambitionKind?: WishAmbitionKind;
+  templateKey?: string;
+}
+
+export interface BulkWishResponseResult {
+  processedCount: number;
+  acceptedCount: number;
+  alreadyResolvedCount: number;
+  skippedExtraordinaryCount: number;
+  completedCount: number;
+  partialCount: number;
+  failedCount: number;
+  failedWishes: Array<{ wishId: string; title: string; reason: string }>;
+  snapshotSize: number;
+  summary: string;
 }
 
 export interface WeeklyWishCouncil {
@@ -212,6 +235,10 @@ interface WishCandidate {
   acceptEffectText: string;
   declineEffectText: string;
   ignoreEffectText: string;
+  clanContribution?: string;
+  dependencies?: string[];
+  confidenceLevel?: WishConfidenceLevel;
+  ambitionKind?: WishAmbitionKind;
 }
 
 export class WishCouncilSystem {
@@ -784,10 +811,188 @@ export class WishCouncilSystem {
       });
     }
 
+    // 9. Founding Lineage & Family Continuity wish (non-coercive food/shelter/childcare support)
+    const partneredCount = members.filter((m) => Boolean(m.partnerId)).length;
+    if (members.length > 0 && (members.length <= 8 || partneredCount < 4)) {
+      candidates.push({
+        key: 'founding_lineage_continuity',
+        priority: 62 + (members.length <= 4 ? 14 : 4),
+        category: 'community',
+        urgency: members.length <= 3 ? 'urgent' : 'high',
+        title: 'Founding Family Provisions & Shelter Materials',
+        requestText: `Provide 5 cooked meals, 4 timber planks, and 2 woven cloth so ${clan.name}'s young founders can build independent family homes and raise their first generation safely.`,
+        rationale: `${clan.name} currently has ${members.length} living member(s) and ${Math.floor(partneredCount / 2)} established partnership(s).`,
+        resourceRequirements: '5 Cooked Meals, 4 Timber Planks, 2 Cloth',
+        grantedItems: [
+          { materialId: MaterialId.COOKED_MEAL, quantity: 5 },
+          { materialId: MaterialId.TIMBER_PLANK, quantity: 4 },
+          { materialId: MaterialId.CLOTH, quantity: 2 },
+        ],
+        interventionKind: 'resource_delivery',
+        goalFocusBias: { BUILD_SHELTER: 16, CARE_FOR_CHILD: 12, SHARE_KNOWLEDGE: 10 },
+        acceptEffectText: 'Supports household stability and newborn care without forcing births or relationships.',
+        declineEffectText: 'Founders continue building homes and provisioning families solely through local gathering.',
+        ignoreEffectText: 'Clan demographics evolve entirely on local food and shelter availability.',
+        clanContribution: `${clan.name} adults commit carpentry labor and shared hearth duties.`,
+        dependencies: ['Stable food reserve', 'Safe family shelter'],
+        confidenceLevel: 'established',
+        ambitionKind: 'long_term',
+      });
+    }
+
+    // 10. Nutrition, Protein Adequacy & Physical Conditioning wish
+    const avgProtein = members.reduce((s, m) => s + (m.nutrition?.proteinG ?? 45), 0) / Math.max(1, members.length);
+    if (avgProtein < 65 || ctx.week % 3 === 1) {
+      candidates.push({
+        key: 'nutrition_conditioning_program',
+        priority: 52 + (avgProtein < 52 ? 16 : 4),
+        category: 'survival',
+        urgency: avgProtein < 45 ? 'high' : 'normal',
+        title: 'High-Protein Rations & Conditioning Diet',
+        requestText: `Deliver 4 cooked meat, 4 legumes, and 3 eggs to improve protein adequacy and athletic recovery across ${clan.name} households.`,
+        rationale: `Average clan protein intake is ${avgProtein.toFixed(0)}g; sustained nutrition supports healthy growth and work endurance.`,
+        resourceRequirements: '4 Cooked Meat, 4 Legumes, 3 Eggs',
+        grantedItems: [
+          { materialId: MaterialId.COOKED_MEAT, quantity: 4 },
+          { materialId: MaterialId.LEGUMES, quantity: 4 },
+          { materialId: MaterialId.EGGS, quantity: 3 },
+        ],
+        interventionKind: 'resource_delivery',
+        goalFocusBias: { COOK_FOOD: 12, GATHER_FOOD: 10 },
+        acceptEffectText: 'Improves household protein quality and recovery without causing instant size jumps.',
+        declineEffectText: 'Clan balances diets through local fishing, foraging, and livestock care.',
+        ignoreEffectText: 'Household nutrition remains tied to existing food production.',
+        clanContribution: 'Clan cooks prepare balanced family rations and monitor youth health.',
+        dependencies: ['Sustained multi-day recovery & clean water'],
+        confidenceLevel: 'established',
+        ambitionKind: 'routine',
+      });
+    }
+
+    // 11. Transportation, Roads, Rafts & Exploration Expedition wish (strictly knowledge-bounded!)
+    const clanKnowIds = new Set(ctx.knowledge.getClanKnowledge(clan.id));
+    const knowsAdvancedCraft = clanKnowIds.size >= 4;
+    candidates.push({
+      key: knowsAdvancedCraft ? 'transport_cart_bridge_work' : 'exploration_trail_raft',
+      priority: 50 + Math.round(avgCuriosity * 14) + (clan.discoveredClanIds.length === 0 ? 10 : 0),
+      category: 'exploration',
+      urgency: 'normal',
+      title: knowsAdvancedCraft
+        ? 'Timber Bridge, Cart & Road Survey Supplies'
+        : 'Trail Marking & River Raft Timber Kit',
+      requestText: knowsAdvancedCraft
+        ? `Supply 6 timber planks, 4 raw stone, and 3 cordage so ${clan.name} builders can frame a wheeled cart and improve regional travel trails.`
+        : `Supply 5 hardwood logs, 4 cordage, and 3 preserved rations so ${clan.name} scouts can test a lashed river raft and map adjacent valleys.`,
+      rationale: `${clan.name} has discovered ${clan.discoveredClanIds.length} neighboring clan(s) and seeks safer regional travel.`,
+      resourceRequirements: knowsAdvancedCraft
+        ? '6 Timber Planks, 4 Raw Stone, 3 Cordage'
+        : '5 Wood, 4 Cordage, 3 Preserved Food',
+      grantedItems: knowsAdvancedCraft
+        ? [
+            { materialId: MaterialId.TIMBER_PLANK, quantity: 6 },
+            { materialId: MaterialId.RAW_STONE, quantity: 4 },
+            { materialId: MaterialId.CORDAGE, quantity: 3 },
+          ]
+        : [
+            { materialId: MaterialId.WOOD, quantity: 5 },
+            { materialId: MaterialId.CORDAGE, quantity: 4 },
+            { materialId: MaterialId.PRESERVED_FOOD, quantity: 3 },
+          ],
+      interventionKind: 'resource_delivery',
+      goalFocusBias: { EXPLORE_TERRAIN: 16, BUILD_SHELTER: 8 },
+      acceptEffectText: 'Provides real timber, lashings, and expedition rations for physical travel improvements.',
+      declineEffectText: 'Scouts chart routes on foot as spare timber becomes available.',
+      ignoreEffectText: 'Regional exploration continues organically.',
+      clanContribution: `${clan.name} pathfinders survey routes and assemble frames by hand.`,
+      dependencies: knowsAdvancedCraft
+        ? ['Woodworking joinery', 'Cleared trail corridor']
+        : ['Waterway access', 'Cordage lashing skill'],
+      confidenceLevel: 'exploratory',
+      ambitionKind: 'exploratory',
+    });
+
+    // 12. Creative Civic, Architecture & Cultural Landmark wish (knowledge-grounded!)
+    const landmarkTemplates = [
+      {
+        key: 'civic_shared_granary_blueprint',
+        title: 'Modular Timber Granary & Archive Hall',
+        requestText: `Provide 6 stone bricks, 6 timber planks, and 2 clay pots so ${clan.name} can raise a weatherproof community granary and record-keeping hall.`,
+        reqs: '6 Stone Masonry, 6 Timber Planks, 2 Pottery Vessels',
+        items: [
+          { materialId: MaterialId.STONE_BRICK, quantity: 6 },
+          { materialId: MaterialId.TIMBER_PLANK, quantity: 6 },
+          { materialId: MaterialId.POTTERY_VESSEL, quantity: 2 },
+        ],
+        contrib: 'Clan masons draft and refine a reusable modular blueprint during construction.',
+        deps: ['Level stone foundation', 'Masonry & carpentry labor'],
+        confidence: 'established' as WishConfidenceLevel,
+      },
+      {
+        key: 'civic_botanical_herb_garden',
+        title: 'Clan Botanical & Medicinal Herb Garden',
+        requestText: `Grant 5 fertile loam, 4 wild seeds, and 3 herbs so ${clan.name} growers can cultivate a dedicated medicinal and botanical trial plot.`,
+        reqs: '5 Fertile Loam, 4 Seeds, 3 Herbs',
+        items: [
+          { materialId: MaterialId.FERTILE_SOIL, quantity: 5 },
+          { materialId: MaterialId.SEEDS, quantity: 4 },
+          { materialId: MaterialId.HERBS, quantity: 3 },
+        ],
+        contrib: 'Clan foragers catalog edible roots, herbs, and soil moisture responses.',
+        deps: ['Irrigated plot', 'Seed conservation'],
+        confidence: 'exploratory' as WishConfidenceLevel,
+      },
+      {
+        key: 'civic_solar_sundial_observatory',
+        title: 'Stone Sundial & Sky-Observation Terrace',
+        requestText: `Supply 6 dressed stone bricks, 2 quartz crystals, and 3 timber planks so ${clan.name} thinkers can erect a horizon marker to track seasons and lunar phases.`,
+        reqs: '6 Stone Masonry, 2 Quartz, 3 Timber Planks',
+        items: [
+          { materialId: MaterialId.STONE_BRICK, quantity: 6 },
+          { materialId: MaterialId.QUARTZ, quantity: 2 },
+          { materialId: MaterialId.TIMBER_PLANK, quantity: 3 },
+        ],
+        contrib: 'Curious clan elders track seasonal sunrise angles to improve planting schedules.',
+        deps: ['Clear hilltop sightline', 'Masonry labor'],
+        confidence: 'speculative' as WishConfidenceLevel,
+      },
+    ];
+    const lm = landmarkTemplates[(ctx.week + clanIndex) % landmarkTemplates.length];
+    candidates.push({
+      key: lm.key,
+      priority: 46 + Math.round(avgCuriosity * 14) + (ctx.week >= 2 ? 8 : 0),
+      category: 'culture',
+      urgency: 'low',
+      title: lm.title,
+      requestText: lm.requestText,
+      rationale: `${clan.name} seeks lasting civic craft and cultural expression alongside daily survival.`,
+      resourceRequirements: lm.reqs,
+      grantedItems: lm.items,
+      interventionKind: 'resource_delivery',
+      goalFocusBias: { BUILD_SHELTER: 10, EXPERIMENT: 10, TEACH: 8 },
+      acceptEffectText: 'Supplies real building and study materials for a clan-driven civic landmark.',
+      declineEffectText: 'Clan postpones ornamental civic work until surplus materials accumulate.',
+      ignoreEffectText: 'Civic ambitions remain unfunded this week.',
+      clanContribution: lm.contrib,
+      dependencies: lm.deps,
+      confidenceLevel: lm.confidence,
+      ambitionKind: 'long_term',
+    });
+
+    // Duplicate suppression: avoid repeating identical wish templates for the same clan in back-to-back weeks
+    const prevCouncil = this.councils.find((c) => c.week === ctx.week - 1);
+    const prevKeysForClan = new Set<string>(
+      (prevCouncil?.wishes ?? [])
+        .filter((w) => w.clanId === clan.id && w.templateKey)
+        .map((w) => w.templateKey as string)
+    );
+
     // Deterministic variety shift per week & clan so the 3 slots evolve naturally
     for (let i = 0; i < candidates.length; i++) {
       const jitter = ((ctx.week * 13 + clanIndex * 7 + i * 5) % 11) - 5;
       candidates[i].priority += jitter;
+      if (prevKeysForClan.has(candidates[i].key) && candidates[i].urgency !== 'urgent') {
+        candidates[i].priority -= 22;
+      }
     }
 
     candidates.sort((a, b) => b.priority - a.priority);
@@ -824,6 +1029,14 @@ export class WishCouncilSystem {
       interventionId: null,
       outcomeEvaluated: false,
       outcomeSummary: null,
+      clanContribution:
+        c.clanContribution ?? `${clan.name} members provide local labor, storage, and follow-through.`,
+      dependencies: c.dependencies ?? ['Available clan stockpile capacity', 'Local worker time'],
+      confidenceLevel: c.confidenceLevel ?? (c.category === 'knowledge' ? 'exploratory' : 'established'),
+      ambitionKind:
+        c.ambitionKind ??
+        (c.urgency === 'urgent' ? 'urgent' : c.category === 'exploration' ? 'exploratory' : 'routine'),
+      templateKey: c.key,
     }));
   }
 
@@ -966,30 +1179,27 @@ export class WishCouncilSystem {
   }
 
   /**
-   * Bulk action: Accept All Pending or Decline All Pending.
-   * Processes every pending wish individually with separate decision records and intervention entries.
+   * Snapshot-safe bulk action: Accept All Pending or Decline All Pending.
+   * When `snapshotWishIds` is provided, ONLY evaluates wishes in that snapshot so newly
+   * arrived wishes generated after the snapshot are never accidentally swept in.
+   * Processes every wish individually with isolated failure handling and detailed reporting.
    */
   public respondToAllPendingWishes(params: {
     decision: 'accepted' | 'declined';
     includeExtraordinary?: boolean;
     weekFilter?: number | 'all';
+    snapshotWishIds?: string[];
     dayCount: number;
     tick: number;
     deliverCarePackage: InterventionExecutionHandlers['deliverCarePackage'];
     handlers?: Partial<InterventionExecutionHandlers>;
     history: HistoryLog;
-  }): {
-    processedCount: number;
-    skippedExtraordinaryCount: number;
-    completedCount: number;
-    partialCount: number;
-    failedCount: number;
-    summary: string;
-  } {
+  }): BulkWishResponseResult {
     const {
       decision,
       includeExtraordinary = true,
       weekFilter = 'all',
+      snapshotWishIds,
       dayCount,
       tick,
       deliverCarePackage,
@@ -997,49 +1207,90 @@ export class WishCouncilSystem {
       history,
     } = params;
 
+    const targetIds: string[] = [];
+    if (snapshotWishIds && snapshotWishIds.length > 0) {
+      const seen = new Set<string>();
+      for (const id of snapshotWishIds) {
+        if (!seen.has(id)) {
+          seen.add(id);
+          targetIds.push(id);
+        }
+      }
+    } else {
+      for (const council of this.councils) {
+        if (weekFilter !== 'all' && council.week !== weekFilter) continue;
+        for (const wish of council.wishes) {
+          if (wish.status === 'pending') targetIds.push(wish.id);
+        }
+      }
+    }
+
     let processedCount = 0;
+    let acceptedCount = 0;
+    let alreadyResolvedCount = 0;
     let skippedExtraordinaryCount = 0;
     let completedCount = 0;
     let partialCount = 0;
     let failedCount = 0;
+    const failedWishes: Array<{ wishId: string; title: string; reason: string }> = [];
 
-    for (const council of this.councils) {
-      if (weekFilter !== 'all' && council.week !== weekFilter) continue;
-      for (const wish of council.wishes) {
-        if (wish.status !== 'pending') continue;
-        if (decision === 'accepted' && wish.extraordinary && !includeExtraordinary) {
-          skippedExtraordinaryCount++;
-          continue;
+    for (const wishId of targetIds) {
+      const wish = this.getWishById(wishId);
+      if (!wish) continue;
+      if (weekFilter !== 'all' && wish.week !== weekFilter) continue;
+      if (wish.status !== 'pending') {
+        alreadyResolvedCount++;
+        continue;
+      }
+      if (decision === 'accepted' && wish.extraordinary && !includeExtraordinary) {
+        skippedExtraordinaryCount++;
+        continue;
+      }
+      const res = this.respondToWish({
+        wishId: wish.id,
+        decision,
+        dayCount,
+        tick,
+        deliverCarePackage,
+        handlers,
+        history,
+      });
+      if (res.ok && res.wish) {
+        processedCount++;
+        if (decision === 'accepted') acceptedCount++;
+        if (res.wish.status === 'completed' || res.wish.status === 'accepted' || res.wish.status === 'executing') {
+          completedCount++;
+        } else if (res.wish.status === 'partially_completed') {
+          partialCount++;
+        } else if (res.wish.status === 'failed') {
+          failedCount++;
+          failedWishes.push({
+            wishId: res.wish.id,
+            title: res.wish.title,
+            reason: res.wish.outcomeSummary ?? res.message,
+          });
         }
-        const res = this.respondToWish({
+      } else {
+        failedCount++;
+        failedWishes.push({
           wishId: wish.id,
-          decision,
-          dayCount,
-          tick,
-          deliverCarePackage,
-          handlers,
-          history,
+          title: wish.title,
+          reason: res.message,
         });
-        if (res.ok && res.wish) {
-          processedCount++;
-          if (res.wish.status === 'completed' || res.wish.status === 'accepted' || res.wish.status === 'executing') {
-            completedCount++;
-          } else if (res.wish.status === 'partially_completed') {
-            partialCount++;
-          } else if (res.wish.status === 'failed') {
-            failedCount++;
-          }
-        }
       }
     }
 
     const actionWord = decision === 'accepted' ? 'Accepted' : 'Declined';
     const summary =
       processedCount === 0
-        ? 'No eligible pending wishes to process.'
+        ? alreadyResolvedCount > 0
+          ? `All ${alreadyResolvedCount} snapshotted wish(es) were already resolved.`
+          : 'No eligible pending wishes to process.'
         : `${actionWord} ${processedCount} pending wish(es)${
             partialCount > 0 ? ` (${partialCount} partial)` : ''
           }${failedCount > 0 ? ` (${failedCount} failed)` : ''}${
+            alreadyResolvedCount > 0 ? `; ${alreadyResolvedCount} already resolved` : ''
+          }${
             skippedExtraordinaryCount > 0
               ? `; held ${skippedExtraordinaryCount} extraordinary wish(es) for review`
               : ''
@@ -1047,10 +1298,14 @@ export class WishCouncilSystem {
 
     return {
       processedCount,
+      acceptedCount,
+      alreadyResolvedCount,
       skippedExtraordinaryCount,
       completedCount,
       partialCount,
       failedCount,
+      failedWishes,
+      snapshotSize: targetIds.length,
       summary,
     };
   }

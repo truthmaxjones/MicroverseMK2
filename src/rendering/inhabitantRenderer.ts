@@ -393,16 +393,18 @@ export function updateInhabitantRig(
   }
   rig.root.visible = true;
 
-  // Reflect actual physical body height & life-stage build
+  // Reflect actual physical body height, life-stage build & 1x-5x biological development multiplier
+  const bioSizeMult = Math.max(1.0, Math.min(5.0, agent.biologicalDevelopment?.sizeMultiplier ?? 1.0));
   const heightScale = Math.max(0.36, agent.body.heightM / 1.72);
-  const massWidthScale =
+  const baseWidthScale =
     agent.lifeStage === 'infant'
       ? 0.44
       : agent.lifeStage === 'child'
       ? 0.64
       : agent.lifeStage === 'adolescent'
       ? 0.82
-      : 0.86 + Math.min(0.32, Math.max(0, (agent.body.bodyMassKg - 50) / 110));
+      : 0.86 + Math.min(0.32, Math.max(0, (agent.body.bodyMassKg / Math.pow(bioSizeMult, 2.25) - 50) / 110));
+  const massWidthScale = baseWidthScale * Math.pow(bioSizeMult, 0.92);
   rig.bodyGroup.scale.set(massWidthScale, heightScale, massWidthScale);
 
   if (agent.lifeStage === 'elder') {

@@ -581,13 +581,15 @@ export default function App() {
   const handleRespondAllWishes = (
     decision: 'accepted' | 'declined',
     includeExtraordinary: boolean,
-    weekFilter: number | 'all'
+    weekFilter: number | 'all',
+    snapshotWishIds?: string[]
   ) => {
     const eng = engineRef.current;
     if (!eng) return;
-    const res = eng.respondToAllPendingWishes(decision, includeExtraordinary, weekFilter);
+    const res = eng.respondToAllPendingWishes(decision, includeExtraordinary, weekFilter, snapshotWishIds);
     setHudTick((n) => n + 1);
     showToast(res.summary);
+    return res;
   };
 
   const handleQuickSave = async () => {
@@ -1478,6 +1480,7 @@ export default function App() {
           councils={eng.wishes.councils}
           interventions={eng.wishes.interventions}
           clans={eng.society.clans}
+          clanTrustScores={eng.wishes.clanTrustScores}
           currentWeek={eng.getWeekNumber()}
           nextCouncilCountdownSec={eng.getRealSecondsUntilNextWeek()}
           paused={paused}

@@ -1,0 +1,466 @@
+/**
+ * Adaptive Biological Development, Physical Size Scaling (1.0x - 5.0x),
+ * and Decoupled Cognitive Development System for MICROVERSE MK2.
+ *
+ * Fictional simulation mechanic modeled with internal physical consistency:
+ *  - Separates (1) heritable genetic potential from (2) individual lifetime development.
+ *  - Strictly decouples mental development (memory, learning, concentration, reasoning)
+ *    from body size — size never automatically grants higher intelligence or leadership.
+ *  - Preserves canonical 1:1000 planetary scale: 1.7m baseline = 1.7mm at world scale;
+ *    5.0x maximum (~8.5m) = 8.5mm at world scale.
+ *  - Adult size-growth policy is an explicit, configurable rule defaulting to
+ *    'childhood_adolescence_only' (provisional until finalized by the user), while adults
+ *    can still improve strength, conditioning, speed, and endurance through nutrition & activity.
+ */
+
+export type BiologicalSizeStage =
+  | 'baseline_1x'
+  | 'enhanced_1_25x'
+  | 'advanced_1_5x'
+  | 'exceptional_2x'
+  | 'extraordinary_3x'
+  | 'legendary_4x'
+  | 'maximum_5x';
+
+/**
+ * OPEN DESIGN POLICY (explicitly configurable, never silently hardcoded):
+ * - 'childhood_adolescence_only': most size growth happens during childhood & adolescence (< 18 yrs);
+ *    adults improve conditioning, strength, endurance, and speed without growing taller.
+ * - 'allow_adult_growth': sustained extraordinary nutrition + conditioning allows gradual adult size growth too.
+ */
+export type AdultSizeGrowthPolicy = 'childhood_adolescence_only' | 'allow_adult_growth';
+
+export interface BiologicalDevelopmentConfig {
+  adultSizeGrowthPolicy: AdultSizeGrowthPolicy;
+  maxSizeMultiplier: number; // default 5.0
+  /** Minimum consecutive abundant days before meaningful developmental acceleration starts */
+  minAbundanceDaysForStage: number;
+}
+
+export const DEFAULT_BIOLOGICAL_CONFIG: BiologicalDevelopmentConfig = {
+  adultSizeGrowthPolicy: 'childhood_adolescence_only',
+  maxSizeMultiplier: 5.0,
+  minAbundanceDaysForStage: 24,
+};
+
+export interface MentalDevelopmentProfile {
+  /** 0.2..2.0 retention & recall (independent of body size) */
+  memory: number;
+  /** 0.2..2.0 skill & knowledge acquisition speed (independent of body size) */
+  learningRate: number;
+  /** 0.2..2.0 sustained focus on crafting, building & research */
+  concentration: number;
+  /** 0.2..2.0 analytical & inventive reasoning */
+  reasoning: number;
+}
+
+export interface BiologicalDevelopmentState {
+  /** Current individual size multiplier (1.0 baseline .. 5.0 maximum) */
+  sizeMultiplier: number;
+  /** Named developmental stage derived from sizeMultiplier */
+  stage: BiologicalSizeStage;
+  /** Accumulated simulated days of sustained nutritional abundance + recovery */
+  sustainedAbundanceDays: number;
+  /** 0..1 rolling protein & micronutrient adequacy */
+  proteinAdequacyScore: number;
+  /** 0..1 physical activity & conditioning (can improve in adulthood regardless of size policy) */
+  conditioningScore: number;
+  /** 0..1 sleep & recovery quality */
+  recoveryScore: number;
+  /** 0..1 health stability (penalized by illness, injury, starvation, dehydration) */
+  healthStabilityScore: number;
+  /** Coherent physical multipliers derived from size + conditioning */
+  strengthMultiplier: number;
+  carryCapacityMultiplier: number;
+  speedMultiplier: number;
+  enduranceMultiplier: number;
+  workCapacityMultiplier: number;
+  /** Physical tradeoffs: higher metabolic food/water demand & joint loading at large size */
+  calorieDemandMultiplier: number;
+  jointLoadFactor: number;
+  /** Canonical 1:1000 planetary scale representation in millimeters (1.7m -> 1.7mm, 8.5m -> 8.5mm) */
+  planetaryScaleMm: number;
+  /** Plain-language causal explanation of current progress or limiting factor */
+  developmentLimitReason: string;
+}
+
+export interface PhysicalCompatibilityResult {
+  compatible: boolean;
+  clearanceRatio: number;
+  efficiencyModifier: number;
+  reason: string;
+}
+
+export function classifySizeStage(sizeMultiplier: number): BiologicalSizeStage {
+  if (sizeMultiplier >= 4.95) return 'maximum_5x';
+  if (sizeMultiplier >= 4.0) return 'legendary_4x';
+  if (sizeMultiplier >= 3.0) return 'extraordinary_3x';
+  if (sizeMultiplier >= 2.0) return 'exceptional_2x';
+  if (sizeMultiplier >= 1.5) return 'advanced_1_5x';
+  if (sizeMultiplier >= 1.25) return 'enhanced_1_25x';
+  return 'baseline_1x';
+}
+
+export function formatSizeStageLabel(stage: BiologicalSizeStage): string {
+  switch (stage) {
+    case 'baseline_1x':
+      return 'Baseline (1.0×)';
+    case 'enhanced_1_25x':
+      return 'Enhanced (1.25×)';
+    case 'advanced_1_5x':
+      return 'Advanced (1.5×)';
+    case 'exceptional_2x':
+      return 'Exceptional (2.0×)';
+    case 'extraordinary_3x':
+      return 'Extraordinary (3.0×)';
+    case 'legendary_4x':
+      return 'Legendary (4.0×)';
+    case 'maximum_5x':
+      return 'Maximum (5.0×)';
+  }
+}
+
+/**
+ * Computes coherent physical multipliers from sizeMultiplier (1.0..5.0) and conditioningScore (0..1).
+ *
+ * Design target calibration:
+ *  - At 1.0x baseline & 0.45 conditioning: ~1.0x strength, ~1.0x carry, ~1.0x speed, 1.0x calories.
+ *  - At 2.0x exceptional: ~2.0x strength, ~2.0x carry capacity, ~1.95x speed/stride, ~2.0x work output,
+ *    with ~2.35x calorie demand and 1.28x joint loading tradeoff.
+ *  - Toward 5.0x maximum: diminishing structural efficiency from square-cube joint loading keeps
+ *    movement, collision, and food economy physically grounded (~4.6x strength, ~4.7x carry, ~3.4x speed,
+ *    ~7.8x calorie demand).
+ */
+export function computeScaledPhysicalMultipliers(
+  sizeMultiplier: number,
+  conditioningScore: number,
+  baseHeightM = 1.7
+): {
+  strengthMultiplier: number;
+  carryCapacityMultiplier: number;
+  speedMultiplier: number;
+  enduranceMultiplier: number;
+  workCapacityMultiplier: number;
+  calorieDemandMultiplier: number;
+  jointLoadFactor: number;
+  planetaryScaleMm: number;
+} {
+  const s = Math.max(1.0, Math.min(5.0, sizeMultiplier));
+  const cond = Math.max(0, Math.min(1, conditioningScore));
+  const condBonus = 0.88 + cond * 0.28; // 0.88..1.16 (adults can raise this without growing taller)
+
+  // Smooth sub-linear structural curve calibrated to hit ~2.0x at s=2.0
+  const strengthRaw = Math.pow(s, 0.96) * condBonus;
+  const carryRaw = Math.pow(s, 0.98) * (0.9 + cond * 0.22);
+  // Stride length grows faster than cadence drops, calibrated near ~1.9x at 2.0x and capped safely near ~3.6x at 5.0x
+  const speedRaw = (1 + (s - 1) * 1.01 / (1 + (s - 1) * 0.12)) * (0.92 + cond * 0.16);
+  const enduranceRaw = Math.pow(s, 0.72) * (0.85 + cond * 0.35);
+  const workRaw = Math.pow(s, 0.95) * condBonus;
+
+  // Physical costs & tradeoffs (metabolic energy & skeletal/joint loading)
+  const calorieDemand = Math.pow(s, 1.28) * (0.94 + cond * 0.12);
+  const jointLoad = Math.pow(s, 0.38);
+
+  // Canonical 1:1000 world scale: 1m real = 1mm in planetary 1:1000 representation
+  const actualHeightM = baseHeightM * s;
+  const planetaryScaleMm = Number(actualHeightM.toFixed(2));
+
+  return {
+    strengthMultiplier: Number(strengthRaw.toFixed(3)),
+    carryCapacityMultiplier: Number(carryRaw.toFixed(3)),
+    speedMultiplier: Number(Math.min(3.6, speedRaw).toFixed(3)),
+    enduranceMultiplier: Number(enduranceRaw.toFixed(3)),
+    workCapacityMultiplier: Number(workRaw.toFixed(3)),
+    calorieDemandMultiplier: Number(calorieDemand.toFixed(3)),
+    jointLoadFactor: Number(jointLoad.toFixed(3)),
+    planetaryScaleMm,
+  };
+}
+
+export function createBaselineBiologicalDevelopment(
+  baseHeightM = 1.7,
+  conditioningScore = 0.45
+): BiologicalDevelopmentState {
+  const m = computeScaledPhysicalMultipliers(1.0, conditioningScore, baseHeightM);
+  return {
+    sizeMultiplier: 1.0,
+    stage: 'baseline_1x',
+    sustainedAbundanceDays: 0,
+    proteinAdequacyScore: 0.65,
+    conditioningScore: Number(conditioningScore.toFixed(3)),
+    recoveryScore: 0.75,
+    healthStabilityScore: 0.85,
+    ...m,
+    developmentLimitReason: 'Baseline development; sustained multi-season food security and protein surplus required to advance.',
+  };
+}
+
+export function createInitialMentalDevelopment(
+  curiosity: number,
+  diligence: number,
+  patience = 0.55
+): MentalDevelopmentProfile {
+  return {
+    memory: Number((0.75 + curiosity * 0.3 + patience * 0.2).toFixed(3)),
+    learningRate: Number((0.72 + curiosity * 0.38 + diligence * 0.15).toFixed(3)),
+    concentration: Number((0.7 + diligence * 0.35 + patience * 0.2).toFixed(3)),
+    reasoning: Number((0.72 + curiosity * 0.32 + diligence * 0.2).toFixed(3)),
+  };
+}
+
+/**
+ * Advances an individual's lifetime biological & cognitive development over `dtDays`.
+ *
+ * Strict realism & balance rules:
+ *  - Ordinary excess calories NEVER cause instant growth.
+ *  - Requires sustained abundance (`qualityScore >= 0.78`, `proteinG >= 55`, low hunger, strong hydration,
+ *    good sleep/recovery, and stable health) accumulated over many simulated days.
+ *  - Progression toward 3x, 4x, and 5x faces steep diminishing rates and genetic potential ceilings
+ *    so 5.0x is genuinely rare and multi-generational.
+ *  - Respects `config.adultSizeGrowthPolicy`: under default 'childhood_adolescence_only', adults (>=18)
+ *    cannot increase `sizeMultiplier`, though their conditioning, strength, endurance, and mental traits
+ *    continue improving through healthy activity and learning.
+ */
+export function stepBiologicalDevelopment(params: {
+  bio: BiologicalDevelopmentState;
+  mental: MentalDevelopmentProfile;
+  ageYears: number;
+  lifeStage: 'infant' | 'child' | 'adolescent' | 'adult' | 'elder';
+  baseHeightM: number;
+  sizeDevelopmentPotential: number; // heritable genetic ceiling factor (1.0..5.0)
+  cognitivePotential: number; // heritable mental ceiling factor (0.8..1.8), decoupled from size
+  hunger: number; // 0..100 (lower = better fed)
+  hydration: number; // 0..100
+  health: number; // 0..100
+  energy: number; // 0..100
+  nutrition: { caloriesKcal: number; proteinG: number; qualityScore: number };
+  isPhysicallyActive: boolean;
+  isLearningOrResearching: boolean;
+  dtDays: number;
+  config?: BiologicalDevelopmentConfig;
+}): void {
+  const {
+    bio,
+    mental,
+    ageYears,
+    lifeStage,
+    baseHeightM,
+    sizeDevelopmentPotential,
+    cognitivePotential,
+    hunger,
+    hydration,
+    health,
+    energy,
+    nutrition,
+    isPhysicallyActive,
+    isLearningOrResearching,
+    dtDays,
+  } = params;
+  const cfg = params.config ?? DEFAULT_BIOLOGICAL_CONFIG;
+  if (dtDays <= 0) return;
+
+  const alpha = Math.min(0.45, dtDays * 0.22);
+
+  // 1. Update rolling physiological pillars (nutrition, protein, conditioning, recovery, health stability)
+  const proteinNow = Math.max(0, Math.min(1, nutrition.proteinG / 80));
+  bio.proteinAdequacyScore = Number(
+    (bio.proteinAdequacyScore * (1 - alpha) + proteinNow * alpha).toFixed(3)
+  );
+
+  const recoveryNow = Math.max(0, Math.min(1, energy / 92));
+  bio.recoveryScore = Number(
+    (bio.recoveryScore * (1 - alpha) + recoveryNow * alpha).toFixed(3)
+  );
+
+  const healthNow =
+    hunger > 75 || hydration < 35
+      ? Math.max(0, (health / 100) * 0.45)
+      : Math.max(0, Math.min(1, health / 100));
+  bio.healthStabilityScore = Number(
+    (bio.healthStabilityScore * (1 - alpha) + healthNow * alpha).toFixed(3)
+  );
+
+  const condTarget = isPhysicallyActive
+    ? Math.min(1, 0.55 + nutrition.qualityScore * 0.25 + bio.recoveryScore * 0.2)
+    : Math.max(0.25, bio.conditioningScore - 0.015 * dtDays);
+  bio.conditioningScore = Number(
+    Math.max(0.15, Math.min(1, bio.conditioningScore + (condTarget - bio.conditioningScore) * Math.min(0.35, dtDays * 0.08))).toFixed(3)
+  );
+
+  // 2. Evaluate sustained excellent conditions (food security + protein + hydration + recovery + health)
+  const abundantNow =
+    hunger <= 36 &&
+    hydration >= 64 &&
+    health >= 78 &&
+    energy >= 45 &&
+    nutrition.caloriesKcal >= 1850 &&
+    nutrition.qualityScore >= 0.78 &&
+    nutrition.proteinG >= 55;
+
+  if (abundantNow) {
+    bio.sustainedAbundanceDays = Number((bio.sustainedAbundanceDays + dtDays).toFixed(2));
+  } else if (hunger > 65 || health < 60 || nutrition.qualityScore < 0.55) {
+    // Hardship erodes accumulated abundance streak (never shrinks already-grown skeleton)
+    bio.sustainedAbundanceDays = Number(Math.max(0, bio.sustainedAbundanceDays - dtDays * 2.5).toFixed(2));
+  } else {
+    bio.sustainedAbundanceDays = Number(Math.max(0, bio.sustainedAbundanceDays - dtDays * 0.35).toFixed(2));
+  }
+
+  // 3. Size progression (strictly gated by sustained conditions, genetics, stage difficulty & adult policy)
+  const isAdultOrElder = ageYears >= 18 || lifeStage === 'adult' || lifeStage === 'elder';
+  const canGrowSize =
+    !isAdultOrElder || (cfg.adultSizeGrowthPolicy === 'allow_adult_growth' && lifeStage !== 'elder');
+  const maxGeneticCeiling = Math.max(1.0, Math.min(cfg.maxSizeMultiplier, sizeDevelopmentPotential));
+
+  if (!canGrowSize) {
+    bio.developmentLimitReason =
+      ageYears >= 18
+        ? 'Adult size growth locked under provisional childhood/adolescence policy; adult conditioning & strength remain active.'
+        : 'Developmental window closed.';
+  } else if (bio.sizeMultiplier >= maxGeneticCeiling - 0.002) {
+    bio.developmentLimitReason = `Reached individual genetic development ceiling (${maxGeneticCeiling.toFixed(2)}×); multi-generational nutrition can raise descendant potential.`;
+  } else if (!abundantNow) {
+    if (hunger > 36 || nutrition.caloriesKcal < 1850) {
+      bio.developmentLimitReason = 'Insufficient sustained food security/calories for biological size advancement.';
+    } else if (nutrition.proteinG < 55 || nutrition.qualityScore < 0.78) {
+      bio.developmentLimitReason = 'Diet lacks sustained protein and nutritional diversity for developmental growth.';
+    } else if (health < 78 || hydration < 64) {
+      bio.developmentLimitReason = 'Health or hydration stress is pausing biological development.';
+    } else {
+      bio.developmentLimitReason = 'Insufficient sleep/recovery for developmental growth.';
+    }
+  } else if (bio.sustainedAbundanceDays < cfg.minAbundanceDaysForStage) {
+    bio.developmentLimitReason = `Building sustained abundance streak (${Math.floor(bio.sustainedAbundanceDays)}/${cfg.minAbundanceDaysForStage} abundant days required before size growth).`;
+  } else {
+    // Steep diminishing rate at higher stages: 1.0->1.5x moderate, 2x->3x hard, 4x->5x exceptionally hard
+    const stageResistance =
+      bio.sizeMultiplier < 1.5
+        ? 1.0
+        : bio.sizeMultiplier < 2.0
+        ? 0.55
+        : bio.sizeMultiplier < 3.0
+        ? 0.25
+        : bio.sizeMultiplier < 4.0
+        ? 0.11
+        : 0.045;
+    const pillarQuality =
+      bio.proteinAdequacyScore * 0.35 +
+      bio.conditioningScore * 0.2 +
+      bio.recoveryScore * 0.2 +
+      bio.healthStabilityScore * 0.25;
+    // Even under peak conditions, growth is gradual (~0.008..0.015x/day at low tier, ~0.0005x/day near 5x)
+    const adultRateFactor = isAdultOrElder ? 0.35 : 1.0;
+    const growthDelta = 0.012 * pillarQuality * stageResistance * adultRateFactor * dtDays;
+    bio.sizeMultiplier = Number(
+      Math.min(maxGeneticCeiling, bio.sizeMultiplier + growthDelta).toFixed(4)
+    );
+    bio.developmentLimitReason =
+      bio.sizeMultiplier >= 4.95
+        ? 'Sustaining legendary 5.0× maximum physical development through peak abundance.'
+        : `Developing steadily (${bio.sizeMultiplier.toFixed(2)}× / ceiling ${maxGeneticCeiling.toFixed(2)}×) under sustained nutrition and recovery.`;
+  }
+
+  bio.stage = classifySizeStage(bio.sizeMultiplier);
+  const scaled = computeScaledPhysicalMultipliers(bio.sizeMultiplier, bio.conditioningScore, baseHeightM);
+  bio.strengthMultiplier = scaled.strengthMultiplier;
+  bio.carryCapacityMultiplier = scaled.carryCapacityMultiplier;
+  bio.speedMultiplier = scaled.speedMultiplier;
+  bio.enduranceMultiplier = scaled.enduranceMultiplier;
+  bio.workCapacityMultiplier = scaled.workCapacityMultiplier;
+  bio.calorieDemandMultiplier = scaled.calorieDemandMultiplier;
+  bio.jointLoadFactor = scaled.jointLoadFactor;
+  bio.planetaryScaleMm = scaled.planetaryScaleMm;
+
+  // 4. Separate Mental Development (NEVER coupled to sizeMultiplier!)
+  const mentalGain =
+    (isLearningOrResearching ? 0.0032 : 0.0005) *
+    (0.5 + bio.healthStabilityScore * 0.3 + bio.recoveryScore * 0.2) *
+    dtDays;
+  const mCap = Math.max(0.8, Math.min(2.0, cognitivePotential));
+  mental.memory = Number(Math.min(mCap, mental.memory + mentalGain * 0.9).toFixed(3));
+  mental.learningRate = Number(Math.min(mCap, mental.learningRate + mentalGain).toFixed(3));
+  mental.concentration = Number(Math.min(mCap, mental.concentration + mentalGain * 0.85).toFixed(3));
+  mental.reasoning = Number(Math.min(mCap, mental.reasoning + mentalGain * 0.95).toFixed(3));
+}
+
+/**
+ * Evaluates physical compatibility between an individual's actual height/size and a physical
+ * door, stair, room ceiling, bed/furniture, tool, or vehicle compartment.
+ * Prevents 2x..5x individuals from silently ignoring real physical geometry constraints.
+ */
+export function evaluateSizePhysicalCompatibility(params: {
+  sizeMultiplier: number;
+  baseHeightM?: number;
+  targetKind: 'door' | 'stair' | 'furniture' | 'tool' | 'vehicle';
+  targetClearanceM: number; // e.g., standard door = 2.0m, tall hall door = 4.2m, giant gate = 9.0m
+}): PhysicalCompatibilityResult {
+  const { sizeMultiplier, targetKind, targetClearanceM } = params;
+  const personHeightM = (params.baseHeightM ?? 1.7) * Math.max(1.0, sizeMultiplier);
+  const ratio = targetClearanceM / Math.max(0.4, personHeightM);
+
+  if (targetKind === 'door') {
+    if (ratio >= 1.05) {
+      return { compatible: true, clearanceRatio: Number(ratio.toFixed(2)), efficiencyModifier: 1.0, reason: 'Comfortable doorway clearance.' };
+    }
+    if (ratio >= 0.82) {
+      return { compatible: true, clearanceRatio: Number(ratio.toFixed(2)), efficiencyModifier: 0.78, reason: 'Tight doorway clearance; individual must stoop to enter.' };
+    }
+    return {
+      compatible: false,
+      clearanceRatio: Number(ratio.toFixed(2)),
+      efficiencyModifier: 0,
+      reason: `Doorway (${targetClearanceM.toFixed(1)}m) too small for ${personHeightM.toFixed(1)}m stature (${sizeMultiplier.toFixed(2)}×); requires larger frame.`,
+    };
+  }
+
+  if (targetKind === 'vehicle') {
+    if (ratio >= 0.95) {
+      return { compatible: true, clearanceRatio: Number(ratio.toFixed(2)), efficiencyModifier: 1.0, reason: 'Vehicle cabin/seat accommodates stature.' };
+    }
+    return {
+      compatible: false,
+      clearanceRatio: Number(ratio.toFixed(2)),
+      efficiencyModifier: 0,
+      reason: `Vehicle compartment (${targetClearanceM.toFixed(1)}m) cannot safely seat ${personHeightM.toFixed(1)}m occupant.`,
+    };
+  }
+
+  if (targetKind === 'furniture') {
+    if (ratio >= 0.92 && ratio <= 1.9) {
+      return { compatible: true, clearanceRatio: Number(ratio.toFixed(2)), efficiencyModifier: 1.0, reason: 'Furniture ergonomics match stature.' };
+    }
+    if (ratio >= 0.65) {
+      return { compatible: true, clearanceRatio: Number(ratio.toFixed(2)), efficiencyModifier: 0.75, reason: 'Cramped furniture fit reduces rest/work comfort.' };
+    }
+    return {
+      compatible: false,
+      clearanceRatio: Number(ratio.toFixed(2)),
+      efficiencyModifier: 0.3,
+      reason: `Furniture (${targetClearanceM.toFixed(1)}m) undersized for ${personHeightM.toFixed(1)}m individual.`,
+    };
+  }
+
+  if (targetKind === 'tool') {
+    // Undersized tools can still be used awkwardly; oversized tools need proportional strength
+    if (ratio >= 0.7 && ratio <= 1.5) {
+      return { compatible: true, clearanceRatio: Number(ratio.toFixed(2)), efficiencyModifier: 1.0, reason: 'Tool proportions suit grip and reach.' };
+    }
+    return {
+      compatible: true,
+      clearanceRatio: Number(ratio.toFixed(2)),
+      efficiencyModifier: 0.72,
+      reason: `Tool size (${targetClearanceM.toFixed(1)}m scale) poorly matched to ${sizeMultiplier.toFixed(2)}× stature; custom forging improves efficiency.`,
+    };
+  }
+
+  // Stairs
+  if (ratio >= 0.9) {
+    return { compatible: true, clearanceRatio: Number(ratio.toFixed(2)), efficiencyModifier: 1.0, reason: 'Stair headroom and tread support stature.' };
+  }
+  return {
+    compatible: false,
+    clearanceRatio: Number(ratio.toFixed(2)),
+    efficiencyModifier: 0,
+    reason: `Stair clearance (${targetClearanceM.toFixed(1)}m) blocks ${personHeightM.toFixed(1)}m stature.`,
+  };
+}

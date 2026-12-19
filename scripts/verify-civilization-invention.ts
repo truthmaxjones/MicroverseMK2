@@ -49,7 +49,7 @@ function runSuite(): void {
     initialAtlas.clanIntelligence.every((ci) => Boolean(ci.culture) && ci.priorityExplanations.length > 0);
   record(
     '1. Aquatic Fish Ecosystem, Emergent Culture & Clan Intelligence Init',
-    initialFishShoals >= 6 && initialTotalFish >= 60 && allClansHaveCulture && SAVE_SCHEMA_VERSION === 8,
+    initialFishShoals >= 6 && initialTotalFish >= 60 && allClansHaveCulture && SAVE_SCHEMA_VERSION === 9,
     `shoals=${initialFishShoals}, fish=${initialTotalFish}, clanIntel=${initialAtlas.clanIntelligence.length}/6, schema=v${SAVE_SCHEMA_VERSION}`
   );
 
@@ -569,7 +569,7 @@ function runSuite(): void {
     legacyEngine.importSaveData(migrated);
     legacyEngine.stepTicks(20);
     legacyOk =
-      migrated.schemaVersion === 8 &&
+      migrated.schemaVersion === 9 &&
       legacyEngine.culture.profiles.size === 6 &&
       legacyEngine.fauna.fishShoals.length >= 6;
   }

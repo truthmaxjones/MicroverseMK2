@@ -487,6 +487,105 @@ export const CivilizationAtlas: React.FC<Props> = ({
                 </div>
               </div>
 
+              {/* Founding Lineage Survival & Resilience (24 Original Founders — 4 per Clan) */}
+              {data.lineageResilience && data.lineageResilience.length > 0 && (
+                <div className="p-3.5 rounded bg-white/[0.025] border border-white/8 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="font-semibold text-white">Founding Lineage Survival &amp; Resilience</h3>
+                    <span className="text-[11px] text-slate-400">
+                      Adult Size Growth Policy:{' '}
+                      <span className="font-mono-num text-amber-200">
+                        {data.biologicalConfig?.adultSizeGrowthPolicy === 'allow_adult_growth'
+                          ? 'Adults + Youth (configurable)'
+                          : 'Childhood/Adolescence Only (pending confirmation)'}
+                      </span>
+                    </span>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="border-b border-white/10 text-[10px] uppercase tracking-wider text-slate-400">
+                          <th className="py-1.5 px-2 font-medium">Clan</th>
+                          <th className="py-1.5 px-2 font-medium">Founders</th>
+                          <th className="py-1.5 px-2 font-medium">Descendants</th>
+                          <th className="py-1.5 px-2 font-medium">Branches</th>
+                          <th className="py-1.5 px-2 font-medium">Viable F/M</th>
+                          <th className="py-1.5 px-2 font-medium">Diversity</th>
+                          <th className="py-1.5 px-2 font-medium">Risk &amp; Cause</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-white/8 font-mono-num">
+                        {data.lineageResilience.map((lr) => {
+                          const riskColor =
+                            lr.extinctionRisk === 'stable'
+                              ? 'text-emerald-300'
+                              : lr.extinctionRisk === 'fragile'
+                              ? 'text-amber-300'
+                              : lr.extinctionRisk === 'endangered'
+                              ? 'text-orange-300'
+                              : 'text-rose-400';
+                          return (
+                            <tr key={lr.clanId} className="hover:bg-white/[0.03]">
+                              <td className="py-1.5 px-2 font-sans font-medium text-white">{lr.clanName}</td>
+                              <td className="py-1.5 px-2 text-slate-200">
+                                {lr.livingFounders}/{lr.originalFounderCount}
+                              </td>
+                              <td className="py-1.5 px-2 text-emerald-300">{lr.livingDescendants}</td>
+                              <td className="py-1.5 px-2 text-slate-300">{lr.independentBranches}</td>
+                              <td className="py-1.5 px-2 text-slate-300">
+                                {lr.viableFemales}F / {lr.viableMales}M
+                              </td>
+                              <td className="py-1.5 px-2 text-slate-300">
+                                {Math.round(lr.geneticDiversityScore * 100)}%
+                              </td>
+                              <td className="py-1.5 px-2 font-sans">
+                                <span className={`uppercase text-[10px] font-semibold mr-1.5 ${riskColor}`}>
+                                  {lr.extinctionRisk}
+                                </span>
+                                <span className="text-[11px] text-slate-400">
+                                  {lr.riskReasons[0] ?? 'Healthy multi-branch continuity'}
+                                </span>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              {/* Modular Construction, Transportation & Energy/Industry Telemetry */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div className="p-3 rounded bg-white/[0.025] border border-white/8 space-y-1">
+                  <div className="text-[10px] uppercase tracking-wider text-slate-400">Modular Structures &amp; Blueprints</div>
+                  <div className="text-sm font-mono-num text-white">
+                    {data.modularConstruction?.totalComponents ?? 0} components · {data.modularConstruction?.learnedBlueprints ?? 0} blueprints
+                  </div>
+                  <div className="text-[11px] text-slate-400 font-mono-num">
+                    Avg condition {data.modularConstruction?.avgCondition ?? 100}% · {data.modularConstruction?.needingRepair ?? 0} needing repair
+                  </div>
+                </div>
+                <div className="p-3 rounded bg-white/[0.025] border border-white/8 space-y-1">
+                  <div className="text-[10px] uppercase tracking-wider text-slate-400">Transport, Vehicles &amp; Logistics</div>
+                  <div className="text-sm font-mono-num text-white">
+                    {data.transportation?.totalVehicles ?? 0} vehicles · {data.transportation?.infrastructureCount ?? 0} routes/hubs
+                  </div>
+                  <div className="text-[11px] text-slate-400 font-mono-num">
+                    {data.transportation?.inTransitShipments ?? 0} in transit · {data.transportation?.deliveredShipments ?? 0} delivered
+                  </div>
+                </div>
+                <div className="p-3 rounded bg-white/[0.025] border border-white/8 space-y-1">
+                  <div className="text-[10px] uppercase tracking-wider text-slate-400">Energy, Comms &amp; Civic Projects</div>
+                  <div className="text-sm font-mono-num text-white">
+                    {data.energyIndustry?.totalOutputKw ?? 0} kW · {data.energyIndustry?.poweredCommCount ?? 0}/{data.energyIndustry?.commNodeCount ?? 0} comms
+                  </div>
+                  <div className="text-[11px] text-slate-400 font-mono-num">
+                    Stored {data.energyIndustry?.totalStoredKwh ?? 0}/{data.energyIndustry?.maxStorageKwh ?? 0} kWh · {data.energyIndustry?.completedProjects ?? 0} civic built
+                  </div>
+                </div>
+              </div>
+
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="p-3.5 rounded bg-white/[0.025] border border-white/8 space-y-2.5">
                   <h3 className="font-semibold text-white">Life-Stage Demographics</h3>

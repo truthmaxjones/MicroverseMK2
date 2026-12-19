@@ -24,8 +24,12 @@ import type { SimulationQualityMode } from './simulationTiers';
 import type { SerializedSchedulerState } from './scheduler';
 import type { EarthClanAnchor } from '../planetary/clanGeography';
 import { type FellingTreeState, getResourceDecaySec } from './forestry';
+import type { BiologicalDevelopmentConfig } from './biologicalDevelopment';
+import type { SerializedModularConstructionState } from './modularConstruction';
+import type { SerializedTransportationState } from './transportation';
+import type { SerializedEnergyIndustryState } from './energyIndustry';
 
-export const SAVE_SCHEMA_VERSION = 8;
+export const SAVE_SCHEMA_VERSION = 9;
 export type WorldFormat = 'legacy_single_valley' | 'six_clans_12' | 'planetary_earth_moon';
 const DB_NAME = 'MicroverseMK2_Genesis_DB';
 const DB_VERSION = 1;
@@ -122,6 +126,11 @@ export interface WorldSaveData {
   /** v7 Physical tools, workstations, production chains & emergent clan cultures */
   crafting?: SerializedCraftingState;
   culture?: SerializedCultureState;
+  /** v9 Unified Design Expansion: configurable biological size-growth policy, modular construction, transport & energy */
+  biologicalConfig?: BiologicalDevelopmentConfig;
+  modularConstruction?: SerializedModularConstructionState;
+  transportation?: SerializedTransportationState;
+  energyIndustry?: SerializedEnergyIndustryState;
 }
 
 export interface SaveSlotSummary {
@@ -264,6 +273,10 @@ export function migrateSaveData(raw: any): WorldSaveData | null {
         : undefined,
     crafting: raw.crafting ?? undefined,
     culture: raw.culture ?? undefined,
+    biologicalConfig: raw.biologicalConfig ?? undefined,
+    modularConstruction: raw.modularConstruction ?? undefined,
+    transportation: raw.transportation ?? undefined,
+    energyIndustry: raw.energyIndustry ?? undefined,
   };
   return migrated;
 }

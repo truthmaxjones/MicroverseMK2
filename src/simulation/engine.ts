@@ -76,6 +76,13 @@ import { CraftingAndToolsSystem } from './crafting';
 import { CultureSystem } from './culture';
 import { computeClanActivitySummary } from './inhabitants';
 import {
+  BiologicalDevelopmentConfig,
+  DEFAULT_BIOLOGICAL_CONFIG,
+} from './biologicalDevelopment';
+import { ModularConstructionSystem } from './modularConstruction';
+import { TransportationSystem } from './transportation';
+import { EnergyAndIndustrySystem } from './energyIndustry';
+import {
   AdaptivePerformanceManager,
   NavigationRecoveryDiagnostics,
   PerformanceDirectorSnapshot,
@@ -219,6 +226,10 @@ export class SimulationEngine {
   public fire: FireSystem;
   public crafting: CraftingAndToolsSystem;
   public culture: CultureSystem;
+  public biologicalConfig: BiologicalDevelopmentConfig = { ...DEFAULT_BIOLOGICAL_CONFIG };
+  public modularConstruction: ModularConstructionSystem;
+  public transportation: TransportationSystem;
+  public energyIndustry: EnergyAndIndustrySystem;
 
   // Adaptive Simulation Performance Architecture (Event-Driven Scheduler, Spatial Index, Shared Cache, 3 Detail Tiers)
   public scheduler: EventDrivenScheduler;
@@ -298,6 +309,10 @@ export class SimulationEngine {
     this.fire = new FireSystem(seed);
     this.crafting = new CraftingAndToolsSystem(seed);
     this.culture = new CultureSystem();
+    this.biologicalConfig = { ...DEFAULT_BIOLOGICAL_CONFIG };
+    this.modularConstruction = new ModularConstructionSystem();
+    this.transportation = new TransportationSystem();
+    this.energyIndustry = new EnergyAndIndustrySystem();
     this.scheduler = new EventDrivenScheduler();
     this.spatialIndex = new HierarchicalSpatialIndex();
     this.cache = new SharedSimulationCache();
@@ -367,6 +382,10 @@ export class SimulationEngine {
     this.fire = new FireSystem(this.world.seed);
     this.crafting = new CraftingAndToolsSystem(this.world.seed);
     this.culture = new CultureSystem();
+    this.biologicalConfig = { ...DEFAULT_BIOLOGICAL_CONFIG };
+    this.modularConstruction = new ModularConstructionSystem();
+    this.transportation = new TransportationSystem();
+    this.energyIndustry = new EnergyAndIndustrySystem();
     this.scheduler = new EventDrivenScheduler();
     this.spatialIndex = new HierarchicalSpatialIndex();
     this.cache = new SharedSimulationCache();
@@ -374,9 +393,9 @@ export class SimulationEngine {
     this.elapsedSimHours = 0;
     this.completedWeeks = 0;
 
-    // Create 12 original inhabitants (6 male + 6 female) across 6 isolated founding clans
+    // Create 24 original inhabitants (4 per clan: 2F + 2M, all age 18, unpartnered) across 6 isolated founding clans
     const { founders, pairGroups } = createSixClanFounders(regions, (x, z) =>
-      this.world.getSurfaceY(x, z)
+      this.world.getSafeGroundY(x, z)
     );
     this.inhabitants = founders;
     const foundingClans = this.society.initializeSixFoundingClans(pairGroups, 1, this.history);
@@ -469,7 +488,7 @@ export class SimulationEngine {
       });
     }
 
-    // Initialize finite conserved currency supply (12 * 20 = 240 ◈ across wallets & 6 household treasuries)
+    // Initialize finite conserved currency supply (24 * 20 = 480 ◈ across wallets & 6 household treasuries)
     this.economy.initializeMoneySupply(this.inhabitants, this.society.households);
 
     // Index existing flora across all 6 founding regions for finite seed reproduction
@@ -892,6 +911,7 @@ export class SimulationEngine {
       carryingCapacity: this.lastCarryingCapacity.total,
       spatialIndex: this.spatialIndex,
       agentById: this.spatialIndex.getAgentMap(),
+      biologicalConfig: this.biologicalConfig,
       onDeathTransferProperties: (deceased, heirHhId) => {
         this.housing.transferEstateProperties(
           deceased.householdId,
@@ -978,8 +998,45 @@ export class SimulationEngine {
       history: this.history,
     });
 
-    // 9. Inter-Clan Knowledge Exchange & Emergent Clan Culture Derivation
+    // 9. Inter-Clan Knowledge Exchange, Modular Wear, Conserved Logistics, Energy & Emergent Culture
     this.knowledge.stepInterClanExchange(this.society.clans, this.inhabitants);
+
+    // Bootstrap modular component assemblies for any newly completed housing properties
+    for (let i = 0; i < this.housing.properties.length; i++) {
+      const prop = this.housing.properties[i];
+      if (prop.completed && prop.type !== 'market_stall') {
+        const hh = prop.ownerHouseholdId ? this.society.getHousehold(prop.ownerHouseholdId) : undefined;
+        this.modularConstruction.bootstrapStructureAssembly({
+          propertyId: prop.id,
+          clanId: hh?.clanId ?? null,
+          ownerHouseholdId: prop.ownerHouseholdId,
+          wallMaterial: prop.type === 'family_home' ? MaterialId.STONE_BRICK : MaterialId.TIMBER_PLANK,
+          day: this.dayCount,
+        });
+      }
+    }
+    this.modularConstruction.stepWear(dtDays, this.getSeason() === 'Winter' ? 0.45 : 0.2);
+
+    // Advance conserved multi-tier logistics shipments (camera-independent & idempotent)
+    const deliveredShipments = this.transportation.stepShipments(dayFloat, dtDays);
+    for (let i = 0; i < deliveredShipments.length; i++) {
+      const ship = deliveredShipments[i];
+      const destSp = this.stockpiles.find((s) => s.clanId === ship.destinationClanId) ?? this.stockpiles[0];
+      if (destSp) {
+        for (const item of ship.items) {
+          addItemToInventory(destSp.inventory, item.materialId, item.quantity, 1.0);
+        }
+      }
+    }
+
+    // Advance conserved physical energy nodes & communication infrastructure
+    const sunAngle = Math.max(0, Math.sin(((this.timeOfDay - 6) / 12) * Math.PI));
+    this.energyIndustry.stepEnergy({
+      dtDays,
+      sunlightFactor: sunAngle,
+      windFactor: this.getSeason() === 'Autumn' || this.getSeason() === 'Winter' ? 0.65 : 0.45,
+    });
+
     this.culture.updateCultures({
       clans: this.society.clans,
       inhabitants: this.inhabitants,
@@ -1277,17 +1334,20 @@ export class SimulationEngine {
 
   /**
    * Player bulk-responds to all pending Weekly Wish Council items (Accept All / Decline All).
+   * Accepts an optional `snapshotWishIds` array so newly arrived wishes are never swept into a batch.
    */
   public respondToAllPendingWishes(
     decision: 'accepted' | 'declined',
     includeExtraordinary = true,
-    weekFilter: number | 'all' = 'all'
+    weekFilter: number | 'all' = 'all',
+    snapshotWishIds?: string[]
   ) {
     const handlers = this.makeInterventionHandlers();
     return this.wishes.respondToAllPendingWishes({
       decision,
       includeExtraordinary,
       weekFilter,
+      snapshotWishIds,
       dayCount: this.dayCount,
       tick: this.tick,
       deliverCarePackage: handlers.deliverCarePackage,
@@ -1661,6 +1721,25 @@ export class SimulationEngine {
       fire: this.fire.getSummary(this.society.clans),
       crafting: this.crafting.getSummary(this.society.clans),
       culture: this.culture.getSummary(),
+      biologicalConfig: { ...this.biologicalConfig },
+      lineageResilience: this.society.evaluateAllClanLineageResilience(
+        this.inhabitants,
+        (hhId) => {
+          const s = this.housing.getHouseholdHousingStatus(hhId, this.inhabitants);
+          return { hasHome: s.hasHome, spareCapacity: s.spareCapacity };
+        },
+        (clanId) => {
+          const sp = this.stockpiles.find((s) => s.clanId === clanId);
+          return sp ? getTotalEdibleCount(sp.inventory) : 0;
+        }
+      ),
+      modularConstruction: this.modularConstruction.getSummary(),
+      learnedBlueprints: this.modularConstruction.blueprints,
+      transportation: this.transportation.getSummary(),
+      vehicles: this.transportation.vehicles,
+      transportInfrastructure: this.transportation.infrastructure,
+      energyIndustry: this.energyIndustry.getSummary(),
+      civicProjects: this.energyIndustry.civicProjects,
       clanIntelligence: this.society.clans.map((clan) => {
         const sp = this.stockpiles.find((s) => s.clanId === clan.id) ?? null;
         return {
@@ -1747,6 +1826,10 @@ export class SimulationEngine {
       fire: this.fire.exportState(),
       crafting: this.crafting.exportState(),
       culture: this.culture.exportState(),
+      biologicalConfig: { ...this.biologicalConfig },
+      modularConstruction: this.modularConstruction.exportState(),
+      transportation: this.transportation.exportState(),
+      energyIndustry: this.energyIndustry.exportState(),
       scheduler: this.scheduler.exportState(),
       timeFlow: {
         wallClockDelaySec: this.perf.wallClockDelaySec,
@@ -1919,6 +2002,17 @@ export class SimulationEngine {
         dayCount: this.dayCount,
       });
     }
+
+    // Restore v9 expansion subsystems cleanly (defaults cleanly on legacy v1..v8 saves)
+    this.biologicalConfig = data.biologicalConfig
+      ? { ...DEFAULT_BIOLOGICAL_CONFIG, ...data.biologicalConfig }
+      : { ...DEFAULT_BIOLOGICAL_CONFIG };
+    this.modularConstruction = new ModularConstructionSystem();
+    this.modularConstruction.importState(data.modularConstruction);
+    this.transportation = new TransportationSystem();
+    this.transportation.importState(data.transportation);
+    this.energyIndustry = new EnergyAndIndustrySystem();
+    this.energyIndustry.importState(data.energyIndustry);
 
     // Restore deterministic scheduler and rebuild transient spatial index & caches cleanly on load
     this.scheduler = new EventDrivenScheduler();
@@ -2140,24 +2234,28 @@ export class SimulationEngine {
       detail: waterFlowed ? 'Water responded to gravity and flowed downward' : 'Water did not flow',
     });
 
-    // 6. Founding Inhabitants Identity & Sex Balance (12 founders / 6 clans on v3/v4, or 6 founders on legacy v1/v2)
+    // 6. Founding Inhabitants Identity & Sex Balance (24 founders on v9, or preserved 12 / 6 on migrated legacy saves)
     const founders = this.inhabitants.filter((a) => a.generation === 1);
     const females = founders.filter((a) => a.sex === 'female').length;
     const males = founders.filter((a) => a.sex === 'male').length;
     const uniqueNames = new Set(founders.map((a) => a.name)).size;
     const isSixClanWorld =
       this.worldFormat === 'six_clans_12' || this.worldFormat === 'planetary_earth_moon';
-    const expectedFounders = isSixClanWorld ? 12 : 6;
-    const expectedEachSex = expectedFounders / 2;
+    const validFounderCount = isSixClanWorld
+      ? founders.length === 24 || founders.length === 12
+      : founders.length === 6;
     const foundersOk =
-      founders.length === expectedFounders &&
-      females === expectedEachSex &&
-      males === expectedEachSex &&
-      uniqueNames === expectedFounders;
+      validFounderCount &&
+      females === founders.length / 2 &&
+      males === founders.length / 2 &&
+      uniqueNames === founders.length;
     results.push({
-      name: isSixClanWorld
-        ? '12 Balanced Founding Inhabitants (6M / 6F)'
-        : 'Legacy 6 Founding Inhabitants (3M / 3F)',
+      name:
+        founders.length === 24
+          ? '24 Balanced Founding Inhabitants (12F / 12M across 6 Clans)'
+          : isSixClanWorld
+          ? 'Migrated 12 Balanced Founding Inhabitants (6M / 6F)'
+          : 'Legacy 6 Founding Inhabitants (3M / 3F)',
       passed: foundersOk,
       detail: `${founders.length} founders (${females}F / ${males}M), ${this.inhabitants.length} total lineages`,
     });
@@ -2544,11 +2642,11 @@ export class SimulationEngine {
       detail: `Wild fauna=${faunaSummary.totalWild}, livestock=${faunaSummary.totalLivestock}, hearths=${this.fire.hearths.length}`,
     });
 
-    // 27. Save Schema v8 & Wish Council Readiness
+    // 27. Save Schema v9 & Wish Council Readiness
     const wishSummary = this.wishes.getSummary();
     results.push({
-      name: 'Save Schema v8 & Six-Clan Weekly Wish Council Ready',
-      passed: SAVE_SCHEMA_VERSION === 8 && this.society.clans.length === 6,
+      name: 'Save Schema v9 & Six-Clan Weekly Wish Council Ready',
+      passed: SAVE_SCHEMA_VERSION === 9 && this.society.clans.length === 6,
       detail: `Schema v${SAVE_SCHEMA_VERSION}, ${this.society.clans.length} clans, ${wishSummary.totalCouncils} weekly council(s) logged`,
     });
 

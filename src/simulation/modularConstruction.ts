@@ -1,0 +1,578 @@
+/**
+ * Modular Construction, Physical Component Compatibility (1x-5x Size Aware),
+ * Light Deterioration & Repair, Conserved Dismantling, and Clan-Learned Blueprints.
+ *
+ * Works alongside HousingSystem (`Property`) without duplicating real estate ownership:
+ * each Property can hold modular physical components (foundations, walls, doors, stairs,
+ * windows, roof trusses, furniture, scaffolding) whose structural durability, clearance,
+ * maintenance, and salvage follow real material engineering properties.
+ */
+
+import {
+  MaterialId,
+  MaterialQualityTier,
+  getMaterialEngineeringProperties,
+} from './materials';
+import {
+  PhysicalCompatibilityResult,
+  evaluateSizePhysicalCompatibility,
+} from './biologicalDevelopment';
+
+export type ModularComponentKind =
+  | 'foundation'
+  | 'floor_joist'
+  | 'wall_section'
+  | 'beam_column'
+  | 'roof_truss'
+  | 'door_hinged'
+  | 'staircase'
+  | 'ladder_ramp'
+  | 'window_glazed'
+  | 'furniture_bed'
+  | 'furniture_table'
+  | 'storage_chest'
+  | 'scaffolding';
+
+export interface ModularComponent {
+  id: string;
+  propertyId: string;
+  clanId: string | null;
+  kind: ModularComponentKind;
+  materialId: MaterialId;
+  quality: MaterialQualityTier;
+  widthM: number;
+  heightM: number;
+  lengthM: number;
+  loadBearing: boolean;
+  doorwayOpen?: boolean;
+  lockedByHouseholdId?: string | null;
+  /** Physical condition 0..100 (light wear over time; repairable) */
+  condition: number;
+  maxDurability: number;
+  /** Units of primary material actually invested when constructed (for conserved salvage) */
+  investedMaterialQty: number;
+  builtDay: number;
+  lastMaintainedDay: number;
+}
+
+export interface BlueprintComponentSpec {
+  kind: ModularComponentKind;
+  materialId: MaterialId;
+  quantity: number;
+  widthM: number;
+  heightM: number;
+}
+
+export interface LearnedBlueprint {
+  id: string;
+  name: string;
+  originClanId: string;
+  knownByClanIds: string[];
+  authorAgentId: string | null;
+  category: 'housing' | 'civic' | 'workshop' | 'storage' | 'landmark';
+  culturalStyle: string;
+  /** Intended occupant size scale (1.0 standard; 2.0..5.0 adapted for larger biological stages) */
+  targetSizeScale: number;
+  components: BlueprintComponentSpec[];
+  requiredMaterials: Array<{ materialId: MaterialId; quantity: number }>;
+  laborHoursRequired: number;
+  requiredKnowledgeIds: string[];
+  revision: number;
+  timesBuilt: number;
+  /** Efficiency gain from clan experience (1.0..1.35 speed/durability gain; never eliminates material costs) */
+  craftsmanshipBonus: number;
+  learnedDay: number;
+  lastImprovedDay: number;
+}
+
+export interface DismantleResult {
+  success: boolean;
+  componentId: string;
+  recoveredMaterials: Array<{ materialId: MaterialId; quantity: number }>;
+  reason: string;
+}
+
+export interface SerializedModularConstructionState {
+  components: ModularComponent[];
+  blueprints: LearnedBlueprint[];
+  nextComponentSeq: number;
+  nextBlueprintSeq: number;
+  totalRepairs: number;
+  totalDismantles: number;
+}
+
+const DEFAULT_COMPONENT_MATERIALS: Record<ModularComponentKind, { units: number; loadBearing: boolean; w: number; h: number; l: number }> = {
+  foundation: { units: 4, loadBearing: true, w: 3.0, h: 0.6, l: 3.0 },
+  floor_joist: { units: 2, loadBearing: true, w: 2.5, h: 0.3, l: 2.5 },
+  wall_section: { units: 3, loadBearing: true, w: 2.4, h: 2.4, l: 0.35 },
+  beam_column: { units: 2, loadBearing: true, w: 0.35, h: 2.8, l: 0.35 },
+  roof_truss: { units: 3, loadBearing: true, w: 3.0, h: 1.2, l: 3.0 },
+  door_hinged: { units: 2, loadBearing: false, w: 1.05, h: 2.15, l: 0.15 },
+  staircase: { units: 3, loadBearing: true, w: 1.2, h: 2.4, l: 2.6 },
+  ladder_ramp: { units: 2, loadBearing: false, w: 0.9, h: 2.6, l: 0.4 },
+  window_glazed: { units: 1, loadBearing: false, w: 1.0, h: 1.1, l: 0.15 },
+  furniture_bed: { units: 2, loadBearing: false, w: 1.1, h: 0.65, l: 2.05 },
+  furniture_table: { units: 2, loadBearing: false, w: 1.2, h: 0.85, l: 1.6 },
+  storage_chest: { units: 2, loadBearing: false, w: 1.0, h: 0.8, l: 0.8 },
+  scaffolding: { units: 2, loadBearing: false, w: 1.4, h: 2.5, l: 1.4 },
+};
+
+export class ModularConstructionSystem {
+  public components: ModularComponent[] = [];
+  public blueprints: LearnedBlueprint[] = [];
+  private nextComponentSeq = 1;
+  private nextBlueprintSeq = 1;
+  public totalRepairs = 0;
+  public totalDismantles = 0;
+
+  public addComponent(params: {
+    propertyId: string;
+    clanId: string | null;
+    kind: ModularComponentKind;
+    materialId: MaterialId;
+    quality?: MaterialQualityTier;
+    day: number;
+    widthM?: number;
+    heightM?: number;
+    lengthM?: number;
+    investedMaterialQty?: number;
+    lockedByHouseholdId?: string | null;
+  }): ModularComponent {
+    const defaults = DEFAULT_COMPONENT_MATERIALS[params.kind];
+    const quality = params.quality ?? 'ordinary';
+    const eng = getMaterialEngineeringProperties(params.materialId, quality);
+
+    const comp: ModularComponent = {
+      id: `mcomp_${this.nextComponentSeq++}`,
+      propertyId: params.propertyId,
+      clanId: params.clanId,
+      kind: params.kind,
+      materialId: params.materialId,
+      quality,
+      widthM: Number((params.widthM ?? defaults.w).toFixed(2)),
+      heightM: Number((params.heightM ?? defaults.h).toFixed(2)),
+      lengthM: Number((params.lengthM ?? defaults.l).toFixed(2)),
+      loadBearing: defaults.loadBearing,
+      doorwayOpen: params.kind === 'door_hinged' ? true : undefined,
+      lockedByHouseholdId: params.kind === 'door_hinged' ? (params.lockedByHouseholdId ?? null) : undefined,
+      condition: 100,
+      maxDurability: eng.durability,
+      investedMaterialQty: Math.max(1, Math.round(params.investedMaterialQty ?? defaults.units)),
+      builtDay: params.day,
+      lastMaintainedDay: params.day,
+    };
+
+    this.components.push(comp);
+    return comp;
+  }
+
+  /**
+   * Provisions a realistic baseline modular assembly for a newly completed Property
+   * so houses/workshops immediately have physical foundations, walls, a doorway, roof,
+   * and interior furnishing that can be inspected, weathered, repaired, or upgraded.
+   */
+  public bootstrapStructureAssembly(params: {
+    propertyId: string;
+    clanId: string | null;
+    ownerHouseholdId: string | null;
+    wallMaterial: MaterialId;
+    sizeScale?: number;
+    stories?: number;
+    day: number;
+  }): ModularComponent[] {
+    if (this.components.some((c) => c.propertyId === params.propertyId)) {
+      return this.getPropertyComponents(params.propertyId);
+    }
+    const scale = Math.max(1.0, Math.min(5.0, params.sizeScale ?? 1.0));
+    const stories = Math.max(1, Math.min(4, params.stories ?? 1));
+    const created: ModularComponent[] = [];
+
+    created.push(
+      this.addComponent({
+        propertyId: params.propertyId,
+        clanId: params.clanId,
+        kind: 'foundation',
+        materialId: MaterialId.RAW_STONE,
+        day: params.day,
+        widthM: 3.6 * scale,
+        heightM: 0.6,
+        lengthM: 3.6 * scale,
+      }),
+      this.addComponent({
+        propertyId: params.propertyId,
+        clanId: params.clanId,
+        kind: 'wall_section',
+        materialId: params.wallMaterial,
+        day: params.day,
+        widthM: 3.6 * scale,
+        heightM: 2.35 * scale,
+        lengthM: 0.35,
+      }),
+      this.addComponent({
+        propertyId: params.propertyId,
+        clanId: params.clanId,
+        kind: 'door_hinged',
+        materialId: MaterialId.TIMBER_PLANK,
+        day: params.day,
+        widthM: 1.05 * scale,
+        heightM: 2.15 * scale,
+        lockedByHouseholdId: params.ownerHouseholdId,
+      }),
+      this.addComponent({
+        propertyId: params.propertyId,
+        clanId: params.clanId,
+        kind: 'roof_truss',
+        materialId: MaterialId.TIMBER_PLANK,
+        day: params.day,
+        widthM: 3.8 * scale,
+        heightM: 1.15 * scale,
+        lengthM: 3.8 * scale,
+      }),
+      this.addComponent({
+        propertyId: params.propertyId,
+        clanId: params.clanId,
+        kind: 'furniture_bed',
+        materialId: MaterialId.TIMBER_PLANK,
+        day: params.day,
+        widthM: 1.1 * scale,
+        heightM: 0.65 * scale,
+        lengthM: 2.05 * scale,
+      })
+    );
+
+    if (stories >= 2) {
+      created.push(
+        this.addComponent({
+          propertyId: params.propertyId,
+          clanId: params.clanId,
+          kind: 'staircase',
+          materialId: MaterialId.TIMBER_STAIR,
+          day: params.day,
+          widthM: 1.2 * scale,
+          heightM: 2.4 * scale,
+          lengthM: 2.6 * scale,
+        })
+      );
+    }
+
+    return created;
+  }
+
+  public getPropertyComponents(propertyId: string): ModularComponent[] {
+    return this.components.filter((c) => c.propertyId === propertyId);
+  }
+
+  /**
+   * Checks whether an inhabitant of a given biological sizeMultiplier and household
+   * can physically pass through a hinged doorway component.
+   */
+  public checkDoorAccess(
+    component: ModularComponent,
+    agentSizeMultiplier: number,
+    agentHouseholdId: string | null
+  ): { canPass: boolean; compatibility: PhysicalCompatibilityResult; reason: string } {
+    if (component.kind !== 'door_hinged') {
+      return {
+        canPass: false,
+        compatibility: { compatible: false, clearanceRatio: 0, efficiencyModifier: 0, reason: 'Component is not a doorway.' },
+        reason: 'Component is not a doorway.',
+      };
+    }
+    if (
+      component.lockedByHouseholdId &&
+      !component.doorwayOpen &&
+      component.lockedByHouseholdId !== agentHouseholdId
+    ) {
+      return {
+        canPass: false,
+        compatibility: { compatible: true, clearanceRatio: 1, efficiencyModifier: 1, reason: 'Doorway is physically sized, but locked by household.' },
+        reason: 'Doorway is locked by owning household.',
+      };
+    }
+    const effectiveClearanceM = Math.min(component.heightM, component.widthM * 2.0);
+    const compatibility = evaluateSizePhysicalCompatibility({
+      sizeMultiplier: agentSizeMultiplier,
+      targetKind: 'door',
+      targetClearanceM: effectiveClearanceM,
+    });
+    return {
+      canPass: compatibility.compatible,
+      compatibility,
+      reason: compatibility.reason,
+    };
+  }
+
+  public checkStairAccess(
+    component: ModularComponent,
+    agentSizeMultiplier: number
+  ): PhysicalCompatibilityResult {
+    const effectiveClearanceM = Math.min(component.heightM, component.widthM * 2.0);
+    return evaluateSizePhysicalCompatibility({
+      sizeMultiplier: agentSizeMultiplier,
+      targetKind: 'stair',
+      targetClearanceM: effectiveClearanceM,
+    });
+  }
+
+  public checkFurnitureFit(
+    component: ModularComponent,
+    agentSizeMultiplier: number
+  ): PhysicalCompatibilityResult {
+    const effectiveClearanceM =
+      component.kind === 'furniture_bed' ? component.lengthM : component.widthM * 1.65;
+    return evaluateSizePhysicalCompatibility({
+      sizeMultiplier: agentSizeMultiplier,
+      targetKind: 'furniture',
+      targetClearanceM: effectiveClearanceM,
+    });
+  }
+
+  /**
+   * Light, non-punitive environmental deterioration scaled by material durability & water resistance.
+   */
+  public stepWear(dtDays: number, weatherSeverity = 0.2): { degradedCount: number; needingRepairCount: number } {
+    if (dtDays <= 0 || this.components.length === 0) {
+      return { degradedCount: 0, needingRepairCount: 0 };
+    }
+    let degradedCount = 0;
+    let needingRepairCount = 0;
+    const weatherMult = 0.65 + Math.max(0, Math.min(1, weatherSeverity)) * 0.9;
+
+    for (let i = 0; i < this.components.length; i++) {
+      const c = this.components[i];
+      const eng = getMaterialEngineeringProperties(c.materialId, c.quality);
+      const durabilityFactor = 75 / Math.max(30, eng.durability);
+      const moisturePenalty = c.kind === 'roof_truss' || c.kind === 'wall_section' || c.kind === 'scaffolding'
+        ? (1.25 - eng.waterResistance * 0.6)
+        : 0.55;
+      // Very gentle light wear: ~0.12 to 0.45 condition points per day (~6-20 months before major repair)
+      const loss = 0.16 * durabilityFactor * moisturePenalty * weatherMult * dtDays;
+      const nextCond = Math.max(12, Number((c.condition - loss).toFixed(2)));
+      if (nextCond < c.condition) degradedCount++;
+      c.condition = nextCond;
+      if (c.condition < 72) needingRepairCount++;
+    }
+
+    return { degradedCount, needingRepairCount };
+  }
+
+  /**
+   * Repairs a component using real material conservation (returns material units consumed).
+   */
+  public repairComponent(
+    componentId: string,
+    availableQtyOfMaterial: number,
+    day: number
+  ): { repaired: boolean; consumedQty: number; newCondition: number; reason: string } {
+    const comp = this.components.find((c) => c.id === componentId);
+    if (!comp) return { repaired: false, consumedQty: 0, newCondition: 0, reason: 'Component not found.' };
+    if (comp.condition >= 94) {
+      return { repaired: false, consumedQty: 0, newCondition: comp.condition, reason: 'Component does not need repair.' };
+    }
+    const requiredQty = comp.condition < 45 ? 2 : 1;
+    if (availableQtyOfMaterial < requiredQty) {
+      return {
+        repaired: false,
+        consumedQty: 0,
+        newCondition: comp.condition,
+        reason: `Insufficient repair material (need ${requiredQty}).`,
+      };
+    }
+    comp.condition = 100;
+    comp.lastMaintainedDay = day;
+    this.totalRepairs++;
+    return {
+      repaired: true,
+      consumedQty: requiredQty,
+      newCondition: 100,
+      reason: 'Component repaired to 100% integrity.',
+    };
+  }
+
+  /**
+   * Dismantles a modular component and recovers conserved salvage materials strictly <= investedMaterialQty.
+   */
+  public dismantleComponent(componentId: string): DismantleResult {
+    const idx = this.components.findIndex((c) => c.id === componentId);
+    if (idx < 0) {
+      return { success: false, componentId, recoveredMaterials: [], reason: 'Component not found.' };
+    }
+    const [comp] = this.components.splice(idx, 1);
+    const eng = getMaterialEngineeringProperties(comp.materialId, comp.quality);
+    const condRatio = Math.max(0.2, comp.condition / 100);
+    const recoveryFraction = Math.min(0.85, Math.max(0.35, 0.42 + condRatio * 0.32 + eng.workability * 0.14));
+    const recoveredQty = Math.min(
+      comp.investedMaterialQty,
+      Math.max(comp.condition >= 25 ? 1 : 0, Math.floor(comp.investedMaterialQty * recoveryFraction))
+    );
+    this.totalDismantles++;
+    return {
+      success: true,
+      componentId,
+      recoveredMaterials: recoveredQty > 0 ? [{ materialId: comp.materialId, quantity: recoveredQty }] : [],
+      reason: `Dismantled ${comp.kind}; recovered ${recoveredQty}/${comp.investedMaterialQty} invested material units.`,
+    };
+  }
+
+  /**
+   * Records a reusable, clan-learned blueprint from an actual completed design or building trial.
+   * Never bypasses material or labor costs — future builds still pay full requiredMaterials.
+   */
+  public recordLearnedBlueprint(params: {
+    name: string;
+    originClanId: string;
+    authorAgentId?: string | null;
+    category: LearnedBlueprint['category'];
+    culturalStyle: string;
+    targetSizeScale?: number;
+    components: BlueprintComponentSpec[];
+    requiredKnowledgeIds?: string[];
+    day: number;
+  }): LearnedBlueprint {
+    const materialTotals = new Map<MaterialId, number>();
+    let laborHours = 0;
+
+    for (const spec of params.components) {
+      const def = DEFAULT_COMPONENT_MATERIALS[spec.kind];
+      const scaleFactor = Math.max(1, Math.pow(params.targetSizeScale ?? 1.0, 1.35));
+      const units = Math.max(1, Math.round(def.units * spec.quantity * scaleFactor));
+      materialTotals.set(spec.materialId, (materialTotals.get(spec.materialId) ?? 0) + units);
+      laborHours += 1.2 * spec.quantity * scaleFactor;
+    }
+
+    const requiredMaterials = Array.from(materialTotals.entries()).map(([materialId, quantity]) => ({
+      materialId,
+      quantity,
+    }));
+
+    const existing = this.blueprints.find(
+      (b) => b.originClanId === params.originClanId && b.name.toLowerCase() === params.name.toLowerCase()
+    );
+    if (existing) {
+      existing.timesBuilt += 1;
+      existing.revision += 1;
+      existing.craftsmanshipBonus = Number(Math.min(1.35, existing.craftsmanshipBonus + 0.04).toFixed(2));
+      existing.lastImprovedDay = params.day;
+      return existing;
+    }
+
+    const bp: LearnedBlueprint = {
+      id: `bp_${this.nextBlueprintSeq++}`,
+      name: params.name,
+      originClanId: params.originClanId,
+      knownByClanIds: [params.originClanId],
+      authorAgentId: params.authorAgentId ?? null,
+      category: params.category,
+      culturalStyle: params.culturalStyle,
+      targetSizeScale: Number(Math.max(1.0, Math.min(5.0, params.targetSizeScale ?? 1.0)).toFixed(2)),
+      components: params.components.map((c) => ({ ...c })),
+      requiredMaterials,
+      laborHoursRequired: Number(Math.max(2, laborHours).toFixed(1)),
+      requiredKnowledgeIds: [...(params.requiredKnowledgeIds ?? [])],
+      revision: 1,
+      timesBuilt: 1,
+      craftsmanshipBonus: 1.0,
+      learnedDay: params.day,
+      lastImprovedDay: params.day,
+    };
+
+    this.blueprints.push(bp);
+    return bp;
+  }
+
+  /**
+   * Shares or trades a learned blueprint to another clan (requires physical contact / trade).
+   */
+  public teachBlueprintToClan(blueprintId: string, targetClanId: string): boolean {
+    const bp = this.blueprints.find((b) => b.id === blueprintId);
+    if (!bp) return false;
+    if (!bp.knownByClanIds.includes(targetClanId)) {
+      bp.knownByClanIds.push(targetClanId);
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Verifies that a clan knows the blueprint, has prerequisite knowledge, and holds
+   * all required physical materials before starting construction.
+   */
+  public canClanConstructBlueprint(
+    blueprintId: string,
+    clanId: string,
+    clanKnowledgeIds: Set<string>,
+    availableStock: Map<MaterialId, number>
+  ): { allowed: boolean; missingMaterials: Array<{ materialId: MaterialId; missingQty: number }>; missingKnowledge: string[]; reason: string } {
+    const bp = this.blueprints.find((b) => b.id === blueprintId);
+    if (!bp) {
+      return { allowed: false, missingMaterials: [], missingKnowledge: [], reason: 'Blueprint not found.' };
+    }
+    if (!bp.knownByClanIds.includes(clanId)) {
+      return { allowed: false, missingMaterials: [], missingKnowledge: [], reason: 'Clan has not learned or acquired this blueprint.' };
+    }
+    const missingKnowledge = bp.requiredKnowledgeIds.filter((k) => !clanKnowledgeIds.has(k));
+    const missingMaterials: Array<{ materialId: MaterialId; missingQty: number }> = [];
+    for (const req of bp.requiredMaterials) {
+      const have = availableStock.get(req.materialId) ?? 0;
+      if (have < req.quantity) {
+        missingMaterials.push({ materialId: req.materialId, missingQty: req.quantity - have });
+      }
+    }
+    if (missingKnowledge.length > 0 || missingMaterials.length > 0) {
+      return {
+        allowed: false,
+        missingMaterials,
+        missingKnowledge,
+        reason: `Prerequisites unmet (${missingKnowledge.length} knowledge, ${missingMaterials.length} material shortfalls).`,
+      };
+    }
+    return { allowed: true, missingMaterials: [], missingKnowledge: [], reason: 'All blueprint prerequisites satisfied.' };
+  }
+
+  public getSummary() {
+    let needingRepair = 0;
+    let totalCondition = 0;
+    for (let i = 0; i < this.components.length; i++) {
+      const c = this.components[i];
+      totalCondition += c.condition;
+      if (c.condition < 72) needingRepair++;
+    }
+    return {
+      totalComponents: this.components.length,
+      avgCondition: this.components.length > 0 ? Number((totalCondition / this.components.length).toFixed(1)) : 100,
+      needingRepair,
+      learnedBlueprints: this.blueprints.length,
+      totalRepairs: this.totalRepairs,
+      totalDismantles: this.totalDismantles,
+    };
+  }
+
+  public exportState(): SerializedModularConstructionState {
+    return {
+      components: JSON.parse(JSON.stringify(this.components)),
+      blueprints: JSON.parse(JSON.stringify(this.blueprints)),
+      nextComponentSeq: this.nextComponentSeq,
+      nextBlueprintSeq: this.nextBlueprintSeq,
+      totalRepairs: this.totalRepairs,
+      totalDismantles: this.totalDismantles,
+    };
+  }
+
+  public importState(data: SerializedModularConstructionState | null | undefined): void {
+    if (!data) {
+      this.components = [];
+      this.blueprints = [];
+      this.nextComponentSeq = 1;
+      this.nextBlueprintSeq = 1;
+      this.totalRepairs = 0;
+      this.totalDismantles = 0;
+      return;
+    }
+    this.components = JSON.parse(JSON.stringify(data.components ?? []));
+    this.blueprints = JSON.parse(JSON.stringify(data.blueprints ?? []));
+    this.nextComponentSeq = Number(data.nextComponentSeq ?? this.components.length + 1);
+    this.nextBlueprintSeq = Number(data.nextBlueprintSeq ?? this.blueprints.length + 1);
+    this.totalRepairs = Number(data.totalRepairs ?? 0);
+    this.totalDismantles = Number(data.totalDismantles ?? 0);
+  }
+}

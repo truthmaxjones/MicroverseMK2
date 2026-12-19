@@ -852,6 +852,7 @@ export class VoxelWorld {
                 if (nx < 0 || nx >= CHUNK_SIZE || nz < 0 || nz >= CHUNK_SIZE || ny >= CHUNK_HEIGHT) {
                   continue;
                 }
+                if (ny < heights[nz * CHUNK_SIZE + nx] + 3) continue;
                 const idx = voxelIndex(nx, ny, nz);
                 if (voxels[idx] === MaterialId.AIR) {
                   voxels[idx] = MaterialId.LEAVES;
@@ -947,6 +948,7 @@ export class VoxelWorld {
                 const nx = lx + dx;
                 const nz = lz + dz;
                 if (nx < 0 || nx >= CHUNK_SIZE || nz < 0 || nz >= CHUNK_SIZE) continue;
+                if (sy + 4 < heights[nz * CHUNK_SIZE + nx] + 3) continue;
                 const idx = voxelIndex(nx, sy + 4, nz);
                 if (voxels[idx] === MaterialId.AIR) voxels[idx] = MaterialId.LEAVES;
               }

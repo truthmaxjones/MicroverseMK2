@@ -276,11 +276,62 @@ export const InhabitantInspector: React.FC<Props> = ({
                   <span className="text-slate-400 font-sans">Work Output Multiplier</span>
                   <span>{inhabitant.body.workOutputMultiplier.toFixed(2)}x</span>
                 </div>
+                {inhabitant.biologicalDevelopment && (
+                  <>
+                    <div className="flex justify-between">
+                      <span className="text-slate-400 font-sans">Size Stage</span>
+                      <span className="text-emerald-300">
+                        {inhabitant.biologicalDevelopment.sizeMultiplier.toFixed(2)}× ({inhabitant.biologicalDevelopment.stage.replace('_', ' ')})
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-400 font-sans">1:1000 Scale</span>
+                      <span>{(inhabitant.body.heightM).toFixed(2)} mm</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-400 font-sans">Conditioning</span>
+                      <span>{Math.round(inhabitant.biologicalDevelopment.conditioningScore * 100)}%</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-400 font-sans">Abundance Days</span>
+                      <span>{inhabitant.biologicalDevelopment.sustainedAbundanceDays.toFixed(1)}d</span>
+                    </div>
+                    {inhabitant.biologicalDevelopment.developmentLimitReason && (
+                      <div className="col-span-2 text-[10px] font-sans text-slate-400 bg-white/[0.03] rounded px-2 py-1 border border-white/8">
+                        {inhabitant.biologicalDevelopment.developmentLimitReason}
+                      </div>
+                    )}
+                  </>
+                )}
               </div>
             </div>
 
+            {inhabitant.mentalDevelopment && (
+              <div className="pt-3 border-t border-white/10">
+                <h3 className="text-slate-400 font-medium mb-2">Mental Development (Decoupled from Size)</h3>
+                <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 font-mono-num">
+                  <div className="flex justify-between">
+                    <span className="text-slate-400 font-sans">Memory</span>
+                    <span>{Math.round(inhabitant.mentalDevelopment.memory * 100)}%</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-400 font-sans">Learning Rate</span>
+                    <span>{Math.round(inhabitant.mentalDevelopment.learningRate * 100)}%</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-400 font-sans">Concentration</span>
+                    <span>{Math.round(inhabitant.mentalDevelopment.concentration * 100)}%</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-400 font-sans">Reasoning</span>
+                    <span>{Math.round(inhabitant.mentalDevelopment.reasoning * 100)}%</span>
+                  </div>
+                </div>
+              </div>
+            )}
+
             <div className="pt-3 border-t border-white/10">
-              <h3 className="text-slate-400 font-medium mb-2">Genetic Profile</h3>
+              <h3 className="text-slate-400 font-medium mb-2">Heritable Genetic Potential</h3>
               <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 font-mono-num">
                 <div className="flex justify-between">
                   <span className="text-slate-400 font-sans">Vigor</span>
@@ -298,6 +349,18 @@ export const InhabitantInspector: React.FC<Props> = ({
                   <span className="text-slate-400 font-sans">Strength Pot.</span>
                   <span>{inhabitant.genetics.strengthPotential.toFixed(0)}</span>
                 </div>
+                {inhabitant.genetics.sizeDevelopmentPotential !== undefined && (
+                  <div className="flex justify-between">
+                    <span className="text-slate-400 font-sans">Size Dev Pot.</span>
+                    <span>{inhabitant.genetics.sizeDevelopmentPotential.toFixed(2)}×</span>
+                  </div>
+                )}
+                {inhabitant.genetics.cognitivePotential !== undefined && (
+                  <div className="flex justify-between">
+                    <span className="text-slate-400 font-sans">Cognitive Pot.</span>
+                    <span>{Math.round(inhabitant.genetics.cognitivePotential * 100)}%</span>
+                  </div>
+                )}
               </div>
             </div>
 

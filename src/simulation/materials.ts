@@ -70,6 +70,37 @@ export enum MaterialId {
   CLOTH = 53,
   WORKBENCH = 54,
   KILN = 55,
+  // Expanded refined metals, alloys, masonry, glazing & industrial materials (appended 56..67 — never renumber 0..55)
+  TIN_ORE = 56,
+  BRONZE_INGOT = 57,
+  IRON_INGOT = 58,
+  STEEL_INGOT = 59,
+  FIRED_BRICK = 60,
+  MORTAR = 61,
+  GLASS_PANE = 62,
+  CONCRETE = 63,
+  LEATHER = 64,
+  COPPER_WIRE = 65,
+  COMPOSITE_PANEL = 66,
+  SILICON_WAFER = 67,
+}
+
+export type MaterialQualityTier = 'poor' | 'ordinary' | 'fine' | 'masterwork';
+
+export interface MaterialEngineeringProperties {
+  materialId: MaterialId;
+  quality: MaterialQualityTier;
+  qualityMultiplier: number;
+  strength: number;
+  hardness: number;
+  flexibility: number; // 0..1
+  thermalConductivity: number;
+  electricalConductivity: number; // 0..1 normalized
+  waterResistance: number; // 0..1
+  combustibility: number; // 0..1
+  workability: number; // 0..1
+  durability: number;
+  unitMassKg: number;
 }
 
 export type MaterialCategory = 'empty' | 'natural' | 'mineral' | 'biological' | 'fluid' | 'constructed';
@@ -2302,6 +2333,292 @@ export const MATERIALS: Record<MaterialId, MaterialDef> = {
     refinement: ['Fire Ceramic Pottery, Charcoal & Early Smelting'],
     description: 'Enclosed dome kiln capable of high-temperature pottery firing, baking, and mineral experiments.',
   }),
+  [MaterialId.TIN_ORE]: def({
+    id: MaterialId.TIN_ORE,
+    key: 'tin_ore',
+    name: 'Tin Ore',
+    category: 'mineral',
+    composition: { SnO2: 0.68, SiO2: 0.32 },
+    density: 5400,
+    unitVolume: 0.0025,
+    hardness: 5.8,
+    structuralStrength: 80,
+    thermalConductivity: 11.0,
+    friction: 0.82,
+    loadCapacity: 4,
+    moistureRetention: 0.02,
+    fuel: null,
+    nutrition: null,
+    visual: { hex: '#767a84', roughness: 0.54, metalness: 0.48, atlasIndexTop: 11, atlasIndexSide: 11, atlasIndexBottom: 11 },
+    behavior: { solid: true, fluid: false, gravityAffected: false, harvestable: true, placeable: true, edible: false, drinkable: false, walkThrough: false, opaque: true },
+    harvest: { dropMaterialId: MaterialId.TIN_ORE, dropQty: 1, harvestTimeSec: 3.1, minStrength: 20, depleteToMaterialId: MaterialId.AIR },
+    refinement: ['Alloy with Copper into Bronze'],
+    description: 'Cassiterite-rich ore seam essential for alloying copper into hardened bronze.',
+  }),
+  [MaterialId.BRONZE_INGOT]: def({
+    id: MaterialId.BRONZE_INGOT,
+    key: 'bronze_ingot',
+    name: 'Bronze Ingot',
+    category: 'constructed',
+    composition: { Cu: 0.88, Sn: 0.12 },
+    density: 8730,
+    unitVolume: 0.0012,
+    hardness: 6.8,
+    structuralStrength: 92,
+    durability: 145,
+    thermalConductivity: 50.0,
+    combustibility: 0,
+    friction: 0.72,
+    loadCapacity: 5,
+    moistureRetention: 0,
+    fuel: null,
+    nutrition: null,
+    visual: { hex: '#b68246', roughness: 0.36, metalness: 0.78, atlasIndexTop: 12, atlasIndexSide: 12, atlasIndexBottom: 12 },
+    behavior: { solid: false, fluid: false, gravityAffected: true, harvestable: false, placeable: false, edible: false, drinkable: false, walkThrough: true, opaque: false },
+    harvest: null,
+    refinement: ['Cast Tools, Fittings, Bearings & Ship Hardware'],
+    description: 'Smelted copper-tin alloy resistant to corrosion and capable of holding a keen edge.',
+  }),
+  [MaterialId.IRON_INGOT]: def({
+    id: MaterialId.IRON_INGOT,
+    key: 'iron_ingot',
+    name: 'Wrought Iron Ingot',
+    category: 'constructed',
+    composition: { Fe: 0.985, C: 0.005, Slag: 0.01 },
+    density: 7870,
+    unitVolume: 0.0012,
+    hardness: 7.4,
+    structuralStrength: 96,
+    durability: 165,
+    thermalConductivity: 72.0,
+    combustibility: 0,
+    friction: 0.74,
+    loadCapacity: 5,
+    moistureRetention: 0,
+    fuel: null,
+    nutrition: null,
+    visual: { hex: '#767a80', roughness: 0.42, metalness: 0.82, atlasIndexTop: 11, atlasIndexSide: 11, atlasIndexBottom: 11 },
+    behavior: { solid: false, fluid: false, gravityAffected: true, harvestable: false, placeable: false, edible: false, drinkable: false, walkThrough: true, opaque: false },
+    harvest: null,
+    refinement: ['Forge Tools, Hinges, Rails & Carburize into Steel'],
+    description: 'Bloomery-smelted malleable iron ready for blacksmithing, fasteners, and wheels.',
+  }),
+  [MaterialId.STEEL_INGOT]: def({
+    id: MaterialId.STEEL_INGOT,
+    key: 'steel_ingot',
+    name: 'Tempered Steel Ingot',
+    category: 'constructed',
+    composition: { Fe: 0.985, C: 0.012, Mn: 0.003 },
+    density: 7850,
+    unitVolume: 0.0012,
+    hardness: 8.6,
+    structuralStrength: 100,
+    durability: 220,
+    thermalConductivity: 52.0,
+    combustibility: 0,
+    friction: 0.7,
+    loadCapacity: 5,
+    moistureRetention: 0,
+    fuel: null,
+    nutrition: null,
+    visual: { hex: '#9ca4ae', roughness: 0.28, metalness: 0.9, atlasIndexTop: 11, atlasIndexSide: 11, atlasIndexBottom: 11 },
+    behavior: { solid: false, fluid: false, gravityAffected: true, harvestable: false, placeable: false, edible: false, drinkable: false, walkThrough: true, opaque: false },
+    harvest: null,
+    refinement: ['High-Load Structural Beams, Engines, Rails & Pressure Vessels'],
+    description: 'Carbon-controlled tempered steel combining tensile strength, resilience, and high durability.',
+  }),
+  [MaterialId.FIRED_BRICK]: def({
+    id: MaterialId.FIRED_BRICK,
+    key: 'fired_brick',
+    name: 'Kiln-Fired Brick',
+    category: 'constructed',
+    composition: { Al2Si2O7: 0.72, SiO2: 0.22, Fe2O3: 0.06 },
+    density: 1920,
+    unitVolume: 0.0035,
+    hardness: 5.9,
+    structuralStrength: 90,
+    durability: 135,
+    thermalConductivity: 0.72,
+    combustibility: 0,
+    friction: 0.88,
+    loadCapacity: 4,
+    moistureRetention: 0.06,
+    fuel: null,
+    nutrition: null,
+    visual: { hex: '#a4543e', roughness: 0.84, metalness: 0.02, atlasIndexTop: 19, atlasIndexSide: 19, atlasIndexBottom: 19 },
+    behavior: { solid: true, fluid: false, gravityAffected: false, harvestable: true, placeable: true, edible: false, drinkable: false, walkThrough: false, opaque: true },
+    harvest: { dropMaterialId: MaterialId.FIRED_BRICK, dropQty: 1, harvestTimeSec: 2.2, minStrength: 14, depleteToMaterialId: MaterialId.AIR },
+    refinement: ['Multi-Story Brick Masonry, Hearths & Smokestacks'],
+    description: 'Standardized kiln-fired clay brick providing fireproof, weather-resistant wall masonry.',
+  }),
+  [MaterialId.MORTAR]: def({
+    id: MaterialId.MORTAR,
+    key: 'mortar',
+    name: 'Lime Mortar',
+    category: 'constructed',
+    composition: { CaOH2: 0.28, SiO2: 0.62, H2O: 0.10 },
+    density: 1750,
+    unitVolume: 0.0025,
+    hardness: 4.0,
+    structuralStrength: 62,
+    durability: 95,
+    thermalConductivity: 0.9,
+    combustibility: 0,
+    friction: 0.84,
+    loadCapacity: 2,
+    moistureRetention: 0.12,
+    fuel: null,
+    nutrition: null,
+    visual: { hex: '#cfc8ba', roughness: 0.9, metalness: 0, atlasIndexTop: 4, atlasIndexSide: 4, atlasIndexBottom: 4 },
+    behavior: { solid: false, fluid: false, gravityAffected: true, harvestable: false, placeable: false, edible: false, drinkable: false, walkThrough: true, opaque: false },
+    harvest: null,
+    refinement: ['Bind Stone & Brick Masonry', 'Seal Aqueducts & Cisterns'],
+    description: 'Slaked lime and river-sand binder that cures into durable masonry joints.',
+  }),
+  [MaterialId.GLASS_PANE]: def({
+    id: MaterialId.GLASS_PANE,
+    key: 'glass_pane',
+    name: 'Clear Glass Pane',
+    category: 'constructed',
+    composition: { SiO2: 0.74, Na2O: 0.14, CaO: 0.12 },
+    density: 2500,
+    unitVolume: 0.0015,
+    hardness: 5.5,
+    structuralStrength: 42,
+    durability: 78,
+    thermalConductivity: 1.05,
+    combustibility: 0,
+    friction: 0.52,
+    loadCapacity: 1,
+    moistureRetention: 0,
+    fuel: null,
+    nutrition: null,
+    visual: { hex: '#cce7f0', roughness: 0.08, metalness: 0.06, transparent: true, opacity: 0.45, atlasIndexTop: 14, atlasIndexSide: 14, atlasIndexBottom: 14 },
+    behavior: { solid: true, fluid: false, gravityAffected: false, harvestable: true, placeable: true, edible: false, drinkable: false, walkThrough: false, opaque: false },
+    harvest: { dropMaterialId: MaterialId.SAND, dropQty: 1, harvestTimeSec: 0.8, minStrength: 4, depleteToMaterialId: MaterialId.AIR },
+    refinement: ['Glazed Windows, Greenhouses, Lanterns & Optical Lenses'],
+    description: 'Kiln-fused silica glazing admitting daylight while blocking wind and rain.',
+  }),
+  [MaterialId.CONCRETE]: def({
+    id: MaterialId.CONCRETE,
+    key: 'concrete',
+    name: 'Poured Concrete',
+    category: 'constructed',
+    composition: { Cement: 0.22, Sand: 0.34, StoneAggregate: 0.44 },
+    density: 2400,
+    unitVolume: 0.004,
+    hardness: 6.8,
+    structuralStrength: 97,
+    durability: 190,
+    thermalConductivity: 1.4,
+    combustibility: 0,
+    friction: 0.9,
+    loadCapacity: 5,
+    moistureRetention: 0.05,
+    fuel: null,
+    nutrition: null,
+    visual: { hex: '#a6a8a5', roughness: 0.85, metalness: 0.02, atlasIndexTop: 19, atlasIndexSide: 19, atlasIndexBottom: 19 },
+    behavior: { solid: true, fluid: false, gravityAffected: false, harvestable: true, placeable: true, edible: false, drinkable: false, walkThrough: false, opaque: true },
+    harvest: { dropMaterialId: MaterialId.RAW_STONE, dropQty: 1, harvestTimeSec: 3.0, minStrength: 22, depleteToMaterialId: MaterialId.AIR },
+    refinement: ['Heavy Foundations, Dams, Harbors, Runways & Tall Buildings'],
+    description: 'Cast hydraulic aggregate engineered for high compressive loads and long-span public works.',
+  }),
+  [MaterialId.LEATHER]: def({
+    id: MaterialId.LEATHER,
+    key: 'leather',
+    name: 'Tanned Leather',
+    category: 'constructed',
+    composition: { Collagen: 0.78, Tannins: 0.14, Oils: 0.08 },
+    density: 860,
+    unitVolume: 0.0015,
+    hardness: 2.2,
+    structuralStrength: 44,
+    durability: 105,
+    thermalConductivity: 0.16,
+    combustibility: 0.42,
+    friction: 0.84,
+    loadCapacity: 0,
+    moistureRetention: 0.12,
+    fuel: null,
+    nutrition: null,
+    visual: { hex: '#7a4b2a', roughness: 0.72, metalness: 0.02, atlasIndexTop: 7, atlasIndexSide: 7, atlasIndexBottom: 7 },
+    behavior: { solid: false, fluid: false, gravityAffected: true, harvestable: false, placeable: false, edible: false, drinkable: false, walkThrough: true, opaque: false },
+    harvest: null,
+    refinement: ['Harnesses, Bellows, Seals, Footwear & Tool Straps'],
+    description: 'Bark-tanned animal hide valued for durable harnesses, bellows, hinges, and weatherproof gear.',
+  }),
+  [MaterialId.COPPER_WIRE]: def({
+    id: MaterialId.COPPER_WIRE,
+    key: 'copper_wire',
+    name: 'Drawn Copper Wire',
+    category: 'constructed',
+    composition: { Cu: 0.995, Trace: 0.005 },
+    density: 8960,
+    unitVolume: 0.0008,
+    hardness: 3.2,
+    structuralStrength: 58,
+    durability: 150,
+    thermalConductivity: 385.0,
+    combustibility: 0,
+    friction: 0.62,
+    loadCapacity: 0,
+    moistureRetention: 0,
+    fuel: null,
+    nutrition: null,
+    visual: { hex: '#c87347', roughness: 0.28, metalness: 0.9, atlasIndexTop: 12, atlasIndexSide: 12, atlasIndexBottom: 12 },
+    behavior: { solid: false, fluid: false, gravityAffected: true, harvestable: false, placeable: false, edible: false, drinkable: false, walkThrough: true, opaque: false },
+    harvest: null,
+    refinement: ['Electrical Grids, Dynamos, Telegraph Lines & Motors'],
+    description: 'High-conductivity drawn copper conductor enabling electrical power transmission and communication.',
+  }),
+  [MaterialId.COMPOSITE_PANEL]: def({
+    id: MaterialId.COMPOSITE_PANEL,
+    key: 'composite_panel',
+    name: 'Lightweight Composite Panel',
+    category: 'constructed',
+    composition: { CarbonFiber: 0.56, PolymerResin: 0.38, AlloyCore: 0.06 },
+    density: 1550,
+    unitVolume: 0.002,
+    hardness: 7.8,
+    structuralStrength: 99,
+    durability: 210,
+    thermalConductivity: 4.5,
+    combustibility: 0.08,
+    friction: 0.6,
+    loadCapacity: 5,
+    moistureRetention: 0,
+    fuel: null,
+    nutrition: null,
+    visual: { hex: '#38414a', roughness: 0.32, metalness: 0.45, atlasIndexTop: 13, atlasIndexSide: 13, atlasIndexBottom: 13 },
+    behavior: { solid: true, fluid: false, gravityAffected: false, harvestable: true, placeable: true, edible: false, drinkable: false, walkThrough: false, opaque: true },
+    harvest: { dropMaterialId: MaterialId.COMPOSITE_PANEL, dropQty: 1, harvestTimeSec: 2.8, minStrength: 20, depleteToMaterialId: MaterialId.AIR },
+    refinement: ['Airframes, High-Speed Vessels & Orbital Vehicles'],
+    description: 'High strength-to-weight structural laminate required for advanced aviation and aerospace craft.',
+  }),
+  [MaterialId.SILICON_WAFER]: def({
+    id: MaterialId.SILICON_WAFER,
+    key: 'silicon_wafer',
+    name: 'Refined Silicon Wafer',
+    category: 'constructed',
+    composition: { Si: 0.999, Dopant: 0.001 },
+    density: 2330,
+    unitVolume: 0.0005,
+    hardness: 6.5,
+    structuralStrength: 48,
+    durability: 130,
+    thermalConductivity: 148.0,
+    combustibility: 0,
+    friction: 0.45,
+    loadCapacity: 0,
+    moistureRetention: 0,
+    fuel: null,
+    nutrition: null,
+    visual: { hex: '#495a73', roughness: 0.14, metalness: 0.72, atlasIndexTop: 14, atlasIndexSide: 14, atlasIndexBottom: 14 },
+    behavior: { solid: false, fluid: false, gravityAffected: true, harvestable: false, placeable: false, edible: false, drinkable: false, walkThrough: true, opaque: false },
+    harvest: null,
+    refinement: ['Solar Arrays, Radio Electronics, Avionics & Digital Networks'],
+    description: 'High-purity crystalline silicon substrate refined from quartz for photovoltaics and microelectronics.',
+  }),
 };
 
 export const ALL_MATERIALS: MaterialDef[] = Object.values(MATERIALS);
@@ -2384,6 +2701,30 @@ export function computeMaterialBaseValue(id: MaterialId): number {
     val = 6.5;
   } else if (id === MaterialId.CLOTH) {
     val = 8.2;
+  } else if (id === MaterialId.TIN_ORE) {
+    val = 6.2;
+  } else if (id === MaterialId.BRONZE_INGOT) {
+    val = 14.5;
+  } else if (id === MaterialId.IRON_INGOT) {
+    val = 16.0;
+  } else if (id === MaterialId.STEEL_INGOT) {
+    val = 26.0;
+  } else if (id === MaterialId.FIRED_BRICK) {
+    val = 6.8;
+  } else if (id === MaterialId.MORTAR) {
+    val = 4.5;
+  } else if (id === MaterialId.GLASS_PANE) {
+    val = 12.5;
+  } else if (id === MaterialId.CONCRETE) {
+    val = 9.2;
+  } else if (id === MaterialId.LEATHER) {
+    val = 9.5;
+  } else if (id === MaterialId.COPPER_WIRE) {
+    val = 18.0;
+  } else if (id === MaterialId.COMPOSITE_PANEL) {
+    val = 34.0;
+  } else if (id === MaterialId.SILICON_WAFER) {
+    val = 48.0;
   }
   return Number(Math.max(1, val).toFixed(2));
 }
@@ -2491,4 +2832,62 @@ export function getMaterialFriction(id: MaterialId): number {
 
 export function getMaterialLoadCapacity(id: MaterialId): number {
   return getMaterial(id).loadCapacity;
+}
+
+const QUALITY_TIER_MULT: Record<MaterialQualityTier, number> = {
+  poor: 0.72,
+  ordinary: 1.0,
+  fine: 1.24,
+  masterwork: 1.48,
+};
+
+/**
+ * Returns normalized physical engineering properties for a material at a given craftsmanship tier.
+ * Used by modular construction, blueprints, vehicles, tools, and energy systems.
+ */
+export function getMaterialEngineeringProperties(
+  id: MaterialId,
+  quality: MaterialQualityTier = 'ordinary'
+): MaterialEngineeringProperties {
+  const mat = getMaterial(id);
+  const qm = QUALITY_TIER_MULT[quality] ?? 1.0;
+
+  let electricalConductivity = 0.02;
+  if (id === MaterialId.COPPER_WIRE) electricalConductivity = 0.98;
+  else if (id === MaterialId.COPPER_ORE || id === MaterialId.BRONZE_INGOT) electricalConductivity = 0.55;
+  else if (id === MaterialId.IRON_INGOT || id === MaterialId.STEEL_INGOT) electricalConductivity = 0.42;
+  else if (id === MaterialId.SILICON_WAFER) electricalConductivity = 0.76;
+  else if (id === MaterialId.WATER) electricalConductivity = 0.18;
+
+  let flexibility = 0.18;
+  if (id === MaterialId.LEATHER || id === MaterialId.CLOTH || id === MaterialId.CORDAGE || id === MaterialId.PLANT_FIBER || id === MaterialId.WOOL) {
+    flexibility = 0.88;
+  } else if (id === MaterialId.WOOD || id === MaterialId.TIMBER_PLANK || id === MaterialId.COPPER_WIRE || id === MaterialId.COMPOSITE_PANEL) {
+    flexibility = 0.58;
+  } else if (id === MaterialId.STEEL_INGOT || id === MaterialId.BRONZE_INGOT || id === MaterialId.IRON_INGOT) {
+    flexibility = 0.36;
+  } else if (id === MaterialId.GLASS_PANE || id === MaterialId.STONE || id === MaterialId.FIRED_BRICK || id === MaterialId.CONCRETE) {
+    flexibility = 0.08;
+  }
+
+  const workability = Number(
+    Math.max(0.12, Math.min(1.0, (1.0 - mat.hardness / 12) * 0.7 + flexibility * 0.35)).toFixed(2)
+  );
+  const waterResistance = Number(Math.max(0, Math.min(1, 1 - mat.waterPermeability)).toFixed(2));
+
+  return {
+    materialId: id,
+    quality,
+    qualityMultiplier: qm,
+    strength: Number((mat.structuralStrength * qm).toFixed(1)),
+    hardness: Number((mat.hardness * (0.85 + qm * 0.15)).toFixed(2)),
+    flexibility,
+    thermalConductivity: mat.thermalConductivity,
+    electricalConductivity,
+    waterResistance,
+    combustibility: mat.combustibility,
+    workability,
+    durability: Number((mat.durability * qm).toFixed(1)),
+    unitMassKg: mat.unitMassKg,
+  };
 }
