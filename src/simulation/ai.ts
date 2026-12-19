@@ -494,12 +494,17 @@ function estimateRoadWoodCost(world: VoxelWorld, from: Vec3i, to: Vec3i): number
   const distance = Math.hypot(to.x - from.x, to.z - from.z);
   const samples = Math.max(2, Math.ceil(distance));
   let bridgeCells = 0;
+  let stairCells = 0;
   let currentSpan = 0;
+  let previousY: number | null = null;
   for (let i = 0; i <= samples; i++) {
     const t = i / samples;
     const x = Math.round(from.x + (to.x - from.x) * t);
     const z = Math.round(from.z + (to.z - from.z) * t);
     const waterY = world.findWaterSurfaceY(x, z);
+    const y = waterY ?? world.getSurfaceY(x, z);
+    if (previousY !== null && Math.abs(y - previousY) > 1) return null;
+    if (previousY !== null && y !== previousY && waterY === null) stairCells++;
     if (waterY !== null) {
       bridgeCells++;
       currentSpan++;
@@ -507,8 +512,9 @@ function estimateRoadWoodCost(world: VoxelWorld, from: Vec3i, to: Vec3i): number
     } else {
       currentSpan = 0;
     }
+    previousY = y;
   }
-  return Math.max(2, Math.ceil(distance / 4)) + bridgeCells;
+  return Math.max(2, Math.ceil(distance / 4)) + bridgeCells + stairCells;
 }
 
 function findRoadProject(

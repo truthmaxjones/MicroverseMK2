@@ -1538,6 +1538,7 @@ export class SimulationEngine {
         let previousY: number | null = null;
         let currentBridgeSpan = 0;
         let bridgeCells = 0;
+        let stairCells = 0;
         for (let i = 0; i <= count; i++) {
           const t = i / count;
           const x = Math.round(from.x + (to.x - from.x) * t);
@@ -1554,12 +1555,18 @@ export class SimulationEngine {
           } else {
             currentBridgeSpan = 0;
             if (this.world.getVoxel(x, y, z) === MaterialId.WATER) return false;
+            if (previousY !== null && y !== previousY) stairCells++;
           }
           if (this.world.getVoxel(x, y + 1, z) !== MaterialId.AIR) return false;
-          tiles.push({ x, y, z, materialId: isBridge ? MaterialId.TIMBER_BRIDGE : MaterialId.TIMBER_PLANK, isBridge });
+          const isStair = !isBridge && previousY !== null && y !== previousY;
+          tiles.push({
+            x, y, z,
+            materialId: isBridge ? MaterialId.TIMBER_BRIDGE : isStair ? MaterialId.TIMBER_STAIR : MaterialId.TIMBER_PLANK,
+            isBridge,
+          });
           previousY = y;
         }
-        const woodNeeded = Math.max(2, Math.ceil(distance / 4)) + bridgeCells;
+        const woodNeeded = Math.max(2, Math.ceil(distance / 4)) + bridgeCells + stairCells;
         if (getItemCount(agent.inventory, MaterialId.WOOD) < woodNeeded) return false;
         if (tiles.length < 2 || removeItemFromInventory(agent.inventory, MaterialId.WOOD, woodNeeded) !== woodNeeded) return false;
         const placed: Array<{ x: number; y: number; z: number; originalMaterialId: MaterialId }> = [];
