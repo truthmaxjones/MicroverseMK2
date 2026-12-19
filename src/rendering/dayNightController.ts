@@ -77,16 +77,16 @@ export interface DayNightLightingState {
   frameLuminanceDelta: number;
 }
 
-const NIGHT_SKY: RgbTuple = { r: 0.145, g: 0.205, b: 0.315 };
-const DAY_SKY: RgbTuple = { r: 0.576, g: 0.761, b: 0.902 };
-const DUSK_SKY: RgbTuple = { r: 0.82, g: 0.56, b: 0.39 };
+const NIGHT_SKY: RgbTuple = { r: 0.105, g: 0.155, b: 0.265 };
+const DAY_SKY: RgbTuple = { r: 0.43, g: 0.70, b: 0.94 };
+const DUSK_SKY: RgbTuple = { r: 0.94, g: 0.43, b: 0.25 };
 
 const NIGHT_SUN: RgbTuple = { r: 0.66, g: 0.77, b: 0.92 };
 const DAY_SUN: RgbTuple = { r: 1.0, g: 0.945, b: 0.831 };
 const DUSK_SUN: RgbTuple = { r: 0.98, g: 0.71, b: 0.48 };
 
-const NIGHT_GROUND: RgbTuple = { r: 0.18, g: 0.17, b: 0.16 };
-const DAY_GROUND: RgbTuple = { r: 0.42, g: 0.37, b: 0.29 };
+const NIGHT_GROUND: RgbTuple = { r: 0.14, g: 0.16, b: 0.16 };
+const DAY_GROUND: RgbTuple = { r: 0.34, g: 0.43, b: 0.30 };
 
 const NIGHT_DISC: RgbTuple = { r: 0.78, g: 0.85, b: 0.95 };
 const DAY_DISC: RgbTuple = { r: 1.0, g: 0.96, b: 0.79 };
@@ -207,16 +207,19 @@ export class AuthoritativeDayNightController {
       return this.state;
     }
 
-    // The sun follows canonical simulation time; it never runs on an independent clock.
-    // Flash protection is applied to the rendered color/intensity slew below, not by allowing
-    // the visual day/night cycle to drift away from the simulated clock.
+    // The simulation clock can advance several complete days per real second.
+    // Never feed that high-frequency clock directly into sun position, shadows or lighting:
+    // doing so creates visible 1–5 Hz global illumination pulses. Keep a deliberately slow,
+    // continuous presentation cycle; simulation time/readouts remain fully canonical.
     if (lightingMode === 'steady_daylight') {
       const deltaToNoon = shortestHourDelta(this.visualHour, 11.0);
-      const maxStep = (reduceFlashing ? 0.6 : 1.2) * dt;
+      const maxStep = 0.12 * dt;
       this.visualHour = (this.visualHour + clamp(deltaToNoon, -maxStep, maxStep) + 24) % 24;
-    } else {
-      const canonicalHour = ((Number.isFinite(input.canonicalTimeOfDay) ? input.canonicalTimeOfDay : this.visualHour) % 24 + 24) % 24;
-      this.visualHour = canonicalHour;
+    } else if (!input.paused) {
+      // One gentle visual day/night cycle takes about 33 minutes, independent of 1x–5x sim speed.
+      // This keeps sun/shadow motion far below flicker/strobe frequencies.
+      const visualHoursPerSec = reduceFlashing ? 0.012 : 0.018;
+      this.visualHour = (this.visualHour + visualHoursPerSec * dt) % 24;
     }
 
     this.evaluateTargets(this.visualHour, dayCount, reduceFlashing);
@@ -248,7 +251,7 @@ export class AuthoritativeDayNightController {
     this.state.hemiIntensity = moveToward(this.state.hemiIntensity, targetHemiInt, maxIntensityStep);
 
     // Fixed calibrated exposure (no auto-exposure pumping)
-    this.state.exposure = 1.08;
+    this.state.exposure = 1.10;
     this.state.visualHour = this.visualHour;
 
     const curLum = computeRelativeLuminance(this.state.skyColor);

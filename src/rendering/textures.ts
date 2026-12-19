@@ -72,8 +72,8 @@ export function createVoxelMaterials(maxAnisotropy: number, isSoftwareGl: boolea
   const ctx = canvas.getContext('2d')!;
 
   // 0: Grass Top (rich organic meadow variations)
-  const grassA = hexToRgb('#5d8e3e');
-  const grassB = hexToRgb('#4f7e34');
+  const grassA = hexToRgb('#4f9639');
+  const grassB = hexToRgb('#3f812e');
   drawTilePixels(ctx, 0, (px, py) => {
     const n = tileHash(px, py, 1);
     const base = n > 0.55 ? grassA : grassB;
@@ -156,9 +156,9 @@ export function createVoxelMaterials(maxAnisotropy: number, isSoftwareGl: boolea
   });
 
   // 9: Leaves (dappled sunlit canopy clusters)
-  const leafDark = hexToRgb('#2d5a29');
-  const leafMid = hexToRgb('#3f7836');
-  const leafLight = hexToRgb('#589444');
+  const leafDark = hexToRgb('#245c28');
+  const leafMid = hexToRgb('#39853a');
+  const leafLight = hexToRgb('#62a947');
   drawTilePixels(ctx, 9, (px, py) => {
     const cluster = tileHash(Math.floor(px / 3), Math.floor(py / 3), 91);
     const fine = tileHash(px, py, 92);
@@ -168,7 +168,7 @@ export function createVoxelMaterials(maxAnisotropy: number, isSoftwareGl: boolea
   });
 
   // 10: Water tile fallback
-  const waterBase = hexToRgb('#2c88ab');
+  const waterBase = hexToRgb('#168fbd');
   drawTilePixels(ctx, 10, (px, py) => noisyRgb(waterBase, px, py, 101, 10));
 
   // 11: Iron Ore (stone host + rusty hematite metallic veins)

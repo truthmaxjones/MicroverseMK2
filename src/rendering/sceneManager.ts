@@ -298,8 +298,8 @@ export class MicroverseSceneManager {
 
     // Scene + Horizon Fog
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color('#9ec7e6');
-    this.fog = new THREE.FogExp2('#9ec7e6', 0.0115);
+    this.scene.background = new THREE.Color('#91c9ed');
+    this.fog = new THREE.FogExp2('#91c9ed', 0.0115);
     this.scene.fog = this.fog;
 
     // Studio environment reflection map (guarded for constrained mobile WebGL drivers)
@@ -334,10 +334,10 @@ export class MicroverseSceneManager {
     });
 
     // 3-Point Outdoor Lighting Rig (Warm Sun Key + Cool Sky/Ground Hemisphere + Soft Rim Fill)
-    this.hemiLight = new THREE.HemisphereLight('#b5dcf7', '#5a503f', 0.72);
+    this.hemiLight = new THREE.HemisphereLight('#c3e8ff', '#566342', 0.76);
     this.scene.add(this.hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight('#fff2d6', 2.05);
+    this.sunLight = new THREE.DirectionalLight('#fff0c9', 2.05);
     this.sunLight.position.set(32, 48, 22);
     this.sunLight.castShadow = initialShadowsEnabled;
     const shadowRes =
@@ -356,7 +356,7 @@ export class MicroverseSceneManager {
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
-    this.fillLight = new THREE.DirectionalLight('#8bb8df', 0.42);
+    this.fillLight = new THREE.DirectionalLight('#91c8f5', 0.48);
     this.fillLight.position.set(-28, 20, -24);
     this.scene.add(this.fillLight);
 
