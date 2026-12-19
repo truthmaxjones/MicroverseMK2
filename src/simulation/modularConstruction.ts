@@ -35,7 +35,9 @@ export type ModularComponentKind =
   | 'ladder'
   | 'hoist_rig'
   | 'crane_derrick'
-  | 'elevator_shaft';
+  | 'elevator_shaft'
+  | 'bridge_deck'
+  | 'bridge_pier';
 
 export interface ModularComponent {
   id: string;
@@ -153,6 +155,8 @@ const DEFAULT_COMPONENT_MATERIALS: Record<ModularComponentKind, { units: number;
   hoist_rig: { units: 3, loadBearing: true, w: 1.4, h: 4.0, l: 1.4 },
   crane_derrick: { units: 6, loadBearing: true, w: 2.4, h: 9.5, l: 2.4 },
   elevator_shaft: { units: 6, loadBearing: true, w: 2.0, h: 6.0, l: 2.0 },
+  bridge_deck: { units: 4, loadBearing: true, w: 4.0, h: 0.35, l: 1.5 },
+  bridge_pier: { units: 5, loadBearing: true, w: 1.0, h: 2.5, l: 1.0 },
 };
 
 const COMPONENT_ACCESS_SPECS: Partial<
@@ -168,6 +172,8 @@ const COMPONENT_ACCESS_SPECS: Partial<
   hoist_rig: { loadLimitKg: 850, climbable: false, safetyAnchored: true, requiresPower: false },
   crane_derrick: { loadLimitKg: 4800, climbable: true, safetyAnchored: true, requiresPower: true },
   elevator_shaft: { loadLimitKg: 2200, climbable: false, safetyAnchored: true, requiresPower: true },
+  bridge_deck: { loadLimitKg: 420, climbable: false, safetyAnchored: true, requiresPower: false },
+  bridge_pier: { loadLimitKg: 900, climbable: false, safetyAnchored: true, requiresPower: false },
 };
 
 export class ModularConstructionSystem {
