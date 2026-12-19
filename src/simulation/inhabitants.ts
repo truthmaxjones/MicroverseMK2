@@ -1676,7 +1676,13 @@ export function computeWorkMultiplier(
  * for one inhabitant over `dt` simulation seconds.
  */
 export function updateInhabitantPhysiology(agent: Inhabitant, dt: number): void {
-  if (!agent.alive) return;
+  if (!agent.alive || !Number.isFinite(dt) || dt <= 0) return;
+
+  // Advance biological age on the same canonical simulation clock as survival needs.
+  // The simulation calendar uses 360 days per year; dt is simulated seconds.
+  const simulatedDays = dt / 86400;
+  agent.ageYears = Number((agent.ageYears + simulatedDays / 360).toFixed(6));
+  agent.lifeStage = computeLifeStage(agent.ageYears);
 
   const exertion =
     agent.currentAction === 'HARVEST' || agent.currentAction === 'BUILD'
@@ -1752,16 +1758,24 @@ export function updateInhabitantPhysiology(agent: Inhabitant, dt: number): void 
   if (agent.hydration <= 5) healthDelta -= 0.75;
   else if (agent.hydration <= 18) healthDelta -= 0.22;
 
-  // Natural health regeneration when well-fed, hydrated, and nourished
+  // Healthy aging: age gradually reduces physiological reserve, while good care
+  // improves recovery. This is deliberately gradual and does not impose a fixed death age.
+  const ageYears = Math.max(0, agent.ageYears);
+  const ageStress = ageYears <= 58 ? 0 : Math.min(3.5, Math.pow((ageYears - 58) / 32, 1.65) * 1.35);
+  if (ageStress > 0) healthDelta -= ageStress / (360 * 86400);
+
+  // Natural health regeneration when well-fed, hydrated, rested and nourished.
   if (agent.hunger < 45 && agent.hydration > 55 && agent.energy > 35 && agent.health < 100) {
-    healthDelta += 0.22 * agent.nutrition.qualityScore;
+    const recoveryQuality = Math.max(0.25, agent.nutrition.qualityScore) * (ageYears >= 70 ? 0.72 : 1);
+    healthDelta += 0.22 * recoveryQuality;
   }
 
   agent.health = Math.max(0, Math.min(100, agent.health + healthDelta * dt));
   if (agent.health <= 0) {
     agent.alive = false;
     agent.currentAction = 'IDLE';
-    agent.goalReason = 'Succumbed to harsh survival conditions';
+    agent.deathCause = ageYears >= 58 ? 'Age-related health decline compounded by survival stress' : 'Succumbed to harsh survival conditions';
+    agent.goalReason = agent.deathCause;
   }
 
   agent.body.workOutputMultiplier = computeWorkMultiplier(

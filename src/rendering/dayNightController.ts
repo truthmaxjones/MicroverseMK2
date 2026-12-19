@@ -183,7 +183,8 @@ export class AuthoritativeDayNightController {
     const lightingMode: LightingPresentationMode = config.lightingMode ?? 'gentle_cycle';
 
     if (!this.initialized) {
-      this.visualHour = lightingMode === 'steady_daylight' ? 11.0 : 10.5;
+      const canonicalHour = ((Number.isFinite(input.canonicalTimeOfDay) ? input.canonicalTimeOfDay : 10.5) % 24 + 24) % 24;
+      this.visualHour = lightingMode === 'steady_daylight' ? 11.0 : canonicalHour;
       this.evaluateTargets(this.visualHour, dayCount, reduceFlashing);
       this.state.skyColor.r = this.targetSky.r;
       this.state.skyColor.g = this.targetSky.g;
@@ -206,22 +207,16 @@ export class AuthoritativeDayNightController {
       return this.state;
     }
 
-    // Advance visualHour smoothly & monotonically with STRICT upper speed cap so 1x..5x NEVER strobes.
-    // Even at 5x (5 sim days/real sec = 120 sim hr/sec), visual cycle stays serene (~80-140 real sec/cycle)
-    // and never replays skipped cycles after fast-forward or tab resume.
+    // The sun follows canonical simulation time; it never runs on an independent clock.
+    // Flash protection is applied to the rendered color/intensity slew below, not by allowing
+    // the visual day/night cycle to drift away from the simulated clock.
     if (lightingMode === 'steady_daylight') {
       const deltaToNoon = shortestHourDelta(this.visualHour, 11.0);
       const maxStep = (reduceFlashing ? 0.6 : 1.2) * dt;
       this.visualHour = (this.visualHour + clamp(deltaToNoon, -maxStep, maxStep) + 24) % 24;
-    } else if (!paused && simSpeed > 0) {
-      // Gentle perceptual progression: scales subtly with speed (1x..5x) but strictly capped <= 0.30 hr/s
-      // Reduce Flashing: 0.16..0.22 hr/s (109..150 real seconds per full day/night cycle -> ~0.008 Hz!)
-      // Standard: 0.22..0.34 hr/s (70..109 real seconds per full day/night cycle -> ~0.012 Hz!)
-      const speedNorm = clamp((simSpeed - 1) / 4, 0, 1);
-      const visualHoursPerSec = reduceFlashing
-        ? 0.16 + speedNorm * 0.06
-        : 0.22 + speedNorm * 0.12;
-      this.visualHour = (this.visualHour + visualHoursPerSec * dt) % 24;
+    } else {
+      const canonicalHour = ((Number.isFinite(input.canonicalTimeOfDay) ? input.canonicalTimeOfDay : this.visualHour) % 24 + 24) % 24;
+      this.visualHour = canonicalHour;
     }
 
     this.evaluateTargets(this.visualHour, dayCount, reduceFlashing);
