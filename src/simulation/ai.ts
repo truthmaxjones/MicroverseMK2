@@ -485,6 +485,32 @@ function findNearestKnown(
  * destination. Candidate destinations are farms, markets, other completed homes,
  * clan stores, and locally known resource sites.
  */
+/**
+ * Timber cost includes one additional timber unit for each water voxel that
+ * must be replaced by a supported bridge deck. Reject spans beyond the
+ * material's rated unsupported bridge length.
+ */
+function estimateRoadWoodCost(world: VoxelWorld, from: Vec3i, to: Vec3i): number | null {
+  const distance = Math.hypot(to.x - from.x, to.z - from.z);
+  const samples = Math.max(2, Math.ceil(distance));
+  let bridgeCells = 0;
+  let currentSpan = 0;
+  for (let i = 0; i <= samples; i++) {
+    const t = i / samples;
+    const x = Math.round(from.x + (to.x - from.x) * t);
+    const z = Math.round(from.z + (to.z - from.z) * t);
+    const waterY = world.findWaterSurfaceY(x, z);
+    if (waterY !== null) {
+      bridgeCells++;
+      currentSpan++;
+      if (currentSpan > 4) return null;
+    } else {
+      currentSpan = 0;
+    }
+  }
+  return Math.max(2, Math.ceil(distance / 4)) + bridgeCells;
+}
+
 function findRoadProject(
   agent: Inhabitant,
   ctx: AIContext,
@@ -522,7 +548,8 @@ function findRoadProject(
   const projects = candidates.map((candidate) => {
     const to: Vec3i = { x: Math.floor(candidate.x), y: 0, z: Math.floor(candidate.z) };
     const distance = Math.hypot(to.x - from.x, to.z - from.z);
-    return { from, to, distance, woodNeeded: Math.max(2, Math.ceil(distance / 4)), description: candidate.description, priority: candidate.priority };
+    const woodNeeded = estimateRoadWoodCost(ctx.world, from, to);
+    return { from, to, distance, woodNeeded: woodNeeded ?? Number.POSITIVE_INFINITY, description: candidate.description, priority: candidate.priority };
   }).filter((project) =>
     project.distance >= 8 &&
     project.distance <= 24 &&
