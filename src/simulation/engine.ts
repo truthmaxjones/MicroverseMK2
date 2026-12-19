@@ -1562,14 +1562,17 @@ export class SimulationEngine {
         const woodNeeded = Math.max(2, Math.ceil(distance / 4)) + bridgeCells;
         if (getItemCount(agent.inventory, MaterialId.WOOD) < woodNeeded) return false;
         if (tiles.length < 2 || removeItemFromInventory(agent.inventory, MaterialId.WOOD, woodNeeded) !== woodNeeded) return false;
-        const placed: Array<{ x: number; y: number; z: number }> = [];
+        const placed: Array<{ x: number; y: number; z: number; originalMaterialId: MaterialId }> = [];
         for (const tile of tiles) {
+          const originalMaterialId = this.world.getVoxel(tile.x, tile.y, tile.z);
           if (!this.world.setVoxel(tile.x, tile.y, tile.z, tile.materialId, true, 0)) {
-            for (const prior of placed) this.world.setVoxel(prior.x, prior.y, prior.z, MaterialId.AIR, true, 0);
+            for (const prior of placed) {
+              this.world.setVoxel(prior.x, prior.y, prior.z, prior.originalMaterialId, true, 0);
+            }
             addItemToInventory(agent.inventory, MaterialId.WOOD, woodNeeded);
             return false;
           }
-          placed.push(tile);
+          placed.push({ x: tile.x, y: tile.y, z: tile.z, originalMaterialId });
         }
         this.transportation.registerInfrastructure({
           kind: tiles.some((tile) => tile.isBridge) ? 'bridge' : 'dirt_road',
