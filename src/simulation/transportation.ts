@@ -703,6 +703,22 @@ export class TransportationSystem {
     return node;
   }
 
+  /** Records a real inhabitant traversal when their movement crosses a registered route. */
+  public recordAgentTraffic(clanId: string | null, x: number, z: number): void {
+    if (!clanId || !Number.isFinite(x) || !Number.isFinite(z)) return;
+    for (const node of this.infrastructure) {
+      if (node.clanId !== clanId || node.condition < 20) continue;
+      const dx = node.to.x - node.from.x;
+      const dz = node.to.z - node.from.z;
+      const lenSq = dx * dx + dz * dz;
+      if (lenSq <= 0) continue;
+      const t = Math.max(0, Math.min(1, ((x - node.from.x) * dx + (z - node.from.z) * dz) / lenSq));
+      const px = node.from.x + t * dx;
+      const pz = node.from.z + t * dz;
+      if (Math.hypot(x - px, z - pz) <= 1.6) node.trafficCount = Math.min(1000000, node.trafficCount + 1);
+    }
+  }
+
   /**
    * Checks whether a clan satisfies ALL physical, knowledge, material, and infrastructure
    * prerequisites to assemble a component-based vehicle.

@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { MaterialId } from '../src/simulation/materials';
+import { ModularConstructionSystem } from '../src/simulation/modularConstruction';
 import { assessFoodReserve, inferStructuralJoint, scoreDiplomaticOpening, scoreLivestockCare, scoreRoadUseUtility } from '../src/simulation/civilizationCoordination';
 
 const quietRoad = scoreRoadUseUtility({ priority: 3, distance: 12, woodNeeded: 8, availableWood: 20, observedTrips: 0, tradeTrips: 0, blockedTrips: 0 });
@@ -24,4 +26,13 @@ assert.equal(inferStructuralJoint({ materialA: 'timber_plank', materialB: 'wood'
 assert.equal(inferStructuralJoint({ materialA: 'steel_beam', materialB: 'iron_bracket', expectedLoadKg: 900, hasFastenerMaterial: true, hasMortar: false, hasWeldingKnowledge: true }).jointKind, 'weld');
 assert.equal(inferStructuralJoint({ materialA: 'wood', materialB: 'wood', expectedLoadKg: -1, hasFastenerMaterial: false, hasMortar: false, hasWeldingKnowledge: false }).jointKind, null);
 
-console.log('PASS: road use, diplomacy, food reserves, livestock welfare, and structural joint inference policies.');
+const construction = new ModularConstructionSystem();
+const assembly = construction.bootstrapStructureAssembly({
+  propertyId: 'auto-joint-test', clanId: 'clan_test', ownerHouseholdId: 'hh_test',
+  wallMaterial: MaterialId.TIMBER_PLANK, sizeScale: 1, stories: 1, day: 1,
+});
+assert(assembly.every((component) => component.positionM), 'Baseline assembly components should carry world-space placement.');
+assert(construction.connections.length >= 2, 'Touching foundation/wall/roof components should receive inferred physical joints.');
+assert(construction.connections.every((joint) => joint.ratedCapacityKg > 0), 'Inferred joints must have finite positive load capacity.');
+
+console.log('PASS: road use, diplomacy, food reserves, livestock welfare, and automatic structural joint assembly.');

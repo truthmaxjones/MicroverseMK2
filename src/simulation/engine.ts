@@ -1447,7 +1447,12 @@ export class SimulationEngine {
       if (tier === 'distant' && governor.distantCausalFastPath) {
         stepDistantAgentCausal(agent, distantCtx, effDt);
       } else {
+        const previousX = agent.x;
+        const previousZ = agent.z;
         stepInhabitantSimulation(agent, aiCtx, effDt);
+        if (Math.hypot(agent.x - previousX, agent.z - previousZ) > 0.05) {
+          this.transportation.recordAgentTraffic(agent.clanId, agent.x, agent.z);
+        }
         syncPersistentPlan(agent, this.dayCount, this.tick);
       }
     }
@@ -2048,6 +2053,7 @@ export class SimulationEngine {
       crafting: this.crafting,
       waterEngineering: this.waterEngineering,
       modularConstruction: this.modularConstruction,
+      transportation: this.transportation,
       scheduler: this.scheduler,
       spatialIndex: this.spatialIndex,
       cache: this.cache,
