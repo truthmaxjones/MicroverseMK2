@@ -1941,14 +1941,27 @@ function buildPlanForGoal(
     const ax = Math.round(targetAnimal.x);
     const az = Math.round(targetAnimal.z);
     const pos = { x: ax, y: world.getSurfaceY(ax, az), z: az };
+    const steps: Inhabitant['plan'] = [];
+    if (targetAnimal.domesticated) {
+      const feedOptions = ANIMAL_SPECIES[targetAnimal.species].feedMaterials;
+      const carriedFeed = feedOptions.find((materialId) => getItemCount(agent.inventory, materialId) > 0);
+      const stockFeed = feedOptions.find((materialId) => getItemCount(stockpile.inventory, materialId) > 0);
+      if (!carriedFeed && stockFeed !== undefined) {
+        steps.push(
+          { type: 'MOVE', targetPos: stockpile.position },
+          { type: 'WITHDRAW', targetPos: stockpile.position, targetMaterialId: stockFeed }
+        );
+      }
+    }
+    steps.push(
+      { type: 'MOVE', targetPos: pos },
+      { type: 'ANIMAL_CARE', targetPos: pos, targetAgentId: targetAnimal.id, durationSec: 1.8 }
+    );
     return {
       reason: targetAnimal.domesticated
-        ? `Feeding and caring for domesticated ${targetAnimal.species}`
+        ? `Carrying real feed to care for domesticated ${targetAnimal.species}`
         : `Offering fodder to tame wild ${targetAnimal.species.replace('_', ' ')}`,
-      steps: [
-        { type: 'MOVE', targetPos: pos },
-        { type: 'ANIMAL_CARE', targetPos: pos, targetAgentId: targetAnimal.id, durationSec: 1.8 },
-      ],
+      steps,
     };
   }
 
@@ -3526,24 +3539,23 @@ function executeAnimalCareStep(agent: Inhabitant, step: Inhabitant['plan'][0], c
   }
   agent.vx = 0;
   agent.vz = 0;
+  const animal = ctx.fauna.animals.find((a) => a.id === step.targetAgentId && a.alive);
+  const stockpile = getPrimaryStockpile(ctx, agent);
+  const carriedFeed = animal?.domesticated
+    ? ANIMAL_SPECIES[animal.species].feedMaterials.find((materialId) => getItemCount(agent.inventory, materialId) > 0)
+    : undefined;
+  agent.heldMaterialId = carriedFeed ?? null;
   step.progressSec = (step.progressSec ?? 0) + dt;
   if (step.progressSec < (step.durationSec ?? 1.8)) return;
 
-  const animal = ctx.fauna.animals.find((a) => a.id === step.targetAgentId && a.alive);
-  const stockpile = getPrimaryStockpile(ctx, agent);
   if (animal) {
     if (animal.domesticated) {
-      const feedOptions = ANIMAL_SPECIES[animal.species].feedMaterials;
-      const feedMaterial = feedOptions.find((materialId) =>
-        getItemCount(agent.inventory, materialId) > 0 || (stockpile ? getItemCount(stockpile.inventory, materialId) > 0 : false)
-      );
+      const feedMaterial = carriedFeed;
       let fed = false;
       if (feedMaterial !== undefined) {
-        const removedFromAgent = removeItemFromInventory(agent.inventory, feedMaterial, 1);
-        const removed = removedFromAgent > 0 ? removedFromAgent : stockpile ? removeItemFromInventory(stockpile.inventory, feedMaterial, 1) : 0;
+        const removed = removeItemFromInventory(agent.inventory, feedMaterial, 1);
         fed = removed > 0;
         if (fed) {
-          agent.heldMaterialId = feedMaterial;
           animal.hunger = Math.max(0, animal.hunger - 38);
           ctx.economy?.recordConsumed(feedMaterial, removed);
         }
