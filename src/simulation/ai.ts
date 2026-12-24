@@ -57,7 +57,7 @@ import type { WaterEngineeringSystem } from './waterEngineering';
 import type { ModularConstructionSystem } from './modularConstruction';
 import { getPhysicalDimensionsForSize } from './biologicalDevelopment';
 import { deriveActivityStatus } from './inhabitants';
-import { scoreExplorationUtility, scoreRoadProjectUtility } from './civilizationIncentives';
+import { blendRecoveryScore, computeSleepQualityScore, scoreExplorationUtility, scoreRoadProjectUtility } from './civilizationIncentives';
 
 /**
  * Clean extension point for future advanced reasoning systems (e.g. strategic/cultural planning)
@@ -3018,6 +3018,8 @@ function executeRestStep(agent: Inhabitant, step: Inhabitant['plan'][0], dt: num
   const propId = step.targetPropertyId;
   const housing = ctx?.housing;
   let bedRecoveryBonus = 1.0;
+  let roomEnclosed = false;
+  let doorClosed = false;
 
   // On the first tick of resting at a completed home, physically open the doorway,
   // traverse stairs if bed is on upper story, and occupy a size-compatible bed!
@@ -3043,16 +3045,40 @@ function executeRestStep(agent: Inhabitant, step: Inhabitant['plan'][0], dt: num
       const bedRes = housing.useBedForAgent(propId, agent);
       if (bedRes.ok && bedRes.bed) {
         bedRecoveryBonus = bedRes.recoveryBonus;
+        roomEnclosed = Boolean(prop.rooms.find((room) => room.id === bedRes.bed!.roomId)?.enclosed);
         // If assigned bed is on upper story and property has stairs, physically traverse stairs up
         if (prop.stairPos && bedRes.bed.y > prop.origin.y + 0.5) {
           housing.traverseStairForAgent(propId, agent, 'up');
         }
         // Close door behind resident for warmth/shelter once inside
         housing.closeDoorAfterAgent(propId);
+        doorClosed = prop.doorOpen === false;
       }
     }
   } else if (agent.usingComponentId && propId && housing) {
     bedRecoveryBonus = 1.5;
+    const prop = housing.getProperty(propId);
+    const bed = prop?.furnitureItems?.find((item) => item.id === agent.usingComponentId);
+    roomEnclosed = Boolean(prop?.rooms.find((room) => room.id === bed?.roomId)?.enclosed);
+    doorClosed = prop?.doorOpen === false;
+  }
+
+  // Sleep quality affects biological recovery separately from rest duration.
+  // Needs and health remain limiting factors even when a physical bed is available.
+  if (agent.biologicalDevelopment) {
+    const sleepQuality = computeSleepQualityScore({
+      bedRecoveryBonus,
+      roomEnclosed,
+      doorClosed,
+      hunger: agent.hunger,
+      hydration: agent.hydration,
+      health: agent.health,
+    });
+    agent.biologicalDevelopment.recoveryScore = blendRecoveryScore(
+      agent.biologicalDevelopment.recoveryScore,
+      sleepQuality,
+      dt,
+    );
   }
 
   // Real bed & shelter recovery boost

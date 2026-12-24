@@ -23,7 +23,8 @@
     "test:evolution": "tsx scripts/verify-civilization-evolution.ts",
     "test:milestone": "tsx scripts/verify-master-milestone.ts",
     "test:open-ended": "tsx scripts/verify-open-ended-milestone.ts",
-    "test:incentives": "tsx scripts/verify-civilization-incentives.ts"
+    "test:incentives": "tsx scripts/verify-civilization-incentives.ts",
+    "test:sleep-recovery": "tsx scripts/verify-sleep-recovery.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
