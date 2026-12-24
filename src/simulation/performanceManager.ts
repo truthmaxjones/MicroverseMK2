@@ -182,6 +182,8 @@ export interface NavigationRecoveryDiagnostics {
 export interface PerformanceDirectorSnapshot {
   visualPreset: QualityPresetId;
   activeVisualTier: ConcreteQualityTier;
+  /** Additional GPU pixel-density scale used only after Auto reaches the lowest visual tier. */
+  adaptivePixelRatioScale: number;
   simulationQuality: SimulationQualityMode;
   adaptationsCount: number;
   lastAdaptationReason: string | null;
@@ -197,6 +199,8 @@ export class AdaptivePerformanceManager {
   public requestedPreset: QualityPresetId = 'auto';
   public activeTier: ConcreteQualityTier = 'medium';
   public simulationQuality: SimulationQualityMode = 'balanced';
+  /** Auto-only render-resolution trim at minimum visual tier; never changes simulation detail. */
+  public adaptivePixelRatioScale = 1.0;
 
   private highFrameTimeStreak = 0;
   private lowFrameTimeStreak = 0;
@@ -269,6 +273,7 @@ export class AdaptivePerformanceManager {
 
   public setPreset(preset: QualityPresetId, isMobileOrSoftware = false): QualityTierConfig {
     this.requestedPreset = preset;
+    this.adaptivePixelRatioScale = 1.0;
     if (preset === 'auto') {
       this.activeTier = isMobileOrSoftware ? 'low' : 'medium';
     } else {
@@ -285,7 +290,11 @@ export class AdaptivePerformanceManager {
   }
 
   public getActiveConfig(): QualityTierConfig {
-    return QUALITY_TIER_CONFIGS[this.activeTier];
+    const config = QUALITY_TIER_CONFIGS[this.activeTier];
+    return {
+      ...config,
+      pixelRatioCap: Number((config.pixelRatioCap * this.adaptivePixelRatioScale).toFixed(2)),
+    };
   }
 
   public getSimulationPolicy(): SimulationTierPolicy {
@@ -336,18 +345,31 @@ export class AdaptivePerformanceManager {
           this.lastAdaptationReason = `p95=${frameTimeP95Ms.toFixed(1)}ms -> visual ${prev}→${this.activeTier}`;
           return true;
         } else {
-          // Auto is a VISUAL policy only. Never silently downgrade the player's
-          // explicitly selected simulation detail (e.g. Balanced -> Eco).
+          // At minimum visual tier, reduce render pixel density in small steps.
+          // This lowers GPU fill cost without reducing simulation fidelity or population.
+          const previousScale = this.adaptivePixelRatioScale;
+          this.adaptivePixelRatioScale = Math.max(0.72, Number((previousScale - 0.08).toFixed(2)));
           this.highFrameTimeStreak = 0;
           this.lastAdaptMs = nowMs;
-          this.lastAdaptationReason =
-            `p95=${frameTimeP95Ms.toFixed(1)}ms at minimum visual tier; simulation remains ${this.simulationQuality}`;
-          return false;
+          this.lastAdaptationReason = previousScale !== this.adaptivePixelRatioScale
+            ? `p95=${frameTimeP95Ms.toFixed(1)}ms at minimum visual tier -> pixel density ${previousScale.toFixed(2)}→${this.adaptivePixelRatioScale.toFixed(2)}; simulation remains ${this.simulationQuality}`
+            : `p95=${frameTimeP95Ms.toFixed(1)}ms at minimum render scale; simulation remains ${this.simulationQuality}`;
+          if (previousScale !== this.adaptivePixelRatioScale) this.adaptationsCount++;
+          return previousScale !== this.adaptivePixelRatioScale;
         }
       }
     } else if (frameTimeP95Ms < 14.5 && this.pendingTimeDebtSec < 0.25) {
       this.lowFrameTimeStreak++;
       this.highFrameTimeStreak = 0;
+      if (this.lowFrameTimeStreak >= 5 && idx === 0 && this.adaptivePixelRatioScale < 1.0) {
+        const previousScale = this.adaptivePixelRatioScale;
+        this.adaptivePixelRatioScale = Math.min(1.0, Number((previousScale + 0.04).toFixed(2)));
+        this.lowFrameTimeStreak = 0;
+        this.lastAdaptMs = nowMs;
+        this.adaptationsCount++;
+        this.lastAdaptationReason = `p95=${frameTimeP95Ms.toFixed(1)}ms headroom -> pixel density ${previousScale.toFixed(2)}→${this.adaptivePixelRatioScale.toFixed(2)}`;
+        return true;
+      }
       if (this.lowFrameTimeStreak >= 5 && idx < TIER_ORDER.length - 1) {
         const prev = this.activeTier;
         this.activeTier = TIER_ORDER[idx + 1];
@@ -448,6 +470,7 @@ export class AdaptivePerformanceManager {
     return {
       visualPreset: this.requestedPreset,
       activeVisualTier: this.activeTier,
+      adaptivePixelRatioScale: this.adaptivePixelRatioScale,
       simulationQuality: this.simulationQuality,
       adaptationsCount: this.adaptationsCount,
       lastAdaptationReason: this.lastAdaptationReason,

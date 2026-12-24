@@ -26,6 +26,14 @@ assert(
   mobile.simulationQuality === 'balanced',
   `Mobile Auto unexpectedly changed simulation quality to ${mobile.simulationQuality}`
 );
+assert(mobile.adaptivePixelRatioScale < 1.0, 'Mobile Auto should reduce pixel density after reaching the minimum visual tier.');
+assert(mobile.adaptivePixelRatioScale >= 0.72, 'Mobile Auto must respect the minimum safe pixel-density floor.');
+const mobileConfig = mobile.getActiveConfig();
+assert(mobileConfig.pixelRatioCap < 1.0, 'The active mobile render config must apply adaptive pixel-density scaling.');
+for (const now of [35_000, 40_000, 45_000, 50_000, 55_000]) {
+  mobile.evaluateAdaptiveQuality(12, now);
+}
+assert(mobile.adaptivePixelRatioScale > 0.72, 'Auto should restore some pixel density when sustained GPU headroom returns.');
 
 // Manual visual presets must not be adapted automatically.
 const manual = new AdaptivePerformanceManager('medium', false, 'balanced');

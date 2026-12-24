@@ -99,6 +99,8 @@ export type AgentActionType =
   | 'IDLE'
   | 'MOVE'
   | 'HARVEST'
+  | 'MINE'
+  | 'CLEAR_SITE'
   | 'FELL_TREE'
   | 'COLLECT_BUNDLE'
   | 'SPLIT_FIREWOOD'
@@ -2279,6 +2281,8 @@ const ACTION_LABELS: Record<AgentActionType, string> = {
   IDLE: 'Paused / Deciding Next Task',
   MOVE: 'Walking to Destination',
   HARVEST: 'Harvesting Resource',
+  MINE: 'Mining Mineral Deposit',
+  CLEAR_SITE: 'Clearing Construction Site',
   FELL_TREE: 'Felling Mature Tree',
   COLLECT_BUNDLE: 'Collecting Dropped Bundle',
   SPLIT_FIREWOOD: 'Splitting Firewood',

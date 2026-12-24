@@ -304,6 +304,67 @@ export class ModularConstructionSystem {
   }
 
   /**
+   * Estimates a conservative property-wide working-load limit from actual component
+   * materials, dimensions, condition, and dead load. This is an engineering safety
+   * envelope, not a replacement for voxel gravity/collapse validation.
+   */
+  public evaluatePropertyStructuralIntegrity(
+    propertyId: string,
+    imposedLoadKg = 0
+  ): {
+    valid: boolean;
+    foundationPresent: boolean;
+    supportCapacityKg: number;
+    deadLoadKg: number;
+    remainingLoadKg: number;
+    safetyFactor: number;
+    weakestComponentId: string | null;
+    reason: string;
+  } {
+    const components = this.getPropertyComponents(propertyId).filter((c) => c.condition > 0);
+    const foundationPresent = components.some((c) => c.kind === 'foundation' && c.condition > 15);
+    const supports = components.filter((c) => c.loadBearing && c.condition > 15);
+    const safetyFactor = 4;
+    const deadLoadKg = components.reduce((sum, c) => {
+      const material = getMaterialEngineeringProperties(c.materialId, c.quality);
+      return sum + material.unitMassKg * c.investedMaterialQty;
+    }, 0);
+    let supportCapacityKg = 0;
+    let weakestComponentId: string | null = null;
+    let weakestCapacity = Infinity;
+    for (const component of supports) {
+      const material = getMaterialEngineeringProperties(component.materialId, component.quality);
+      const shortSide = Math.max(0.08, Math.min(component.widthM, component.lengthM));
+      const effectiveAreaM2 = Math.max(0.02, shortSide * Math.max(0.08, shortSide * 0.4));
+      const ratedCapacity = Math.max(0, material.strength * 1000 * effectiveAreaM2 * (component.condition / 100) / safetyFactor);
+      supportCapacityKg += ratedCapacity;
+      if (ratedCapacity < weakestCapacity) {
+        weakestCapacity = ratedCapacity;
+        weakestComponentId = component.id;
+      }
+    }
+    const remainingLoadKg = Math.max(0, supportCapacityKg - deadLoadKg);
+    const valid = foundationPresent && supports.length > 0 && imposedLoadKg <= remainingLoadKg;
+    const reason = !foundationPresent
+      ? 'No intact foundation: the structure has no verified ground load path.'
+      : supports.length === 0
+      ? 'No intact load-bearing components are available.'
+      : imposedLoadKg > remainingLoadKg
+      ? `Imposed load ${Math.round(imposedLoadKg)}kg exceeds conservative remaining capacity ${Math.round(remainingLoadKg)}kg.`
+      : `Load path verified with a 1:${safetyFactor} material-strength safety factor.`;
+    return {
+      valid,
+      foundationPresent,
+      supportCapacityKg: Math.round(supportCapacityKg),
+      deadLoadKg: Math.round(deadLoadKg),
+      remainingLoadKg: Math.round(remainingLoadKg),
+      safetyFactor,
+      weakestComponentId,
+      reason,
+    };
+  }
+
+  /**
    * Validates heavy lifting via hoist_rig, crane_derrick, or elevator_shaft against
    * rated load limits, structural condition, safety anchoring, and power availability.
    */

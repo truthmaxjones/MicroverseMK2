@@ -471,7 +471,8 @@ export function updateInhabitantRig(
       break;
     }
     case 'FELL_TREE':
-    case 'SPLIT_FIREWOOD': {
+    case 'SPLIT_FIREWOOD':
+    case 'MINE': {
       // Distinct, readable overhead chopping cycle rather than the generic work pose.
       const strike = Math.max(0, Math.sin(p * 2.1));
       rig.rightArmPivot.rotation.x = -1.65 + strike * 1.25;
@@ -484,6 +485,7 @@ export function updateInhabitantRig(
       break;
     }
     case 'HARVEST':
+    case 'CLEAR_SITE':
     case 'PLANT':
     case 'FARM_WORK': {
       // Low working posture makes crop tending and planting legible at a glance.
@@ -554,10 +556,19 @@ export function updateInhabitantRig(
       rig.headGroup.rotation.x = 0.18 + Math.sin(p * 0.5) * 0.05;
       break;
     }
+    case 'ANIMAL_CARE': {
+      const tend = Math.sin(p * 1.6);
+      rig.rightArmPivot.rotation.x = -0.82 + tend * 0.18;
+      rig.leftArmPivot.rotation.x = -0.68 - tend * 0.12;
+      rig.leftLegPivot.rotation.x = -0.22;
+      rig.rightLegPivot.rotation.x = 0.22;
+      rig.bodyGroup.rotation.x = 0.28;
+      rig.headGroup.rotation.x = 0.22;
+      break;
+    }
     case 'SOCIALIZE':
     case 'TRADE':
     case 'CARE':
-    case 'ANIMAL_CARE':
     case 'STUDY_EXPERIMENT':
     case 'TEACH_PEER': {
       rig.leftLegPivot.rotation.x = 0;

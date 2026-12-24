@@ -86,6 +86,7 @@ export const DiagnosticsPanel: React.FC<Props> = ({
                   ? `auto → ${telemetry.activeQualityTier}`
                   : telemetry.activeQualityTier}
               </span>
+              <span className="font-mono-num text-[10px] text-slate-400">GPU scale {Math.round(diagnostics.director.adaptivePixelRatioScale * 100)}%</span>
             </div>
             <div className="grid grid-cols-5 gap-1 bg-black/35 p-1 rounded border border-white/10">
               {QUALITY_OPTIONS.map((opt) => (
