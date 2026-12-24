@@ -37,5 +37,8 @@ jobs:
       - name: Civilization incentives regression
         run: npm run test:incentives
 
+      - name: Sleep recovery regression
+        run: npm run test:sleep-recovery
+
       - name: Production build
         run: npm run build
