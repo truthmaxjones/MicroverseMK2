@@ -448,13 +448,7 @@ export function createVoxelMaterials(maxAnisotropy: number, isSoftwareGl: boolea
       float waveA = sin(transformed.x * 0.72 + transformed.z * 0.38 + uTime * 0.42) * 0.018;
       float waveB = cos(transformed.z * 0.61 - transformed.x * 0.27 - uTime * 0.31) * 0.014;
       transformed.y += waveA + waveB;
-      `
-    );
-    shader.vertexShader = shader.vertexShader.replace(
-      '#include <worldpos_vertex>',
-      `
-      #include <worldpos_vertex>
-      vWaterWorldPosition = worldPosition.xyz;
+      vWaterWorldPosition = (modelMatrix * vec4(transformed, 1.0)).xyz;
       `
     );
     shader.fragmentShader = shader.fragmentShader.replace(
