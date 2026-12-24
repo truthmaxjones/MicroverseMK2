@@ -16,6 +16,9 @@ import {
   ZoomOut,
   RotateCcw,
   Crosshair,
+  Trophy,
+  Sparkles,
+  Swords,
 } from 'lucide-react';
 import type { SimulationEngine, CarePackageResult } from '../simulation/engine';
 import { MaterialId, getMaterial } from '../simulation/materials';
@@ -34,6 +37,7 @@ export type AtlasTab =
   | 'buildings'
   | 'resources'
   | 'clans'
+  | 'games'
   | 'history';
 
 interface Props {
@@ -45,6 +49,7 @@ interface Props {
   onFocusHousehold: (hhId: string) => void;
   onFocusClan: (clanId: string) => void;
   onFocusPoint: (x: number, y: number, z: number) => void;
+  onWatchGames?: () => void;
   onDeliverCarePackage: (
     clanId: string | null,
     items: Array<{ materialId: MaterialId; quantity: number }>
@@ -56,10 +61,11 @@ const TABS: Array<{ id: AtlasTab; label: string; icon: React.FC<{ className?: st
   { id: 'genealogy', label: 'Genealogy', icon: GitFork },
   { id: 'real_estate', label: 'Real Estate', icon: Home },
   { id: 'economy', label: 'Economy', icon: Coins },
-  { id: 'inventions', label: 'Inventions', icon: Lightbulb },
+  { id: 'inventions', label: 'Tech & Alien', icon: Lightbulb },
   { id: 'buildings', label: 'Buildings', icon: Building2 },
   { id: 'resources', label: 'Resources', icon: Trees },
   { id: 'clans', label: 'Clans & Aid', icon: Shield },
+  { id: 'games', label: 'Games & Prestige', icon: Trophy },
   { id: 'history', label: 'History', icon: ScrollText },
 ];
 
@@ -172,6 +178,7 @@ export const CivilizationAtlas: React.FC<Props> = ({
   onFocusHousehold,
   onFocusClan,
   onFocusPoint,
+  onWatchGames,
   onDeliverCarePackage,
 }) => {
   const [tab, setTab] = useState<AtlasTab>(initialTab);
@@ -1391,6 +1398,95 @@ export const CivilizationAtlas: React.FC<Props> = ({
                 </div>
               )}
 
+              {/* Alien Technology & Legendary UFO Landing Sites */}
+              {data.ufo && (
+                <div className="p-3.5 rounded bg-sky-950/20 border border-sky-400/25 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Sparkles className="w-4 h-4 text-sky-300" />
+                      <div>
+                        <h3 className="font-semibold text-white">Alien Technology &amp; Legendary UFO Landings</h3>
+                        <p className="text-[11px] text-slate-400">
+                          Each annual Grand Games champion clan receives one historic UFO visit delivering conserved alien materials for multi-stage scientific study.
+                        </p>
+                      </div>
+                    </div>
+                    <span className="text-[11px] font-mono-num text-sky-300">
+                      {data.ufo.sites.length} Landing Site{data.ufo.sites.length === 1 ? '' : 's'}
+                    </span>
+                  </div>
+
+                  {data.ufo.sites.length === 0 ? (
+                    <div className="p-3 rounded bg-black/25 border border-white/8 text-[11px] text-slate-400">
+                      No UFO landings recorded yet. Complete an annual Grand Civilization Games to crown a champion clan and trigger the first arrival.
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                      {data.ufo.sites.map((site) => (
+                        <div key={site.id} className="p-3 rounded bg-[#0c131c] border border-sky-400/25 space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="font-semibold text-white truncate">
+                                Year {site.year} Site · {site.winnerClanName}
+                              </div>
+                              <div className="text-[11px] text-sky-300 capitalize">
+                                Stage: {site.stage.replace(/_/g, ' ')} · Study: {site.studyStage.replace(/_/g, ' ')} ({Math.round(site.studyProgressPct)}%)
+                              </div>
+                            </div>
+                            <button
+                              onClick={() => {
+                                onFocusPoint(site.location.x, site.location.y + 1, site.location.z);
+                                onClose();
+                              }}
+                              className="px-2 py-1 rounded bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/35 text-sky-200 text-[11px] shrink-0"
+                            >
+                              Locate
+                            </button>
+                          </div>
+                          <div className="h-1.5 bg-white/10 rounded-full overflow-hidden">
+                            <div
+                              className="h-full bg-sky-400"
+                              style={{ width: `${Math.min(100, Math.round(site.studyProgressPct))}%` }}
+                            />
+                          </div>
+                          <div className="flex flex-wrap gap-1 text-[10px]">
+                            {site.unlockedAlienBreakthroughs.length > 0 ? (
+                              site.unlockedAlienBreakthroughs.map((bt) => (
+                                <span
+                                  key={bt}
+                                  className="px-1.5 py-0.5 rounded bg-emerald-500/18 text-emerald-200 border border-emerald-400/30 capitalize"
+                                >
+                                  {bt.replace(/_/g, ' ')}
+                                </span>
+                              ))
+                            ) : (
+                              <span className="text-slate-400">
+                                Cache delivered · Breakthroughs unlock as clan scholars study the site
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {data.ufo.clanBonuses.some((b) => b.unlockedCount > 0) && (
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1 border-t border-white/10">
+                      {data.ufo.clanBonuses
+                        .filter((b) => b.unlockedCount > 0)
+                        .map((b) => (
+                          <div key={b.clanId} className="p-2 rounded bg-white/[0.03] border border-white/8 text-[11px]">
+                            <div className="font-medium text-white truncate">{b.clanName}</div>
+                            <div className="font-mono-num text-emerald-300">
+                              Research +{b.researchBonusPct}% · Energy +{b.energyBonusPct}%
+                            </div>
+                          </div>
+                        ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Authoritative Unified Invention Registry */}
               {data.unifiedInventionRegistry && data.unifiedInventionRegistry.length > 0 && (
                 <div className="p-3.5 rounded bg-white/[0.025] border border-white/8 space-y-2">
@@ -2271,6 +2367,201 @@ export const CivilizationAtlas: React.FC<Props> = ({
             </div>
           )}
 
+          {/* 8b. GRAND CIVILIZATION GAMES & PRESTIGE */}
+          {tab === 'games' && data.games && (
+            <div className="space-y-4">
+              {/* Next Games Banner + Host Rotation + International Stadium */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div className="md:col-span-2 p-4 rounded bg-amber-950/20 border border-amber-400/30 flex flex-wrap items-center justify-between gap-3">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2 text-amber-300 font-semibold text-sm">
+                      <Trophy className="w-4 h-4" />
+                      <span>
+                        {data.games.liveSession
+                          ? `LIVE NOW: Year ${data.games.liveSession.year} Grand Civilization Games`
+                          : `Year ${data.games.nextGames.nextYear} Grand Civilization Games`}
+                      </span>
+                    </div>
+                    <div className="text-xs text-slate-300">
+                      {data.games.liveSession ? (
+                        <>Hosted by {data.games.liveSession.hostClanName} · Spectate live athletes, maze, and scoring.</>
+                      ) : (
+                        <>
+                          Starts in <span className="font-mono-num text-amber-200 font-semibold">{data.games.nextGames.daysRemaining} days</span> · Rotating Host:{' '}
+                          <span className="text-white font-medium">{data.games.nextHostClan?.name ?? 'TBD'}</span> (6-year cycle)
+                        </>
+                      )}
+                    </div>
+                    <div className="text-[11px] text-slate-400">
+                      5 Events (Strength · Speed · Invention · Maze · Survival) · 6–1 pts/event (max 30) · Armed Combat Tiebreaker only on 1st-place tie.
+                    </div>
+                  </div>
+                  {onWatchGames && (
+                    <button
+                      onClick={() => {
+                        onWatchGames();
+                        onClose();
+                      }}
+                      className="px-3.5 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-[#0e1319] text-xs font-bold flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
+                    >
+                      <Trophy className="w-3.5 h-3.5" />
+                      {data.games.liveSession ? 'Spectate Live Games' : 'Host & Watch Games Now'}
+                    </button>
+                  )}
+                </div>
+
+                <div className="p-4 rounded bg-white/[0.03] border border-white/10 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-white">International Stadium</span>
+                    <span className="font-mono-num text-xs text-emerald-300">
+                      {data.games.internationalStadiumBuilt
+                        ? 'BUILT'
+                        : `${Math.round(data.games.internationalStadiumProgress * 100)}%`}
+                    </span>
+                  </div>
+                  <div className="h-2 bg-white/10 rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-emerald-400"
+                      style={{
+                        width: `${data.games.internationalStadiumBuilt ? 100 : Math.round(data.games.internationalStadiumProgress * 100)}%`,
+                      }}
+                    />
+                  </div>
+                  <p className="text-[11px] text-slate-400">
+                    {data.games.internationalStadiumBuilt
+                      ? 'Permanent world stadium completed by advanced civilization construction.'
+                      : 'Emerges organically after multiple annual Games as clans build training grounds and mastery.'}
+                  </p>
+                </div>
+              </div>
+
+              {/* 6-Clan Prestige & Championship Leaderboard */}
+              <div className="space-y-2">
+                <h3 className="font-semibold text-white">Clan Championship &amp; Prestige Standings</h3>
+                <div className="overflow-x-auto border border-white/10 rounded">
+                  <table className="w-full text-left border-collapse">
+                    <thead className="bg-white/[0.04] text-slate-400">
+                      <tr>
+                        <th className="py-2 px-3 font-medium">Rank</th>
+                        <th className="py-2 px-3 font-medium">Clan</th>
+                        <th className="py-2 px-3 font-medium">Titles</th>
+                        <th className="py-2 px-3 font-medium">Streak</th>
+                        <th className="py-2 px-3 font-medium">Training</th>
+                        <th className="py-2 px-3 font-medium">Prestige</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/8 font-mono-num">
+                      {data.games.leaderboard.map((row, idx) => (
+                        <tr key={row.clanId} className="hover:bg-white/[0.03]">
+                          <td className="py-2 px-3 text-slate-400">#{idx + 1}</td>
+                          <td className="py-2 px-3 font-sans font-medium text-white">
+                            <span
+                              className="inline-block w-2.5 h-2.5 rounded-xs mr-2"
+                              style={{ backgroundColor: row.primaryHex }}
+                            />
+                            {row.clanName}
+                          </td>
+                          <td className="py-2 px-3 text-amber-300 font-semibold">{row.championships}</td>
+                          <td className="py-2 px-3 text-slate-200">{row.streak}</td>
+                          <td className="py-2 px-3 text-sky-300">{row.trainingLevel}%</td>
+                          <td className="py-2 px-3 text-emerald-300">{row.prestige}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {/* Past Annual Editions & Athlete Career Hall */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <div className="p-3.5 rounded bg-white/[0.025] border border-white/8 space-y-2">
+                  <h3 className="font-semibold text-white">Annual Editions History ({data.games.pastEditions.length})</h3>
+                  {data.games.pastEditions.length === 0 ? (
+                    <p className="text-slate-400 text-[11px]">
+                      No annual editions completed yet. The first Grand Civilization Games begin on Day 165 of Year 1 (or launch them now above).
+                    </p>
+                  ) : (
+                    <div className="divide-y divide-white/8 max-h-64 overflow-y-auto">
+                      {[...data.games.pastEditions].reverse().map((ed) => {
+                        const fallenNames = ed.tiebreaker
+                          ? ed.tiebreaker.combatants
+                              .filter((c) => !c.survived)
+                              .map((c) => c.agentName)
+                          : [];
+                        return (
+                          <div key={`ed_${ed.year}`} className="py-2 space-y-0.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-semibold text-white">
+                                Year {ed.year} · Champion: <span className="text-amber-300">{ed.championClanName}</span>
+                              </span>
+                              <span className="font-mono-num text-emerald-300 text-[11px]">
+                                {ed.championPoints} / 30 pts
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-slate-400">
+                              Host: {ed.hostClanName} · Champion Athlete: {ed.championAthleteName}
+                            </div>
+                            {ed.tiebreaker && (
+                              <div className="text-[11px] text-rose-300 flex items-center gap-1.5">
+                                <Swords className="w-3 h-3 shrink-0" />
+                                <span>
+                                  1st-Place Tiebreaker: {ed.tiebreaker.winnerAgentName} defeated{' '}
+                                  {fallenNames.join(', ')} (permanent death recorded)
+                                </span>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                <div className="p-3.5 rounded bg-white/[0.025] border border-white/8 space-y-2">
+                  <h3 className="font-semibold text-white">
+                    Athlete Career Records ({data.games.athleteCareers.length})
+                  </h3>
+                  {data.games.athleteCareers.length === 0 ? (
+                    <p className="text-slate-400 text-[11px]">
+                      Athlete records populate automatically as real clan inhabitants compete in annual Games.
+                    </p>
+                  ) : (
+                    <div className="divide-y divide-white/8 max-h-64 overflow-y-auto">
+                      {data.games.athleteCareers.slice(0, 14).map((car) => (
+                        <div key={car.agentId} className="py-1.5 flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                onClick={() => {
+                                  onFocusInhabitant(car.agentId);
+                                  onClose();
+                                }}
+                                className="font-medium text-white hover:text-emerald-300 truncate cursor-pointer"
+                              >
+                                {car.agentName}
+                              </button>
+                              {car.legendary && (
+                                <span className="px-1.5 py-0.5 rounded bg-amber-500/25 text-amber-200 border border-amber-400/40 text-[9px] font-bold uppercase">
+                                  Legendary
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[10px] text-slate-400 font-mono-num">
+                              {car.appearances} Games · {car.championships} Titles · {car.eventWins} Event Wins
+                            </div>
+                          </div>
+                          <div className="font-mono-num text-emerald-300 font-semibold shrink-0">
+                            {car.totalPoints} pts
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* 9. PERSISTENT WORLD HISTORY */}
           {tab === 'history' && (
             <div className="space-y-3">
@@ -2315,7 +2606,7 @@ export const CivilizationAtlas: React.FC<Props> = ({
                   className="px-2.5 py-1.5 rounded bg-[#161c24] border border-white/12 text-xs text-slate-200"
                 >
                   <option value="all">All Categories</option>
-                  {(['cosmic', 'wish', 'craft', 'birth', 'death', 'family', 'clan', 'housing', 'economy', 'invention', 'fire', 'fauna', 'agriculture', 'ecology', 'intervention', 'discovery'] as HistoryCategory[]).map((cat) => (
+                  {(['cosmic', 'games', 'ufo', 'wish', 'craft', 'birth', 'death', 'family', 'clan', 'housing', 'economy', 'invention', 'fire', 'fauna', 'agriculture', 'ecology', 'intervention', 'discovery'] as HistoryCategory[]).map((cat) => (
                     <option key={cat} value={cat}>{cat}</option>
                   ))}
                 </select>

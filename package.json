@@ -17,7 +17,8 @@
     "test:unified": "tsx scripts/verify-unified-expansion.ts",
     "test:expansion": "tsx scripts/verify-next-major-expansion.ts",
     "test:advancement": "tsx scripts/verify-master-advancement.ts",
-    "test:evolution": "tsx scripts/verify-civilization-evolution.ts"
+    "test:evolution": "tsx scripts/verify-civilization-evolution.ts",
+    "test:milestone": "tsx scripts/verify-master-milestone.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

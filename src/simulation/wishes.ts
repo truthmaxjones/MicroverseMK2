@@ -1,18 +1,17 @@
 /**
- * Six-Clan Weekly Wish Council & Causal Intervention System (Phase A & B).
+ * Six-Clan Leader Wish Council & Causal Intervention System (Master Milestone v13).
  *
- * Every completed simulated week (7 simulated days = 168 hours = 5 real minutes at 1x),
- * each of the 6 founding clans submits exactly 3 grounded wishes (18 wishes per week)
- * derived directly from that clan's live survival, housing, fuel/fire, agriculture,
- * livestock, aquatic/fishing, tools/crafting, knowledge, environment, and cultural conditions.
+ * Each of the 6 founding clans has one recognized leader who submits the clan's
+ * representative wish each wish cycle.
  *
- * Design Guarantees:
- * - Tied strictly to authoritative simulated week numbers (never duplicates on save/load or catch-up).
- * - Never auto-accepts or auto-declines; player explicitly chooses Accept, Decline, Ignore,
- *   Accept All Pending, or Decline All Pending (with confirmation for extraordinary wishes).
- * - Full status taxonomy: pending | accepted | declined | ignored | executing | completed | partially_completed | failed.
- * - Causal Intervention Queue & Ledger: every accepted wish enqueues a tracked intervention with
- *   stable ID, source ledger, real physical effects, conservation, and idempotent execution.
+ * Wish Cycle Frequency by Speed:
+ * - 1x: 10 real minutes | 2x: 8 min | 3x: 6 min | 4x: 4 min | 5x: 2 min
+ *
+ * Selectable Wish Management Modes:
+ * - 'manual': Every clan wish waits for the player's explicit decision.
+ * - 'auto_accept': Automatically grants valid wishes through the transactional pipeline.
+ * - 'auto_safeguards': Automatically grants safe, reasonable wishes while holding
+ *   extraordinary or reserve-straining requests for player approval.
  */
 
 import { MaterialId, MATERIALS, getMaterial } from './materials';
@@ -54,6 +53,33 @@ export type WishUrgency = 'low' | 'normal' | 'high' | 'urgent';
 
 export type WishConfidenceLevel = 'established' | 'exploratory' | 'speculative';
 export type WishAmbitionKind = 'urgent' | 'routine' | 'exploratory' | 'long_term';
+export type WishManagementMode = 'manual' | 'auto_accept' | 'auto_safeguards';
+
+/** Speed-tier wish cycle interval in real seconds (1x=10m, 2x=8m, 3x=6m, 4x=4m, 5x=2m). */
+export const WISH_INTERVAL_REAL_SECONDS: Record<1 | 2 | 3 | 4 | 5, number> = {
+  1: 600,
+  2: 480,
+  3: 360,
+  4: 240,
+  5: 120,
+};
+
+export function getWishIntervalRealSeconds(speed: number): number {
+  const clamped = Math.max(1, Math.min(5, Math.round(speed || 1))) as 1 | 2 | 3 | 4 | 5;
+  return WISH_INTERVAL_REAL_SECONDS[clamped];
+}
+
+export interface WishAutoGrantNotice {
+  id: string;
+  wishId: string;
+  day: number;
+  clanId: string;
+  clanName: string;
+  leaderName: string;
+  title: string;
+  summary: string;
+  mode: WishManagementMode;
+}
 
 export type WishCategory =
   | 'survival'
@@ -181,6 +207,10 @@ export interface ClanWish {
   transactionId?: string | null;
   /** Diagnostic note if validation or execution failed */
   failureDiagnostics?: string | null;
+  /** True when granted automatically under auto_accept or auto_safeguards */
+  autoApproved?: boolean;
+  /** Non-null when held for manual review under auto_safeguards */
+  safeguardHoldReason?: string | null;
 }
 
 export type WishHistoryStatus = 'pending' | 'accepted' | 'declined' | 'fulfilled' | 'failed';
@@ -201,6 +231,7 @@ export interface WishHistoryEntry {
   status: WishHistoryStatus;
   resultingProjectId: string | null;
   diagnostics: string | null;
+  autoApproved?: boolean;
 }
 
 export interface BulkWishResponseResult {
@@ -253,6 +284,8 @@ export interface SerializedWishCouncilState {
   totalDeclined: number;
   totalIgnored: number;
   nextInterventionSeq?: number;
+  mode?: WishManagementMode;
+  autoGrantNotifications?: WishAutoGrantNotice[];
 }
 
 export interface WishGenerationContext {
@@ -341,6 +374,8 @@ export class WishCouncilSystem {
   public totalAccepted = 0;
   public totalDeclined = 0;
   public totalIgnored = 0;
+  public mode: WishManagementMode = 'manual';
+  public autoGrantNotifications: WishAutoGrantNotice[] = [];
   private nextInterventionSeq = 1;
 
   public getAllEntriesForCouncil(council: WeeklyWishCouncil): ClanWish[] {
@@ -2389,6 +2424,155 @@ export class WishCouncilSystem {
     };
   }
 
+  /**
+   * Evaluates whether a pending wish is safe for automatic approval under 'auto_safeguards'.
+   * Protects extraordinary requests, high-quantity/treasury grants, and critical reserve pressure.
+   */
+  public setMode(mode: WishManagementMode): void {
+    this.mode = mode;
+    this.revision++;
+  }
+
+  public get autoGrantNotices(): WishAutoGrantNotice[] {
+    return this.autoGrantNotifications;
+  }
+
+  public evaluateWishSafeguards(
+    wish: ClanWish,
+    reserveContext?: {
+      clanFoodCount?: number;
+      clanWoodCount?: number;
+      clanStoneCount?: number;
+      clanLivingCount?: number;
+    }
+  ): { safe: boolean; reason: string } {
+    if (wish.extraordinary || wish.category === 'extraordinary') {
+      return { safe: false, reason: 'Held by safeguards: extraordinary intervention requires player approval.' };
+    }
+    const items = wish.interventionPayload?.items ?? wish.grantedItems ?? [];
+    const totalQty = items.reduce((s, it) => s + (Number.isFinite(it.quantity) ? it.quantity : 0), 0);
+    if (totalQty > 40) {
+      return { safe: false, reason: `Held by safeguards: large material grant (${totalQty} units > 40 cap).` };
+    }
+    const treasuryGrant = wish.interventionPayload?.treasuryAmount ?? 0;
+    if (treasuryGrant > 50) {
+      return { safe: false, reason: `Held by safeguards: high treasury injection (${treasuryGrant} > 50 cap).` };
+    }
+    // Protect critical food/building/emergency reserves when a non-survival wish would divert clan focus during famine
+    const living = Math.max(1, reserveContext?.clanLivingCount ?? 4);
+    const food = reserveContext?.clanFoodCount ?? 20;
+    const isCriticalFamine = food < living * 1.25;
+    if (isCriticalFamine && wish.category !== 'survival' && wish.category !== 'agriculture' && wish.category !== 'livestock') {
+      return {
+        safe: false,
+        reason: `Held by safeguards: ${wish.clanName} food reserves are critical (${food} edible); non-survival wish held to protect emergency supplies.`,
+      };
+    }
+    const wood = reserveContext?.clanWoodCount ?? 20;
+    if (wood < 4 && (wish.category === 'culture' || wish.category === 'exploration')) {
+      return {
+        safe: false,
+        reason: `Held by safeguards: essential building timber reserves low (${wood}); held for player review.`,
+      };
+    }
+    return { safe: true, reason: 'Safe routine clan request within safeguard thresholds.' };
+  }
+
+  /**
+   * Applies the active wish-management policy ('manual' | 'auto_accept' | 'auto_safeguards')
+   * to pending wishes (optionally scoped to a single cycle). Never duplicates rewards.
+   */
+  public applyAutomaticWishPolicy(params: {
+    cycle?: number;
+    dayCount: number;
+    tick: number;
+    deliverCarePackage: InterventionExecutionHandlers['deliverCarePackage'];
+    handlers?: Partial<InterventionExecutionHandlers>;
+    history: HistoryLog;
+    getClanReserves?: (clanId: string) => {
+      clanFoodCount: number;
+      clanWoodCount: number;
+      clanStoneCount: number;
+      clanLivingCount: number;
+    };
+  }): {
+    autoAccepted: number;
+    heldForReview: number;
+    failed: number;
+    notices: WishAutoGrantNotice[];
+  } {
+    if (this.mode === 'manual') {
+      return { autoAccepted: 0, heldForReview: 0, failed: 0, notices: [] };
+    }
+    const pending = this.getPendingWishes(false).filter(
+      (w) => params.cycle === undefined || w.week === params.cycle
+    );
+    let autoAccepted = 0;
+    let heldForReview = 0;
+    let failed = 0;
+    const notices: WishAutoGrantNotice[] = [];
+
+    for (const wish of pending) {
+      if (wish.status !== 'pending') continue;
+      if (this.mode === 'auto_safeguards') {
+        const reserves = params.getClanReserves?.(wish.clanId);
+        const check = this.evaluateWishSafeguards(wish, reserves);
+        if (!check.safe) {
+          wish.safeguardHoldReason = check.reason;
+          heldForReview++;
+          continue;
+        }
+      }
+      wish.safeguardHoldReason = null;
+      const res = this.respondToWish({
+        wishId: wish.id,
+        decision: 'accepted',
+        dayCount: params.dayCount,
+        tick: params.tick,
+        deliverCarePackage: params.deliverCarePackage,
+        handlers: params.handlers,
+        history: params.history,
+        skipEconomyStep: true,
+      });
+      if (res.ok && res.wish) {
+        res.wish.autoApproved = true;
+        const histIdx = this.wishHistory.findIndex((h) => h.wishId === res.wish!.id);
+        if (histIdx >= 0) {
+          this.wishHistory[histIdx].autoApproved = true;
+        }
+        autoAccepted++;
+        const notice: WishAutoGrantNotice = {
+          id: `autowish_${res.wish.id}`,
+          wishId: res.wish.id,
+          day: params.dayCount,
+          clanId: res.wish.clanId,
+          clanName: res.wish.clanName,
+          leaderName: res.wish.leaderName ?? res.wish.originatorName ?? `${res.wish.clanName} Leader`,
+          title: res.wish.title,
+          summary: res.message,
+          mode: this.mode,
+        };
+        notices.push(notice);
+        this.autoGrantNotifications.unshift(notice);
+        if (this.autoGrantNotifications.length > 40) {
+          this.autoGrantNotifications.length = 40;
+        }
+      } else {
+        failed++;
+      }
+    }
+
+    if (autoAccepted > 0 && params.handlers?.flushEconomyAfterBatch) {
+      try {
+        params.handlers.flushEconomyAfterBatch();
+      } catch {
+        // Non-fatal economy refresh guard
+      }
+    }
+    this.revision++;
+    return { autoAccepted, heldForReview, failed, notices };
+  }
+
   public exportState(): SerializedWishCouncilState {
     return {
       lastGeneratedWeek: this.lastGeneratedWeek,
@@ -2402,6 +2586,8 @@ export class WishCouncilSystem {
       totalDeclined: this.totalDeclined,
       totalIgnored: this.totalIgnored,
       nextInterventionSeq: this.nextInterventionSeq,
+      mode: this.mode,
+      autoGrantNotifications: JSON.parse(JSON.stringify(this.autoGrantNotifications)),
     };
   }
 
@@ -2418,13 +2604,14 @@ export class WishCouncilSystem {
       this.totalAccepted = 0;
       this.totalDeclined = 0;
       this.totalIgnored = 0;
+      this.mode = 'manual';
+      this.autoGrantNotifications = [];
       this.nextInterventionSeq = 1;
       this.revision++;
       return;
     }
     this.lastGeneratedWeek = Number(data.lastGeneratedWeek ?? 0);
     this.councils = JSON.parse(JSON.stringify(data.councils ?? []));
-    // Hydrate newly added fields on pre-v12 saved wishes safely
     for (const c of this.councils) {
       if (!Array.isArray(c.wishes)) c.wishes = [];
       for (const w of c.wishes) {
@@ -2449,6 +2636,13 @@ export class WishCouncilSystem {
     this.totalAccepted = Number(data.totalAccepted ?? 0);
     this.totalDeclined = Number(data.totalDeclined ?? 0);
     this.totalIgnored = Number(data.totalIgnored ?? 0);
+    this.mode =
+      data.mode === 'auto_accept' || data.mode === 'auto_safeguards' || data.mode === 'manual'
+        ? data.mode
+        : 'manual';
+    this.autoGrantNotifications = Array.isArray(data.autoGrantNotifications)
+      ? JSON.parse(JSON.stringify(data.autoGrantNotifications))
+      : [];
     this.nextInterventionSeq = Number(data.nextInterventionSeq ?? this.interventions.length + 1);
     this.revision++;
   }

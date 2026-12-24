@@ -57,7 +57,9 @@ export type FunctionalBuildingKind =
   | 'port_dock'
   | 'mining_facility'
   | 'laboratory'
-  | 'advanced_manufacturing';
+  | 'advanced_manufacturing'
+  | 'training_ground'
+  | 'international_stadium';
 
 export type ConstructionEra =
   | 'primitive'
@@ -331,6 +333,22 @@ export const FUNCTIONAL_BUILDING_CATALOG: Record<FunctionalBuildingKind, Functio
     requiredKnowledgeIds: ['electrical_science', 'steam_engineering'], laborHoursRequired: 56,
     effects: { housingBeds: 0, storageCapacityKg: 2600, foodYieldBonusPct: 4, craftingSpeedBonusPct: 70, researchSpeedBonusPct: 24, knowledgePreservationBonus: 20, medicalRecoveryBonusPct: 6, energyOutputKw: 0, tradeThroughputBonusPct: 30, waterSanitationBonus: 6 },
     solvesProblems: ['production_bottleneck', 'storage_pressure'], personalityAffinity: ['science', 'construction'],
+  },
+  training_ground: {
+    kind: 'training_ground', name: 'Athletic Training Ground', era: 'developing_settlement', stories: 1, hasBasement: false,
+    footprintM: { w: 10, d: 8, h: 3.2 },
+    requiredMaterials: [{ materialId: MaterialId.WOOD, quantity: 10 }, { materialId: MaterialId.RAW_STONE, quantity: 8 }],
+    requiredKnowledgeIds: [], laborHoursRequired: 16,
+    effects: { housingBeds: 0, storageCapacityKg: 120, foodYieldBonusPct: 0, craftingSpeedBonusPct: 6, researchSpeedBonusPct: 4, knowledgePreservationBonus: 4, medicalRecoveryBonusPct: 10, energyOutputKw: 0, tradeThroughputBonusPct: 4, waterSanitationBonus: 0 },
+    solvesProblems: ['health_sanitation', 'knowledge_curiosity'], personalityAffinity: ['defense', 'culture', 'exploration'],
+  },
+  international_stadium: {
+    kind: 'international_stadium', name: 'Grand International Stadium', era: 'advanced_city', stories: 3, hasBasement: true,
+    footprintM: { w: 22, d: 18, h: 10.5 },
+    requiredMaterials: [{ materialId: MaterialId.STONE_BRICK, quantity: 24 }, { materialId: MaterialId.TIMBER_PLANK, quantity: 18 }, { materialId: MaterialId.IRON_INGOT, quantity: 8 }],
+    requiredKnowledgeIds: ['record_keeping'], laborHoursRequired: 48,
+    effects: { housingBeds: 0, storageCapacityKg: 800, foodYieldBonusPct: 0, craftingSpeedBonusPct: 8, researchSpeedBonusPct: 10, knowledgePreservationBonus: 18, medicalRecoveryBonusPct: 8, energyOutputKw: 0, tradeThroughputBonusPct: 28, waterSanitationBonus: 6 },
+    solvesProblems: ['trade_opportunity', 'knowledge_curiosity'], personalityAffinity: ['diplomacy', 'culture'],
   },
 };
 

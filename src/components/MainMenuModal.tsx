@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { X, RefreshCw, Trash2 } from 'lucide-react';
 import type { SaveSlotSummary, SimulationSettings } from '../simulation/persistence';
 import { formatTimeOfDay } from '../simulation/engine';
+import { OFFLINE_CATCHUP_DURATION_OPTIONS } from '../simulation/offlineProgression';
+import type { WishManagementMode } from '../simulation/wishes';
 
 interface Props {
   isOpen: boolean;
@@ -391,7 +393,7 @@ export const MainMenuModal: React.FC<Props> = ({
               <div className="flex items-center justify-between gap-4 pt-3 border-t border-white/10">
                 <div>
                   <div className="font-medium text-white">Sky Lighting Presentation</div>
-                  <div className="text-xs text-slate-400">Decoupled visual sky rhythm (canonical 10 yr/hr simulation clock stays exact).</div>
+                  <div className="text-xs text-slate-400">Decoupled visual sky rhythm (canonical 1–12 yr/hr simulation clock stays exact).</div>
                 </div>
                 <div className="flex items-center gap-1 bg-black/40 p-1 rounded-md border border-white/10">
                   {[
@@ -411,6 +413,85 @@ export const MainMenuModal: React.FC<Props> = ({
                     </button>
                   ))}
                 </div>
+              </div>
+
+              {/* Wish Management Mode */}
+              <div className="pt-3 border-t border-white/10 space-y-2">
+                <div>
+                  <div className="font-medium text-white">Wish Management Mode</div>
+                  <div className="text-xs text-slate-400">Choose whether clan wishes require manual review or auto-accept with safeguards.</div>
+                </div>
+                <div className="grid grid-cols-3 gap-1 bg-black/40 p-1 rounded-md border border-white/10">
+                  {(
+                    [
+                      { label: 'Manual', val: 'manual' as WishManagementMode },
+                      { label: 'Auto Accept', val: 'auto_accept' as WishManagementMode },
+                      { label: 'Auto + Safe', val: 'auto_safeguards' as WishManagementMode },
+                    ]
+                  ).map((opt) => (
+                    <button
+                      key={opt.val}
+                      onClick={() => onUpdateSettings({ ...settings, wishMode: opt.val })}
+                      className={`px-2 py-1.5 text-xs rounded transition-colors whitespace-nowrap ${
+                        (settings.wishMode ?? 'manual') === opt.val
+                          ? 'bg-emerald-600 text-white font-medium'
+                          : 'text-slate-300 hover:bg-white/10'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Optional Offline Progression */}
+              <div className="pt-3 border-t border-white/10 space-y-2.5">
+                <div className="flex items-center justify-between gap-4">
+                  <div>
+                    <div className="font-medium text-white">Offline World Progression</div>
+                    <div className="text-xs text-slate-400">
+                      Optional. When enabled, saved worlds catch up cleanly for elapsed real time on return. Default OFF.
+                    </div>
+                  </div>
+                  <button
+                    onClick={() =>
+                      onUpdateSettings({
+                        ...settings,
+                        offlineProgressionEnabled: !settings.offlineProgressionEnabled,
+                      })
+                    }
+                    className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                      settings.offlineProgressionEnabled
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-white/10 text-slate-300'
+                    }`}
+                  >
+                    {settings.offlineProgressionEnabled ? 'ON' : 'OFF'}
+                  </button>
+                </div>
+
+                {settings.offlineProgressionEnabled && (
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="text-xs text-slate-300">Maximum Catch-Up Cap</div>
+                    <select
+                      value={settings.offlineMaxCatchUpHours ?? 24}
+                      onChange={(e) =>
+                        onUpdateSettings({
+                          ...settings,
+                          offlineMaxCatchUpHours: Number(e.target.value),
+                        })
+                      }
+                      aria-label="Maximum offline catch-up duration"
+                      className="px-2.5 py-1.5 rounded-md bg-black/50 border border-white/14 text-xs text-white font-mono-num"
+                    >
+                      {OFFLINE_CATCHUP_DURATION_OPTIONS.map((opt) => (
+                        <option key={opt.hours} value={opt.hours}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
               </div>
             </div>
           )}

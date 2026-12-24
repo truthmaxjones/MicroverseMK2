@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState, useCallback } from 'react';
 import {
   Activity,
   ArrowLeft,
+  Bell,
   BookOpen,
   Bookmark,
   ChevronDown,
@@ -23,12 +24,14 @@ import {
   Play,
   Save,
   ScrollText,
+  Trophy,
   X,
 } from 'lucide-react';
 import {
   SimulationEngine,
   SimSpeed,
   SIM_SPEED_OPTIONS,
+  SPEED_YEARS_PER_REAL_HOUR,
   DiagnosticsSnapshot,
   CarePackageResult,
   formatTimeOfDay,
@@ -37,6 +40,8 @@ import {
 import { MaterialId } from './simulation/materials';
 import { CURRENCY_SYMBOL } from './simulation/economy';
 import type { HistoryEvent } from './simulation/history';
+import { getWishIntervalRealSeconds, WishManagementMode } from './simulation/wishes';
+import type { OfflineCatchUpReport } from './simulation/offlineProgression';
 import {
   SimulationSettings,
   SaveSlotSummary,
@@ -69,6 +74,9 @@ import { MobileTouchControls } from './components/MobileTouchControls';
 import { StrategicOverviewOverlay } from './components/StrategicOverviewOverlay';
 import { ViewpointsPopover } from './components/ViewpointsPopover';
 import { WishCouncilModal } from './components/WishCouncilModal';
+import { GamesSpectatorOverlay } from './components/GamesSpectatorOverlay';
+import { EventsCenterModal } from './components/EventsCenterModal';
+import { OfflineCatchUpModal } from './components/OfflineCatchUpModal';
 import {
   enterFullscreenLandscape,
   exitAppFullscreen,
@@ -154,6 +162,8 @@ export default function App() {
   const [atlasOpen, setAtlasOpen] = useState(false);
   const [atlasTab, setAtlasTab] = useState<AtlasTab>('population');
   const [wishCouncilOpen, setWishCouncilOpen] = useState(false);
+  const [eventsCenterOpen, setEventsCenterOpen] = useState(false);
+  const [offlineReport, setOfflineReport] = useState<OfflineCatchUpReport | null>(null);
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [newsFeedOpen, setNewsFeedOpen] = useState(false);
   const [autoFocusLandmarks, setAutoFocusLandmarks] = useState(false);
@@ -212,12 +222,21 @@ export default function App() {
         if (cancelled) return;
 
         let engine: SimulationEngine;
+        let startupOfflineReport: OfflineCatchUpReport | null = null;
         if (existingAutosave) {
           engine = new SimulationEngine(existingAutosave.worldSeed || 'GENESIS-7042', initialSettings, {
             skipInitialWorld: true,
           });
           try {
             engine.importSaveData(existingAutosave);
+            if (engine.settings.offlineProgressionEnabled) {
+              const savedMs =
+                existingAutosave.lastSimulationTimestampMs ?? Date.parse(existingAutosave.savedAtIso);
+              if (Number.isFinite(savedMs)) {
+                const elapsedRealSec = Math.max(0, (Date.now() - savedMs) / 1000);
+                startupOfflineReport = engine.applyOfflineProgression(elapsedRealSec);
+              }
+            }
           } catch (restoreErr) {
             console.warn('[MICROVERSE MK2] Autosave restore failed; starting fresh world:', restoreErr);
             engine = new SimulationEngine('GENESIS-7042', initialSettings);
@@ -234,6 +253,9 @@ export default function App() {
         setSettings(engine.settings);
         setSimSpeed(engine.simSpeed);
         setPaused(engine.paused);
+        if (startupOfflineReport) {
+          setOfflineReport(startupOfflineReport);
+        }
 
         const sceneMgr = new MicroverseSceneManager(host, engine, {
           onSelectInhabitant: (id) => {
@@ -297,6 +319,8 @@ export default function App() {
                 lastSeenHistoryIdRef.current = events[events.length - 1].id;
                 const noteworthy = fresh.filter(
                   (ev) =>
+                    ev.category === 'games' ||
+                    ev.category === 'ufo' ||
                     ev.category === 'birth' ||
                     ev.category === 'death' ||
                     ev.category === 'wish' ||
@@ -448,6 +472,10 @@ export default function App() {
           sceneRef.current.setFreeFlyLookActive(false);
         } else if (showViewpoints) {
           setShowViewpoints(false);
+        } else if (offlineReport) {
+          setOfflineReport(null);
+        } else if (eventsCenterOpen) {
+          setEventsCenterOpen(false);
         } else if (wishCouncilOpen) {
           setWishCouncilOpen(false);
         } else if (atlasOpen) {
@@ -479,6 +507,8 @@ export default function App() {
     cameraMode,
     freeFlyLookActive,
     showViewpoints,
+    offlineReport,
+    eventsCenterOpen,
     wishCouncilOpen,
     atlasOpen,
     menuOpen,
@@ -691,6 +721,14 @@ export default function App() {
         return;
       }
       engineRef.current.importSaveData(loaded);
+      let loadedOfflineReport: OfflineCatchUpReport | null = null;
+      if (engineRef.current.settings.offlineProgressionEnabled) {
+        const savedMs = loaded.lastSimulationTimestampMs ?? Date.parse(loaded.savedAtIso);
+        if (Number.isFinite(savedMs)) {
+          const elapsedRealSec = Math.max(0, (Date.now() - savedMs) / 1000);
+          loadedOfflineReport = engineRef.current.applyOfflineProgression(elapsedRealSec);
+        }
+      }
       seedHistoryCursor(engineRef.current.history.events);
       setViewpoints(loadSavedViewpoints(engineRef.current.world.seed));
       sceneRef.current.rebuildAllVisuals();
@@ -705,8 +743,11 @@ export default function App() {
       setMenuOpen(false);
       setAtlasOpen(false);
       setMenuNotice(null);
+      if (loadedOfflineReport) {
+        setOfflineReport(loadedOfflineReport);
+      }
       setHudTick((n) => n + 1);
-      showToast(`Loaded "${loaded.label}" (Yr ${engineRef.current.getYear()} · Day ${loaded.dayCount})`);
+      showToast(`Loaded "${loaded.label}" (Yr ${engineRef.current.getYear()} · Day ${engineRef.current.dayCount})`);
     } catch (err) {
       setMenuNotice(`Failed to load save: ${err instanceof Error ? err.message : 'corrupted data'}`);
     }
@@ -734,6 +775,7 @@ export default function App() {
     setSelectedBlock(null);
     setMenuOpen(false);
     setAtlasOpen(false);
+    setOfflineReport(null);
     setMenuNotice(null);
     setHudTick((n) => n + 1);
     showToast(`Generated new world · Seed ${seed}`);
@@ -753,11 +795,38 @@ export default function App() {
       if (next.simulationQuality) {
         engineRef.current.setSimulationQuality(next.simulationQuality);
       }
+      if (next.wishMode) {
+        engineRef.current.setWishMode(next.wishMode);
+      }
     }
     if (next.qualityPreset) {
       sceneRef.current?.setQualityPreset(next.qualityPreset);
     }
     sceneRef.current?.applySettings();
+    setHudTick((n) => n + 1);
+  };
+
+  const handleChangeWishMode = (mode: WishManagementMode) => {
+    const next: SimulationSettings = { ...settings, wishMode: mode };
+    setSettings(next);
+    persistSettings(next);
+    engineRef.current?.setWishMode(mode);
+    setHudTick((n) => n + 1);
+    showToast(
+      mode === 'manual'
+        ? 'Wish Policy: Manual Approval'
+        : mode === 'auto_accept'
+        ? 'Wish Policy: Auto Accept'
+        : 'Wish Policy: Auto Accept with Safeguards'
+    );
+  };
+
+  const handleWatchGames = () => {
+    const eng = engineRef.current;
+    if (!eng) return;
+    eng.triggerLiveGamesNow(true);
+    sceneRef.current?.focusOnGamesArena();
+    setHudTick((n) => n + 1);
   };
 
   const handleQualityPresetChange = (preset: QualityPresetId) => {
@@ -870,60 +939,57 @@ export default function App() {
         </div>
       )}
 
-      {/* Top Minimal HUD Bar */}
-      {uiReady && eng && diag && (
-        <header className="pointer-events-none fixed top-0 inset-x-0 z-20 p-3 safe-top safe-x flex flex-wrap items-center justify-between gap-2">
-          {/* World & Civilization Summary (Zero-Pill clean unboxed metadata) */}
-          <div className="pointer-events-auto flex items-center gap-3 px-3.5 py-2 rounded-lg bg-[#11161be6] border border-white/12 text-xs">
-            <span className="font-semibold tracking-tight text-white whitespace-nowrap">
+      {/* Top Strategy-Game HUD Bar */}
+      {uiReady && eng && diag && (() => {
+        const countdowns = eng.getUpcomingEventCountdowns();
+        const pendingWishes = eng.wishes.getPendingCount();
+        const liveGames = eng.games.liveSession;
+        const activeSpeedYph = SPEED_YEARS_PER_REAL_HOUR[paused ? 0 : simSpeed];
+        const nextWishMin = Math.ceil(countdowns.nextWishRealSec / 60);
+        return (
+        <header className="pointer-events-none fixed top-0 inset-x-0 z-20 p-2.5 sm:p-3 safe-top safe-x flex flex-wrap items-center justify-between gap-2">
+          {/* Left: Clean World Date, Key Metrics & Upcoming Event Countdowns */}
+          <div className="pointer-events-auto flex items-center gap-3 px-3.5 py-2 rounded-lg bg-[#0f151cf2] border border-white/14 text-xs shadow-lg">
+            <span className="font-bold tracking-tight text-white whitespace-nowrap">
               MICROVERSE MK2
             </span>
             <span className="text-white/20" aria-hidden="true">|</span>
-            <div className="flex items-center gap-2 text-slate-300 font-mono-num whitespace-nowrap">
-              <span>Yr {eng.getYear()}</span>
+            <div className="flex items-center gap-1.5 text-slate-200 font-mono-num whitespace-nowrap">
+              <span className="font-semibold text-white">Yr {eng.getYear()}</span>
               <span aria-hidden="true" className="text-slate-500">·</span>
               <span title={`Month ${eng.getMonth()} of 12 (${eng.getMonthName()})`}>
-                M{eng.getMonth()} {eng.getMonthName().slice(0, 4)}
+                {eng.getMonthName().slice(0, 3)} {eng.getDayOfMonth()}
               </span>
-              <span aria-hidden="true" className="text-slate-500">·</span>
-              <span>D{eng.getDayOfMonth()}</span>
               <span aria-hidden="true" className="hidden sm:inline text-slate-500">·</span>
-              <span className="hidden sm:inline font-sans text-emerald-300/90">{eng.getSeason()}</span>
-              <span aria-hidden="true" className="hidden xl:inline text-slate-500">·</span>
-              <span className="hidden xl:inline">{formatTimeOfDay(eng.timeOfDay)}</span>
-              <span aria-hidden="true" className="hidden xl:inline text-slate-500">·</span>
-              <span className="hidden xl:inline font-sans text-slate-300">
-                {getDayPhaseLabel(eng.timeOfDay)}
+              <span className="hidden sm:inline font-sans text-emerald-300">{eng.getSeason()}</span>
+              <span aria-hidden="true" className="hidden 2xl:inline text-slate-500">·</span>
+              <span className="hidden 2xl:inline text-slate-400">
+                {formatTimeOfDay(eng.timeOfDay)} {getDayPhaseLabel(eng.timeOfDay)}
               </span>
             </div>
             <span className="hidden md:inline text-white/20" aria-hidden="true">|</span>
-            <div className="hidden md:flex items-center gap-2 text-slate-300 font-mono-num whitespace-nowrap">
-              <span>Pop {diag.livingInhabitants}</span>
-              <span aria-hidden="true" className="text-slate-500">·</span>
-              <span>Homes {diag.propertiesCount}</span>
-              <span aria-hidden="true" className="text-slate-500">·</span>
-              <span>Clans {diag.clansCount}</span>
-              <span aria-hidden="true" className="text-slate-500">·</span>
+            <div className="hidden md:flex items-center gap-2.5 text-slate-300 font-mono-num whitespace-nowrap">
+              <span>Pop <strong className="text-white">{diag.livingInhabitants}</strong></span>
+              <span>Clans <strong className="text-white">{diag.clansCount}</strong></span>
+              <span>Food <strong className="text-emerald-300">{diag.stockpileResources.food}</strong></span>
               <span className="text-amber-300">
                 {Math.round(diag.totalCurrencySupply)} {CURRENCY_SYMBOL}
               </span>
             </div>
             <span className="hidden xl:inline text-white/20" aria-hidden="true">|</span>
-            <div className="hidden xl:flex items-center gap-2 text-slate-400 font-mono-num whitespace-nowrap">
-              {telemetry.cameraGeoLabel ? (
-                <span className="text-emerald-300">{telemetry.cameraGeoLabel}</span>
-              ) : (
-                <>
-                  <span>Seed {eng.world.seed}</span>
-                  <span aria-hidden="true" className="text-slate-600">·</span>
-                  <span>Markets {diag.marketsCount}</span>
-                </>
-              )}
+            <div className="hidden xl:flex items-center gap-2.5 text-[11px] font-mono-num whitespace-nowrap text-slate-400">
+              <span title={`Wish cadence at ${simSpeed}×: ${Math.round(getWishIntervalRealSeconds(simSpeed) / 60)}m`}>
+                Wish {paused ? 'Paused' : `${nextWishMin}m`}
+              </span>
+              <span aria-hidden="true" className="text-slate-600">·</span>
+              <span className={liveGames ? 'text-amber-300 font-semibold' : 'text-slate-300'}>
+                {liveGames ? 'Games LIVE' : `Games ${countdowns.nextGamesDays}d`}
+              </span>
             </div>
           </div>
 
-          {/* Right Controls: Authoritative Pause + 1x..5x Speed (10-50 yr/hr) + Wishes & Prayers + Atlas + Diagnostics + Menu */}
-          <div className="pointer-events-auto flex items-center gap-1.5 px-2 py-1.5 rounded-lg bg-[#11161be6] border border-white/12">
+          {/* Right: Authoritative 1x..5x Speed (1-12 yr/hr) + Events, Games, Wishes, Atlas, Perf & Menu */}
+          <div className="pointer-events-auto flex items-center gap-1.5 px-2 py-1.5 rounded-lg bg-[#0f151cf2] border border-white/14 shadow-lg">
             <div className="flex items-center gap-0.5 pr-1.5 border-r border-white/10">
               <button
                 onClick={() => {
@@ -932,7 +998,7 @@ export default function App() {
                 }}
                 aria-label={paused ? 'Play simulation' : 'Pause simulation'}
                 title={paused ? 'Resume simulation (Space)' : 'Pause simulation (Space)'}
-                className={`p-1.5 rounded transition-colors ${
+                className={`p-2 rounded transition-colors cursor-pointer ${
                   paused
                     ? 'bg-amber-500/25 text-amber-300'
                     : 'text-slate-300 hover:bg-white/10 hover:text-white'
@@ -940,56 +1006,82 @@ export default function App() {
               >
                 {paused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
               </button>
-              {SIM_SPEED_OPTIONS.map((spd) => (
-                <button
-                  key={spd}
-                  onClick={() => handleSpeedChange(spd)}
-                  title={`${spd}× speed (${spd * 10} sim years/hour · ${Math.round(300 / spd)}s per 10-month Wish & Prayer cycle)`}
-                  className={`px-1.5 sm:px-2 py-1 rounded text-xs font-mono-num transition-colors whitespace-nowrap ${
-                    !paused && simSpeed === spd
-                      ? 'bg-emerald-600 text-white font-medium'
-                      : 'text-slate-300 hover:bg-white/10 hover:text-white'
-                  }`}
-                >
-                  {spd}×
-                </button>
-              ))}
-              {!paused && diag.achievedSpeed < simSpeed * 0.85 && (
-                <span
-                  title={`Requested ${simSpeed}×, hardware currently achieving ${diag.achievedSpeed}× (${diag.simTps} TPS)`}
-                  className="hidden md:inline pl-1.5 text-[10px] font-mono-num text-amber-300 whitespace-nowrap"
-                >
-                  ach {diag.achievedSpeed}×
-                </span>
-              )}
+              {SIM_SPEED_OPTIONS.map((spd) => {
+                const yph = SPEED_YEARS_PER_REAL_HOUR[spd];
+                const wishMin = Math.round(getWishIntervalRealSeconds(spd) / 60);
+                return (
+                  <button
+                    key={spd}
+                    onClick={() => handleSpeedChange(spd)}
+                    title={`${spd}× speed (${yph} sim ${yph === 1 ? 'year' : 'years'}/real hour · Wishes every ${wishMin}m)`}
+                    className={`px-2 py-1.5 rounded text-xs font-mono-num transition-colors whitespace-nowrap cursor-pointer ${
+                      !paused && simSpeed === spd
+                        ? 'bg-emerald-600 text-white font-semibold'
+                        : 'text-slate-300 hover:bg-white/10 hover:text-white'
+                    }`}
+                  >
+                    {spd}×
+                  </button>
+                );
+              })}
+              <span
+                className="hidden lg:inline pl-1.5 text-[11px] font-mono-num text-slate-400 whitespace-nowrap"
+                title={`Target ${activeSpeedYph} sim years/real hour (achieved ${diag.achievedSpeed}×)`}
+              >
+                {paused ? '0 yr/h' : `${activeSpeedYph} yr/h`}
+              </span>
             </div>
 
-            {(() => {
-              const pendingWishes = eng.wishes.getPendingCount();
-              return (
-                <button
-                  onClick={() => setWishCouncilOpen(true)}
-                  title={`Wishes & Prayers Council (${pendingWishes} pending · every 10 sim months)`}
-                  className={`px-2.5 py-1.5 rounded text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap border ${
-                    pendingWishes > 0
-                      ? 'bg-amber-500/22 hover:bg-amber-500/32 text-amber-200 border-amber-400/45'
-                      : 'bg-white/6 hover:bg-white/12 text-slate-200 border-white/10'
-                  }`}
-                >
-                  <ScrollText className="w-3.5 h-3.5" />
-                  <span>Wishes</span>
-                  {pendingWishes > 0 && (
-                    <span className="px-1.5 py-0.5 rounded bg-amber-400 text-[#10151b] font-mono-num text-[10px] font-bold leading-none">
-                      {pendingWishes}
-                    </span>
-                  )}
-                </button>
-              );
-            })()}
+            <button
+              onClick={() => setEventsCenterOpen(true)}
+              title="Open Unified Events Center (Wishes, Grand Games, UFO Landings, Births & Deaths, Discoveries)"
+              className="px-2.5 py-1.5 rounded text-xs font-medium bg-white/6 hover:bg-white/12 text-slate-200 border border-white/10 flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <Bell className="w-3.5 h-3.5 text-sky-300" />
+              <span className="hidden sm:inline">Events</span>
+            </button>
+
+            <button
+              onClick={() => {
+                if (liveGames) {
+                  eng.games.setSpectatorModeActive(true);
+                  sceneRef.current?.focusOnGamesArena();
+                } else {
+                  openAtlas('games');
+                }
+              }}
+              title={liveGames ? 'Spectate Live Grand Civilization Games' : `Grand Civilization Games (${countdowns.nextGamesDays}d until Year ${countdowns.nextGamesYear})`}
+              className={`px-2.5 py-1.5 rounded text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap border cursor-pointer ${
+                liveGames
+                  ? 'bg-amber-500 hover:bg-amber-400 text-[#0e1319] border-amber-300 font-bold'
+                  : 'bg-white/6 hover:bg-white/12 text-slate-200 border-white/10'
+              }`}
+            >
+              <Trophy className={`w-3.5 h-3.5 ${liveGames ? 'text-[#0e1319]' : 'text-amber-300'}`} />
+              <span className="hidden md:inline">{liveGames ? 'Live Games' : 'Games'}</span>
+            </button>
+
+            <button
+              onClick={() => setWishCouncilOpen(true)}
+              title={`Six-Clan Wish Council (${pendingWishes} pending · Mode: ${eng.wishes.mode})`}
+              className={`px-2.5 py-1.5 rounded text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap border cursor-pointer ${
+                pendingWishes > 0
+                  ? 'bg-amber-500/22 hover:bg-amber-500/32 text-amber-200 border-amber-400/45'
+                  : 'bg-white/6 hover:bg-white/12 text-slate-200 border-white/10'
+              }`}
+            >
+              <ScrollText className="w-3.5 h-3.5" />
+              <span>Wishes</span>
+              {pendingWishes > 0 && (
+                <span className="px-1.5 py-0.5 rounded bg-amber-400 text-[#10151b] font-mono-num text-[10px] font-bold leading-none">
+                  {pendingWishes}
+                </span>
+              )}
+            </button>
 
             <button
               onClick={() => openAtlas('population')}
-              className="px-2.5 py-1.5 rounded text-xs font-medium bg-emerald-600/20 hover:bg-emerald-600/35 text-emerald-200 border border-emerald-500/30 flex items-center gap-1.5 transition-colors whitespace-nowrap"
+              className="px-2.5 py-1.5 rounded text-xs font-medium bg-emerald-600/20 hover:bg-emerald-600/35 text-emerald-200 border border-emerald-500/30 flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
             >
               <BookOpen className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Atlas</span>
@@ -1003,28 +1095,28 @@ export default function App() {
                   setSelectedBlock(null);
                 }
               }}
-              className={`px-2.5 py-1.5 rounded text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+              title="Performance & Simulation Diagnostics"
+              className={`px-2.5 py-1.5 rounded text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
                 showDiagnostics
                   ? 'bg-white/16 text-white'
                   : 'text-slate-300 hover:bg-white/10 hover:text-white'
               }`}
             >
               <Activity className="w-3.5 h-3.5" />
-              <span className="hidden lg:inline">Diagnostics</span>
+              <span className="hidden xl:inline">Perf</span>
             </button>
 
             <button
               onClick={handleToggleFullscreenLandscape}
               aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen landscape'}
               title={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen landscape'}
-              className={`px-2 py-1.5 rounded text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+              className={`p-2 rounded text-xs font-medium flex items-center transition-colors whitespace-nowrap cursor-pointer ${
                 isFullscreen
                   ? 'bg-emerald-600/25 text-emerald-200 border border-emerald-500/35'
                   : 'text-slate-300 hover:bg-white/10 hover:text-white'
               }`}
             >
               {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
-              <span className="hidden xl:inline">{isFullscreen ? 'Exit Full' : 'Fullscreen'}</span>
             </button>
 
             <button
@@ -1033,14 +1125,15 @@ export default function App() {
                 setMenuNotice(null);
                 setMenuOpen(true);
               }}
-              className="px-2.5 py-1.5 rounded text-xs font-medium bg-white/10 hover:bg-white/16 text-white flex items-center gap-1.5 transition-colors whitespace-nowrap"
+              className="px-2.5 py-1.5 rounded text-xs font-medium bg-white/10 hover:bg-white/16 text-white flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
             >
               <Menu className="w-3.5 h-3.5" />
               <span>Menu</span>
             </button>
           </div>
         </header>
-      )}
+        );
+      })()}
 
       {/* Contextual Inspector (Appears cleanly in top-right below HUD only when actively inspecting) */}
       {uiReady && eng && diag && (selectedInhabitant || selectedBlock || showDiagnostics) && (
@@ -1512,6 +1605,34 @@ export default function App() {
         </div>
       )}
 
+      {/* Grand Civilization Games Spectator HUD & Legendary UFO Arrival Banner */}
+      {uiReady && eng && (
+        <GamesSpectatorOverlay
+          liveSession={eng.games.liveSession}
+          latestEdition={eng.games.pastEditions[eng.games.pastEditions.length - 1] ?? null}
+          activeUfo={eng.ufo.getActiveCinematicSite()}
+          onSetCameraMode={(mode, athleteId) => {
+            eng.games.setSpectatorCameraMode(mode, athleteId);
+            setHudTick((n) => n + 1);
+          }}
+          onSetSpectatorActive={(active) => {
+            eng.games.setSpectatorModeActive(active);
+            if (active) sceneRef.current?.focusOnGamesArena();
+            setHudTick((n) => n + 1);
+          }}
+          onSkipToEnd={() => {
+            eng.skipActiveGamesToCompletion();
+            setHudTick((n) => n + 1);
+          }}
+          onDismissComplete={() => {
+            eng.games.dismissCompletedLiveSession();
+            setHudTick((n) => n + 1);
+          }}
+          onFocusArena={() => sceneRef.current?.focusOnGamesArena()}
+          onFocusUfo={(loc) => sceneRef.current?.focusOnUfoSite(loc)}
+        />
+      )}
+
       {/* Civilization Atlas Modal */}
       {eng && (
         <CivilizationAtlas
@@ -1523,9 +1644,36 @@ export default function App() {
           onFocusHousehold={handleFocusHousehold}
           onFocusClan={handleFocusClan}
           onFocusPoint={handleFocusPoint}
+          onWatchGames={handleWatchGames}
           onDeliverCarePackage={handleDeliverCarePackage}
         />
       )}
+
+      {/* Unified Events Center Modal */}
+      {eng && (() => {
+        const countdowns = eng.getUpcomingEventCountdowns();
+        return (
+          <EventsCenterModal
+            isOpen={eventsCenterOpen}
+            onClose={() => setEventsCenterOpen(false)}
+            events={eng.history.events}
+            pendingWishCount={eng.wishes.getPendingCount()}
+            wishMode={eng.wishes.mode}
+            nextWishRealSec={countdowns.nextWishRealSec}
+            nextGamesDays={countdowns.nextGamesDays}
+            nextGamesYear={countdowns.nextGamesYear}
+            nextGamesHostName={countdowns.nextGamesHostName}
+            activeGamesLive={Boolean(eng.games.liveSession)}
+            ufoSites={eng.ufo.sites}
+            onOpenWishes={() => setWishCouncilOpen(true)}
+            onWatchGames={handleWatchGames}
+            onFocusPoint={handleFocusPoint}
+          />
+        );
+      })()}
+
+      {/* Welcome Back Offline Progression Summary Modal */}
+      <OfflineCatchUpModal report={offlineReport} onClose={() => setOfflineReport(null)} />
 
       {/* Collapsible Event-Driven Civilization News Feed (Phase 7) */}
       {eng && newsFeedOpen && (
@@ -1587,6 +1735,10 @@ export default function App() {
           nextCouncilCountdownSec={eng.getRealSecondsUntilNextWeek()}
           paused={paused}
           simSpeed={simSpeed}
+          wishMode={eng.wishes.mode}
+          wishIntervalRealSec={getWishIntervalRealSeconds(simSpeed)}
+          autoGrantNotices={[...eng.wishes.autoGrantNotices]}
+          onChangeWishMode={handleChangeWishMode}
           onRespond={handleRespondToWish}
           onRespondAll={handleRespondAllWishes}
           onFocusPoint={handleFocusPoint}

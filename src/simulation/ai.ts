@@ -2326,15 +2326,32 @@ function executeMoveStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx: AI
       ctx.scheduler?.triggerEvent(agent.id, tick, 'path_blocked', 5);
     }
 
-    // Stage 1 (1.6s stall): invalidate stale route & attempt bounded obstacle-aware A* reroute
+    // Stage 1 (1.6s stall): classify obstacle cause, invalidate stale route & attempt bounded obstacle-aware A* reroute
     if (prevStuck < 1.6 && agent.stuckTimerSec >= 1.6) {
-      agent.blockerReason = `Path blocked toward (${target.x}, ${target.z}) — rerouting`;
+      const ix = Math.floor(agent.x);
+      const iy = Math.floor(agent.y + 0.05);
+      const iz = Math.floor(agent.z);
+      const nearCrowd = ctx.inhabitants.some(
+        (other) => other.alive && other.id !== agent.id && Math.hypot(other.x - agent.x, other.z - agent.z) < 0.95
+      );
+      const stepDx = Math.sign(target.x - ix);
+      const stepDz = Math.sign(target.z - iz);
+      const frontMat = world.getVoxel(ix + stepDx, iy + 1, iz + stepDz);
+      const frontGroundY = world.getSurfaceY(ix + stepDx, iz + stepDz);
+      const causeTag = nearCrowd
+        ? 'crowd_collision'
+        : Math.abs(frontGroundY - iy) >= 2
+        ? 'terrain_slope'
+        : frontMat === MaterialId.TIMBER_PLANK || frontMat === MaterialId.STONE_BRICK || frontMat === MaterialId.FIRED_BRICK
+        ? 'structure_wall'
+        : 'unreachable_target';
+      agent.blockerReason = `Path blocked [${causeTag}] toward (${target.x}, ${target.z}) — rerouting`;
       ctx.onNavRecoveryEvent?.('stuck', agent.blockerReason);
       ctx.onNavRecoveryEvent?.('reroute_attempt');
       const startCell: Vec3i = {
-        x: Math.floor(agent.x),
-        y: Math.floor(agent.y + 0.05),
-        z: Math.floor(agent.z),
+        x: ix,
+        y: iy,
+        z: iz,
       };
       const pathReach = nextStepType === 'DRINK' || strictWorkArrival ? 0 : agent.plan.length > 1 ? 1 : 0;
       const freshPath = findVoxelPath(world, startCell, target, pathReach, 420);
@@ -2349,7 +2366,7 @@ function executeMoveStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx: AI
     // Stage 2 (3.2s stall): release reservations, blacklist blocked target, clear route, and nudge onto safe local ground if wedged
     if (agent.stuckTimerSec >= 3.2) {
       agent.blockerReason = `Cleared obstructed route to (${target.x}, ${target.z})`;
-      blacklistTarget(agent, target.x, target.y, target.z, tick, 'Movement obstructed / stuck');
+      blacklistTarget(agent, target.x, target.y, target.z, tick, agent.blockerReason);
       if (step.targetBundleId) {
         const b = world.getDynamicObjectById(step.targetBundleId);
         if (b) blacklistTarget(agent, Math.floor(b.x), Math.floor(b.y), Math.floor(b.z), tick, 'Bundle path obstructed');

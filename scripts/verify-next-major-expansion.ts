@@ -57,11 +57,11 @@ async function run(): Promise<void> {
   assert(DAYS_PER_MONTH === 30 && MONTHS_PER_YEAR === 12 && DAYS_PER_YEAR === 360, 'Canonical 12x30 = 360-day calendar');
   assert(DAYS_PER_SEASON === 90, 'Each season is exact 90 days (3 months)');
   assert(WISH_CYCLE_MONTHS === 10 && WISH_CYCLE_DAYS === 300, 'Wish & Prayer cycle = exact 10 simulated months (300 days)');
-  assert(SIM_YEARS_PER_REAL_HOUR_AT_1X === 10, '1x speed = exact 10 simulated years per real hour');
-  assert(SIM_MINUTES_PER_TICK === 72 && FIXED_TIMESTEP === 1 / 20, '20Hz fixed tick advances exact +72 integer sim minutes');
+  assert(SIM_YEARS_PER_REAL_HOUR_AT_1X === 1, '1x speed = exact 1 simulated year per real hour');
+  assert(SIM_MINUTES_PER_TICK === 7.2 && FIXED_TIMESTEP === 1 / 20, '20Hz fixed tick advances exact +432 sim seconds (7.2 sim min)');
   assert(
-    WISH_CYCLE_SIM_MINUTES === 432000 && WISH_CYCLE_REAL_SECONDS_AT_1X === 300,
-    '10-month wish cycle = 432,000 sim min = 5 real min @ 1x (1 real min @ 5x)'
+    WISH_CYCLE_SIM_MINUTES === 432000 && WISH_CYCLE_REAL_SECONDS_AT_1X === 600,
+    'Wish cycle = 10 real min @ 1x (2 real min @ 5x)'
   );
 
   const engine = new SimulationEngine('EXPANSION-V10-TEST');
@@ -758,7 +758,7 @@ async function run(): Promise<void> {
 
   // 12. Save Schema v10 Round-Trip & Lossless Legacy v2/v3 Migration
   section('12. Save Schema v11 Round-Trip & Legacy Migration');
-  assert(SAVE_SCHEMA_VERSION === 12, 'SAVE_SCHEMA_VERSION === 12');
+  assert(SAVE_SCHEMA_VERSION === 13, 'SAVE_SCHEMA_VERSION === 13');
   const exported = engine.exportSaveData('test_v10', 'V10 Roundtrip');
   const rehydrated = new SimulationEngine('TEMP-LOAD', undefined, { skipInitialWorld: true });
   rehydrated.importSaveData(exported);

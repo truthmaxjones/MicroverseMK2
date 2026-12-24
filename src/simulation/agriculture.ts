@@ -499,7 +499,7 @@ export class AgricultureSystem {
     const seedQ = plot.seedQuality ?? 1.0;
     const gh = this.getGreenhouseForPlot(plot);
     const ghMult = gh ? gh.yieldMultiplier : 1.0;
-    const rotationBonus = plot.previousCrop && plot.previousCrop !== plot.crop ? 1.08 : 1.0;
+    const rotationBonus = plot.previousCrop && plot.previousCrop !== plot.crop ? 1.12 : 1.0;
     const qualityMult = Math.max(
       0.4,
       (plot.soilFertility * 0.65 + plot.moisture * 0.35) *

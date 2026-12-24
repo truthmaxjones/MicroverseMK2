@@ -15,9 +15,11 @@ import {
   BulkWishResponseResult,
   ClanWish,
   WeeklyWishCouncil,
+  WishAutoGrantNotice,
   WishCategory,
   WishHistoryEntry,
   WishIntervention,
+  WishManagementMode,
   WishStatus,
   WishUrgency,
 } from '../simulation/wishes';
@@ -36,6 +38,10 @@ interface WishCouncilModalProps {
   nextCouncilCountdownSec: number;
   paused?: boolean;
   simSpeed?: number;
+  wishMode?: WishManagementMode;
+  wishIntervalRealSec?: number;
+  autoGrantNotices?: WishAutoGrantNotice[];
+  onChangeWishMode?: (mode: WishManagementMode) => void;
   onRespond: (wishId: string, decision: 'accepted' | 'declined' | 'ignored') => void;
   onRespondAll?: (
     decision: 'accepted' | 'declined',
@@ -88,6 +94,11 @@ export const WishCouncilModal: React.FC<WishCouncilModalProps> = ({
   currentWeek,
   nextCouncilCountdownSec,
   paused = false,
+  simSpeed = 1,
+  wishMode = 'manual',
+  wishIntervalRealSec = 600,
+  autoGrantNotices = [],
+  onChangeWishMode,
   onRespond,
   onRespondAll,
   onFocusPoint,
@@ -193,10 +204,10 @@ export const WishCouncilModal: React.FC<WishCouncilModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 backdrop-blur-sm p-4">
-      <div className="w-full max-w-5xl max-h-[88vh] flex flex-col rounded-xl bg-slate-950/96 border border-slate-700/80 shadow-2xl overflow-hidden text-slate-100">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4">
+      <div className="w-full max-w-5xl max-h-[88vh] flex flex-col rounded-xl bg-slate-950 border border-slate-700/80 shadow-2xl overflow-hidden text-slate-100">
         {/* Header */}
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-800 bg-slate-900/75">
+        <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-800 bg-slate-900/90">
           <div className="flex items-center gap-3">
             <div className="w-9 h-9 rounded-lg bg-amber-500/15 border border-amber-400/35 flex items-center justify-center text-amber-300">
               <ScrollText className="w-4.5 h-4.5" />
@@ -206,8 +217,8 @@ export const WishCouncilModal: React.FC<WishCouncilModalProps> = ({
                 <h2 className="text-base font-semibold tracking-tight text-slate-100">
                   Six-Clan Wish Council
                 </h2>
-                <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
-                  Cycle {activeCouncil?.week ?? currentWeek} · 6 Clans = 6 Leader Wishes
+                <span className="text-[11px] font-mono text-slate-300">
+                  Cycle {activeCouncil?.week ?? currentWeek} · 6 Clans = 6 Leader Wishes · Cadence {Math.round(wishIntervalRealSec / 60)}m ({simSpeed}×)
                 </span>
                 {totalPending > 0 && (
                   <span className="text-[11px] font-medium px-2 py-0.5 rounded bg-amber-500/20 text-amber-200 border border-amber-400/35">
@@ -216,18 +227,70 @@ export const WishCouncilModal: React.FC<WishCouncilModalProps> = ({
                 )}
               </div>
               <p className="text-xs text-slate-400 mt-0.5">
-                Every 10 simulated months, each clan&apos;s recognized natural leader submits one grounded wish for their people. Transactions are validated and logged atomically.
+                Each clan&apos;s natural leader submits one grounded wish per cycle (10m at 1× down to 2m at 5×). Transactions are validated atomically with zero duplicate rewards.
               </p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-slate-800 transition-colors cursor-pointer"
-            title="Close Wishes & Prayers Council"
+            className="p-2 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-slate-800 transition-colors cursor-pointer"
+            title="Close Wishes Council"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
+
+        {/* Wish Management Mode Bar */}
+        {onChangeWishMode && (
+          <div className="px-5 py-2.5 border-b border-slate-800 bg-[#0d131b] flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-[11px] font-medium text-slate-400">Approval Policy:</span>
+              <div className="flex items-center gap-1 bg-slate-900 border border-slate-700/80 rounded-md p-0.5">
+                {(
+                  [
+                    { id: 'manual', label: 'Manual Approval' },
+                    { id: 'auto_accept', label: 'Auto Accept' },
+                    { id: 'auto_safeguards', label: 'Auto + Safeguards' },
+                  ] as Array<{ id: WishManagementMode; label: string }>
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    onClick={() => onChangeWishMode(opt.id)}
+                    className={`px-2.5 py-1 rounded text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                      wishMode === opt.id
+                        ? 'bg-emerald-600 text-white'
+                        : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="text-[11px] text-slate-400">
+              {wishMode === 'manual' && 'Every wish waits for your direct approval.'}
+              {wishMode === 'auto_accept' && 'Safe, valid clan leader wishes are granted automatically.'}
+              {wishMode === 'auto_safeguards' &&
+                'Routine wishes auto-grant; extraordinary, destructive, or low-reserve wishes are held for review.'}
+            </div>
+          </div>
+        )}
+
+        {/* Recent Auto-Grant Notices */}
+        {autoGrantNotices.length > 0 && (
+          <div className="px-5 py-2 border-b border-slate-800 bg-emerald-950/30 text-[11px] text-emerald-200 flex items-center justify-between gap-2">
+            <span className="truncate">
+              Latest Auto-Granted ({autoGrantNotices.length}):{' '}
+              {autoGrantNotices
+                .slice(-2)
+                .map((n) => `${n.clanName}: ${n.title}`)
+                .join(' · ')}
+            </span>
+            <span className="font-mono text-emerald-300/80 shrink-0">
+              Next cycle: {paused ? 'Paused' : formatCountdown(nextCouncilCountdownSec)}
+            </span>
+          </div>
+        )}
 
         {/* Cycle Selector + Filters + Bulk Action Controls */}
         <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-2.5 border-b border-slate-800/80 bg-slate-900/45 text-xs">
@@ -605,6 +668,13 @@ export const WishCouncilModal: React.FC<WishCouncilModalProps> = ({
                                 </div>
                               )}
                             </div>
+
+                            {w.safeguardHoldReason && w.status === 'pending' && (
+                              <div className="text-[10px] text-amber-200 bg-amber-950/45 border border-amber-400/35 rounded px-2 py-1 flex items-start gap-1.5">
+                                <AlertTriangle className="w-3 h-3 text-amber-300 shrink-0 mt-0.5" />
+                                <span>Safeguard Hold: {w.safeguardHoldReason}</span>
+                              </div>
+                            )}
 
                             {w.outcomeSummary && (
                               <div className="text-[10px] text-emerald-300/90 bg-emerald-950/25 border border-emerald-500/20 rounded px-2 py-1">

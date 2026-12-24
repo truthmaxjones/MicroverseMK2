@@ -96,6 +96,10 @@ export interface Property {
   maintenanceLastDay?: number;
   /** Physical materials explicitly reserved for active construction / expansion projects */
   reservedMaterials?: Partial<Record<MaterialId, number>>;
+  /** Interactive home doorway state (true = open for ingress/egress, false = shut for shelter/warmth) */
+  doorOpen?: boolean;
+  /** Active bed assignments mapping agentId -> roomId */
+  bedOccupants?: Record<string, string>;
 }
 
 export interface PropertyTransaction {
@@ -1307,6 +1311,50 @@ export class HousingSystem {
       oldHh.ownedPropertyIds = [];
       oldHh.homePropertyId = null;
     }
+  }
+
+  public toggleDoor(propertyId: string, open: boolean): boolean {
+    const prop = this.properties.find((p) => p.id === propertyId);
+    if (!prop) return false;
+    prop.doorOpen = open;
+    return true;
+  }
+
+  public assignBed(propertyId: string, agentId: string): { ok: boolean; roomId?: string } {
+    const prop = this.properties.find((p) => p.id === propertyId);
+    if (!prop || !prop.completed) return { ok: false };
+    if (!prop.bedOccupants) prop.bedOccupants = {};
+    if (prop.bedOccupants[agentId]) {
+      return { ok: true, roomId: prop.bedOccupants[agentId] };
+    }
+    const countsByRoom: Record<string, number> = {};
+    for (const rid of Object.values(prop.bedOccupants)) {
+      countsByRoom[rid] = (countsByRoom[rid] ?? 0) + 1;
+    }
+    const bedroom =
+      prop.rooms.find(
+        (r) =>
+          (r.type === 'parent_bedroom' || r.type === 'child_bedroom' || r.type === 'guest_room' || r.type === 'living_area') &&
+          (countsByRoom[r.id] ?? 0) < Math.max(1, r.capacity)
+      ) ?? prop.rooms[0];
+    if (!bedroom) return { ok: false };
+    prop.bedOccupants[agentId] = bedroom.id;
+    return { ok: true, roomId: bedroom.id };
+  }
+
+  public releaseBed(propertyId: string, agentId: string): void {
+    const prop = this.properties.find((p) => p.id === propertyId);
+    if (prop?.bedOccupants && prop.bedOccupants[agentId]) {
+      delete prop.bedOccupants[agentId];
+    }
+  }
+
+  public getRoomOccupancySummary(propertyId: string): { occupiedBeds: number; totalBeds: number; doorOpen: boolean } {
+    const prop = this.properties.find((p) => p.id === propertyId);
+    if (!prop) return { occupiedBeds: 0, totalBeds: 0, doorOpen: false };
+    const totalBeds = prop.rooms.reduce((s, r) => s + r.capacity, 0);
+    const occupiedBeds = prop.bedOccupants ? Object.keys(prop.bedOccupants).length : 0;
+    return { occupiedBeds, totalBeds, doorOpen: Boolean(prop.doorOpen) };
   }
 
   public exportState(): SerializedHousingState {

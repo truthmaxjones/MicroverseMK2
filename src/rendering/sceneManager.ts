@@ -12,6 +12,7 @@ import {
   updateInhabitantRig,
 } from './inhabitantRenderer';
 import { CivilizationPropsRenderer } from './civilizationPropsRenderer';
+import { GamesAndUfoRenderer } from './gamesAndUfoRenderer';
 import {
   AuthoritativeDayNightController,
   type DayNightLightingState,
@@ -178,6 +179,7 @@ export class MicroverseSceneManager {
   private stationInstanced: THREE.InstancedMesh;
   private rainInstanced: THREE.InstancedMesh;
   private civPropsRenderer: CivilizationPropsRenderer;
+  private gamesUfoRenderer: GamesAndUfoRenderer;
   private worldAnimTime = 0;
 
   // Construction blueprint subtle wireframe markers (shelter + family homes + market stalls)
@@ -454,6 +456,8 @@ export class MicroverseSceneManager {
 
     this.civPropsRenderer = new CivilizationPropsRenderer();
     this.localStageGroup.add(this.civPropsRenderer.group);
+    this.gamesUfoRenderer = new GamesAndUfoRenderer();
+    this.localStageGroup.add(this.gamesUfoRenderer.group);
 
     // Subtle construction blueprint outline markers
     this.blueprintGroup = new THREE.Group();
@@ -1325,6 +1329,36 @@ export class MicroverseSceneManager {
     this.focusOnWorldPoint(camp.x, camp.y + 1, camp.z);
   }
 
+  public focusOnGamesArena(): void {
+    const session = this.engine.games.liveSession;
+    if (!session) return;
+    if (this.cameraMode !== 'orbit') {
+      this.setCameraMode('orbit', true);
+    }
+    this.followSelected = false;
+    const { x, y, z } = session.arenaCenter;
+    this.engine.setCameraFocus(x, z);
+    this.engine.world.syncChunksAround([{ x, z, radius: this.engine.settings.renderRadius }], this.engine.tick, 18);
+    this.controls.target.set(x, y + 1.5, z);
+    this.camera.position.set(x + 22, y + 16, z + 24);
+    this.controls.update();
+    this.syncDirtyChunks(16);
+  }
+
+  public focusOnUfoSite(location: { x: number; y: number; z: number }): void {
+    if (this.cameraMode !== 'orbit') {
+      this.setCameraMode('orbit', true);
+    }
+    this.followSelected = false;
+    const { x, y, z } = location;
+    this.engine.setCameraFocus(x, z);
+    this.engine.world.syncChunksAround([{ x, z, radius: this.engine.settings.renderRadius }], this.engine.tick, 18);
+    this.controls.target.set(x, y + 4.5, z);
+    this.camera.position.set(x + 18, y + 14, z + 20);
+    this.controls.update();
+    this.syncDirtyChunks(16);
+  }
+
   private syncDirtyChunks(maxPerFrame = 4): void {
     const meshStartMs = performance.now();
     // First remove unloaded chunk meshes
@@ -1830,6 +1864,8 @@ export class MicroverseSceneManager {
 
     // 3b. Grounded 3D Civilization Props (Greenhouses, Wells, Water Towers, Dams, Generators, Machines, Lit/Unlit Lamps, Vehicles, Shared Towns)
     this.civPropsRenderer.sync(this.engine, performance.now(), t);
+    // 3c. Grand Civilization Games Arena & Legendary UFO Craft / Landing Sites
+    this.gamesUfoRenderer.sync(this.engine, t);
 
     // 4. Lit Hearths & Wildfires (flickering flame core + rising smoke puff)
     let fireIdx = 0;
@@ -2115,6 +2151,61 @@ export class MicroverseSceneManager {
     // Decoupled strictly from simulation speed: uses clamped real frame delta
     const dt = Math.min(0.05, Math.max(0.001, rawDt));
     const speedBoost = this.keysPressed.has('ShiftLeft') || this.keysPressed.has('ShiftRight') ? 2.6 : 1.0;
+
+    // Smooth damped Grand Civilization Games Spectator Camera when active in local surface mode
+    const gamesLive = this.engine.games.liveSession;
+    if (
+      gamesLive &&
+      gamesLive.spectatorModeActive &&
+      gamesLive.phase !== 'complete' &&
+      gamesLive.cameraMode !== 'free' &&
+      !this.isOrbitalMode()
+    ) {
+      const cx = gamesLive.arenaCenter.x;
+      const cy = gamesLive.arenaCenter.y;
+      const cz = gamesLive.arenaCenter.z;
+      let desiredTargetX = cx;
+      let desiredTargetY = cy + 1.5;
+      let desiredTargetZ = cz;
+      let desiredPosX = cx + 22;
+      let desiredPosY = cy + 15;
+      let desiredPosZ = cz + 22;
+
+      if (gamesLive.cameraMode === 'broadcast') {
+        const orbitAngle = this.worldAnimTime * 0.16;
+        const rad = gamesLive.phase === 'event_4_maze' ? 24 : 25;
+        desiredPosX = cx + Math.cos(orbitAngle) * rad;
+        desiredPosZ = cz + Math.sin(orbitAngle) * rad;
+        desiredPosY = cy + (gamesLive.phase === 'event_4_maze' ? 20 : 14.5);
+      } else if (gamesLive.cameraMode === 'overhead') {
+        desiredPosX = cx;
+        desiredPosZ = cz + 6.5;
+        desiredPosY = cy + 34;
+      } else if (gamesLive.cameraMode === 'athlete') {
+        const ath =
+          gamesLive.athletes.find((a) => a.agentId === gamesLive.followedAthleteId) ??
+          gamesLive.athletes[0];
+        if (ath) {
+          desiredTargetX = ath.liveX;
+          desiredTargetY = ath.liveY + 1.2;
+          desiredTargetZ = ath.liveZ;
+          desiredPosX = ath.liveX + 7.5;
+          desiredPosY = ath.liveY + 6.2;
+          desiredPosZ = ath.liveZ + 8.5;
+        }
+      }
+
+      const lambda = 4.2;
+      this.controls.target.x = THREE.MathUtils.damp(this.controls.target.x, desiredTargetX, lambda, dt);
+      this.controls.target.y = THREE.MathUtils.damp(this.controls.target.y, desiredTargetY, lambda, dt);
+      this.controls.target.z = THREE.MathUtils.damp(this.controls.target.z, desiredTargetZ, lambda, dt);
+      this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, desiredPosX, lambda, dt);
+      this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, desiredPosY, lambda, dt);
+      this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, desiredPosZ, lambda, dt);
+      this.controls.update();
+      this.engine.setCameraFocus(this.controls.target.x, this.controls.target.z);
+      return;
+    }
 
     if (this.cameraMode === 'freefly') {
       // True 3D free-flight camera with smooth exponential acceleration & deceleration
@@ -2487,6 +2578,8 @@ export class MicroverseSceneManager {
       try {
         // 1. Advance fixed-timestep simulation (CPU-budgeted, preserves time debt, all 6 clans simulate even from Orbit/Moon!)
         this.engine.advanceFrame(realDt);
+        // 1b. Smoothly step active live Grand Civilization Games broadcast & non-strobing UFO arrival cinematics
+        this.engine.stepSpectatorVisuals(realDt);
 
         // 2. Sync active visual stage
         const qCfg = this.engine.perf.getActiveConfig();
@@ -2609,6 +2702,7 @@ export class MicroverseSceneManager {
     (this.fireInstanced.material as THREE.Material).dispose();
     (this.rainInstanced.material as THREE.Material).dispose();
     this.civPropsRenderer.dispose();
+    this.gamesUfoRenderer.dispose();
     this.blueprintEdgeGeo.dispose();
     this.blueprintLineMat.dispose();
     this.cloudMesh.geometry.dispose();

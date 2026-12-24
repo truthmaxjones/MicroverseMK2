@@ -416,8 +416,8 @@ async function main() {
   });
   const effects = creativeEngine.projects.getClanBuildingEffects(projClan.id);
   record(
-    '11. Project Lifecycle (Proposed->Improved), 27 Buildings, Cycle Guard & Abandonment',
-    catalogCount === 27 &&
+    '11. Project Lifecycle (Proposed->Improved), 27+ Buildings, Cycle Guard & Abandonment',
+    catalogCount >= 27 &&
       stagesSeen.includes('proposed') &&
       stagesSeen.includes('planned') &&
       stagesSeen.includes('resources_gathered') &&
@@ -443,10 +443,10 @@ async function main() {
   const projectsRoundtripped = restoredV12.projects.projects.length === creativeEngine.projects.projects.length;
   record(
     '12. Discovery Pipeline, Notable Citizens & Save Schema v12 (v11->v12 Migration)',
-    SAVE_SCHEMA_VERSION === 12 &&
+    SAVE_SCHEMA_VERSION === 13 &&
       stageBefore === 'observation' &&
       notable.length >= 4 &&
-      migratedFromV11?.schemaVersion === 12 &&
+      migratedFromV11?.schemaVersion === SAVE_SCHEMA_VERSION &&
       projectsRoundtripped,
     `schema=v${SAVE_SCHEMA_VERSION}, stage=${stageBefore}, notable=${notable.length}, projectsRestored=${restoredV12.projects.projects.length}`
   );

@@ -32,8 +32,11 @@ import type { SerializedWaterEngineeringState } from './waterEngineering';
 import type { SerializedStorageLogisticsState } from './storageLogistics';
 import type { SerializedCivilizationCapabilityState } from './civilizationCapabilities';
 import type { SerializedProjectSystemState } from './projects';
+import type { WishManagementMode } from './wishes';
+import type { SerializedCivilizationGamesState } from './civilizationGames';
+import type { SerializedUfoLandingState } from './ufoLanding';
 
-export const SAVE_SCHEMA_VERSION = 12;
+export const SAVE_SCHEMA_VERSION = 13;
 export type WorldFormat = 'legacy_single_valley' | 'six_clans_12' | 'planetary_earth_moon';
 const DB_NAME = 'MicroverseMK2_Genesis_DB';
 const DB_VERSION = 1;
@@ -76,6 +79,12 @@ export interface SimulationSettings {
   reduceMotion?: boolean;
   /** Visual sky lighting presentation decoupled from 1-5 Hz accelerated clock */
   lightingMode?: 'gentle_cycle' | 'steady_daylight';
+  /** v13 Wish management mode: manual approval, auto accept, or auto accept with safeguards */
+  wishMode?: WishManagementMode;
+  /** v13 Optional offline progression when app is closed (default OFF) */
+  offlineProgressionEnabled?: boolean;
+  /** v13 Maximum real-world offline catch-up hours processed on return (default 24h) */
+  offlineMaxCatchUpHours?: number;
 }
 
 export const DEFAULT_SETTINGS: SimulationSettings = {
@@ -88,6 +97,9 @@ export const DEFAULT_SETTINGS: SimulationSettings = {
   reduceFlashing: true,
   reduceMotion: true,
   lightingMode: 'gentle_cycle',
+  wishMode: 'manual',
+  offlineProgressionEnabled: false,
+  offlineMaxCatchUpHours: 24,
 };
 
 export interface WorldSaveData {
@@ -102,9 +114,15 @@ export interface WorldSaveData {
   dayCount: number;
   timeOfDay: number;
   simSpeed: number;
-  /** v10 authoritative monotonic integer simulated minutes & 10-month wish cycles */
+  /** v13 authoritative monotonic integer simulated seconds (+432 per 20Hz tick = exact 1 sim yr/hr at 1x) */
+  canonicalSimSeconds?: number;
+  /** v10+ monotonic integer simulated minutes (derived from canonicalSimSeconds / 60) */
   canonicalSimMinutes?: number;
+  /** v13 continuous speed-aware Wish cycle progress counter */
+  wishCycleProgress?: number;
   completedWishCycles?: number;
+  /** v13 wall-clock epoch ms when simulation last persisted (used by optional offline progression) */
+  lastSimulationTimestampMs?: number;
   /** v5 exact authoritative simulated clock hours & completed week counter */
   elapsedSimHours?: number;
   completedWeeks?: number;
@@ -154,6 +172,9 @@ export interface WorldSaveData {
   capabilities?: SerializedCivilizationCapabilityState;
   /** v12 Civilization Evolution: shared multi-stage construction projects, functional buildings & creative solutions */
   projects?: SerializedProjectSystemState;
+  /** v13 Master Milestone: annual Grand Civilization Games & Legendary UFO Landing rewards */
+  games?: SerializedCivilizationGamesState;
+  ufo?: SerializedUfoLandingState;
 }
 
 export interface SaveSlotSummary {
@@ -242,10 +263,22 @@ export function migrateSaveData(raw: any): WorldSaveData | null {
     typeof raw.canonicalSimMinutes === 'number' && Number.isFinite(raw.canonicalSimMinutes)
       ? Math.max(0, Math.round(raw.canonicalSimMinutes))
       : Math.max(0, Math.round(derivedElapsedHours * 60));
+  const derivedCanonicalSimSeconds =
+    typeof raw.canonicalSimSeconds === 'number' && Number.isFinite(raw.canonicalSimSeconds)
+      ? Math.max(0, Math.round(raw.canonicalSimSeconds))
+      : derivedCanonicalSimMinutes * 60;
   const derivedCompletedWishCycles =
     typeof raw.completedWishCycles === 'number' && Number.isFinite(raw.completedWishCycles)
       ? Math.max(0, Math.floor(raw.completedWishCycles))
       : Math.floor(derivedCanonicalSimMinutes / 432000);
+  const derivedWishCycleProgress =
+    typeof raw.wishCycleProgress === 'number' && Number.isFinite(raw.wishCycleProgress)
+      ? Math.max(derivedCompletedWishCycles, raw.wishCycleProgress)
+      : derivedCompletedWishCycles;
+  const derivedLastTimestampMs =
+    typeof raw.lastSimulationTimestampMs === 'number' && Number.isFinite(raw.lastSimulationTimestampMs)
+      ? raw.lastSimulationTimestampMs
+      : Date.parse(raw.savedAtIso ?? '') || Date.now();
   const derivedCompletedWeeks =
     typeof raw.completedWeeks === 'number' && Number.isFinite(raw.completedWeeks)
       ? Math.max(0, Math.floor(raw.completedWeeks))
@@ -262,8 +295,11 @@ export function migrateSaveData(raw: any): WorldSaveData | null {
     dayCount: rawDay,
     timeOfDay: rawTime,
     simSpeed: clampedSpeed,
-    canonicalSimMinutes: derivedCanonicalSimMinutes,
+    canonicalSimSeconds: derivedCanonicalSimSeconds,
+    canonicalSimMinutes: Math.floor(derivedCanonicalSimSeconds / 60),
+    wishCycleProgress: derivedWishCycleProgress,
     completedWishCycles: derivedCompletedWishCycles,
+    lastSimulationTimestampMs: derivedLastTimestampMs,
     elapsedSimHours: derivedElapsedHours,
     completedWeeks: derivedCompletedWeeks,
     timeDebtSec: typeof raw.timeDebtSec === 'number' ? Math.max(0, raw.timeDebtSec) : 0,
@@ -314,6 +350,8 @@ export function migrateSaveData(raw: any): WorldSaveData | null {
     storageLogistics: raw.storageLogistics ?? undefined,
     capabilities: raw.capabilities ?? undefined,
     projects: raw.projects ?? undefined,
+    games: raw.games ?? undefined,
+    ufo: raw.ufo ?? undefined,
   };
   return migrated;
 }

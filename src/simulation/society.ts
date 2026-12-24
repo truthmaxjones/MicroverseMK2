@@ -229,6 +229,8 @@ export interface Clan {
   discoveredClanIds: string[];
   relations: Record<string, ClanRelation>;
   carePackagesReceived: number;
+  /** Competitive & cultural prestige earned through Grand Civilization Games and civic milestones */
+  prestige?: number;
 }
 
 export function computeLeadershipStanding(
@@ -1318,7 +1320,13 @@ export class SocietySystem {
               if (!b.alive || !b.clanId || a.clanId === b.clanId) continue;
               const ddx = a.x - b.x;
               const ddz = a.z - b.z;
-              if (ddx * ddx + ddz * ddz > FIRST_CONTACT_SQ) continue;
+              const isExplorer =
+                (a.skills?.navigation ?? 1) >= 1.5 ||
+                (b.skills?.navigation ?? 1) >= 1.5 ||
+                a.personality.curiosity >= 0.65 ||
+                b.personality.curiosity >= 0.65;
+              const contactSq = isExplorer ? FIRST_CONTACT_SQ * 1.85 : FIRST_CONTACT_SQ;
+              if (ddx * ddx + ddz * ddz > contactSq) continue;
 
               const clanB = this.getClan(b.clanId);
               if (!clanB) continue;

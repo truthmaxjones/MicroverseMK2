@@ -78,7 +78,12 @@ import {
   TRADABLE_MATERIALS,
   WEALTH_CLASS_THRESHOLDS,
 } from './economy';
-import { WishCouncilSystem, type InterventionExecutionHandlers } from './wishes';
+import {
+  WishCouncilSystem,
+  type InterventionExecutionHandlers,
+  type WishManagementMode,
+  getWishIntervalRealSeconds,
+} from './wishes';
 import { KnowledgeSystem } from './knowledge';
 import { FaunaSystem } from './fauna';
 import { AgricultureSystem } from './agriculture';
@@ -102,6 +107,13 @@ import {
 } from './projects';
 import { StorageLogisticsSystem } from './storageLogistics';
 import { CivilizationCapabilitySystem, type CapabilityDomainId } from './civilizationCapabilities';
+import {
+  CivilizationGamesSystem,
+  GAMES_START_DAY_OF_YEAR,
+  type GamesEditionRecord,
+} from './civilizationGames';
+import { UfoLandingSystem, type UfoLandingSite } from './ufoLanding';
+import type { OfflineCatchUpReport } from './offlineProgression';
 import {
   AdaptivePerformanceManager,
   NavigationRecoveryDiagnostics,
@@ -139,33 +151,51 @@ import { EARTH_LANDMARK_FIXTURES, MOON_LANDMARK_FIXTURES } from '../planetary/te
 export const FIXED_TIMESTEP = 1 / 20; // 20Hz fixed simulation step
 export const HOURS_PER_DAY = 24;
 export const MINUTES_PER_HOUR = 60;
+export const SECONDS_PER_DAY = 86400;
 export const MINUTES_PER_DAY = HOURS_PER_DAY * MINUTES_PER_HOUR; // 1,440 sim minutes/day
 export const HOURS_PER_WEEK = HOURS_PER_DAY * DAYS_PER_WEEK; // 168 simulated hours = 1 simulated week
-/**
- * Authoritative Canonical Simulation Clock:
- * - At 1× speed: exact 10 simulated years per real hour (3,600 sim days / 3,600 real sec = 1.0 sim day / real sec)
- * - At 2× / 3× / 4× / 5×: exact 20 / 30 / 40 / 50 simulated years per real hour
- * - At 20Hz fixed step: exact +72 integer simulated minutes per tick (zero floating-point drift)
- * - 1 real minute at 1× = 60 sim days = exact 2 simulated months (1/6 sim year)
- * - 5 real minutes at 1× (= 1 real minute at 5×) = 300 sim days = exact 10 simulated months = 1 Wish & Prayer Cycle
- */
-export const SIM_YEARS_PER_REAL_HOUR_AT_1X = 10;
-export const SIM_MINUTES_PER_TICK = 72; // 72 * 20 ticks/sec = 1,440 sim min/sec = exact 1.0 sim day/sec at 1x
-export const SIM_DAYS_PER_REAL_SECOND_AT_1X = 1;
-export const SIM_HOURS_PER_REAL_SECOND_AT_1X = 24;
-export const SIM_HOURS_PER_REAL_MINUTE = HOURS_PER_DAY * 60; // 1,440 sim hours/min = 60 sim days/min = 2 sim months/min
-export const WISH_CYCLE_SIM_MINUTES = WISH_CYCLE_DAYS * MINUTES_PER_DAY; // 432,000 integer sim minutes = 10 sim months
-export const WISH_CYCLE_REAL_SECONDS_AT_1X = 300; // Exact 5 real min at 1x, 1 real min at 5x
-export const REAL_SECONDS_PER_WEEK_AT_1X = DAYS_PER_WEEK / SIM_DAYS_PER_REAL_SECOND_AT_1X; // 7 real sec/sim week at 1x
 
 export type SimSpeed = 0 | 1 | 2 | 3 | 4 | 5;
 export const SIM_SPEED_OPTIONS: SimSpeed[] = [1, 2, 3, 4, 5];
+
+/**
+ * Authoritative v13 Canonical Simulation Clock:
+ * - 1× = 1 simulated year / real hour (~6 sim days / real minute)
+ * - 2× = 2 simulated years / real hour (~12 sim days / real minute)
+ * - 3× = 4 simulated years / real hour (~24 sim days / real minute)
+ * - 4× = 8 simulated years / real hour (~48 sim days / real minute)
+ * - 5× = 12 simulated years / real hour (~72 sim days / real minute)
+ * - At 20Hz fixed step: exact +432 integer simulated seconds per tick (0.005 sim days/tick, zero drift!)
+ */
+export const SPEED_YEARS_PER_REAL_HOUR: Record<SimSpeed, number> = {
+  0: 0,
+  1: 1,
+  2: 2,
+  3: 4,
+  4: 8,
+  5: 12,
+};
+
+export function getSpeedMultiplier(speed: SimSpeed): number {
+  return SPEED_YEARS_PER_REAL_HOUR[speed] ?? 0;
+}
+
+export const SIM_YEARS_PER_REAL_HOUR_AT_1X = 1;
+export const SIM_SECONDS_PER_TICK = 432; // 432 * 20 ticks/sec = 8,640 sim sec/real sec = 0.1 sim days/real sec = exact 1.0 sim yr/real hr at 1x
+export const SIM_MINUTES_PER_TICK = SIM_SECONDS_PER_TICK / 60; // 7.2 sim min/tick
+export const SIM_DAYS_PER_REAL_SECOND_AT_1X = 0.1; // 6 sim days/real min = 360 sim days/real hr
+export const SIM_HOURS_PER_REAL_SECOND_AT_1X = 2.4;
+export const SIM_HOURS_PER_REAL_MINUTE = 144; // 6 sim days * 24 sim hours
+export const WISH_CYCLE_SIM_MINUTES = WISH_CYCLE_DAYS * MINUTES_PER_DAY;
+export const WISH_CYCLE_REAL_SECONDS_AT_1X = 600; // 10 real min at 1x (8/6/4/2 min at 2x/3x/4x/5x)
+export const REAL_SECONDS_PER_WEEK_AT_1X = DAYS_PER_WEEK / SIM_DAYS_PER_REAL_SECOND_AT_1X; // 70 real sec/sim week at 1x
 
 export interface DiagnosticsSnapshot {
   simTick: number;
   simTps: number;
   requestedSpeed: SimSpeed;
   achievedSpeed: number;
+  yearsPerRealHour: number;
   simDaysPerMin: number;
   carryingCapacity: number;
   carryingCapacityBreakdown: CarryingCapacityBreakdown;
@@ -174,6 +204,9 @@ export interface DiagnosticsSnapshot {
   modifiedChunks: number;
   activeWaterCells: number;
   activePhysicsObjects: number;
+  activeAnimals: number;
+  pendingScheduledEvents: number;
+  timeDebtSec: number;
   livingInhabitants: number;
   totalInhabitants: number;
   activePersistentPlans: number;
@@ -272,6 +305,9 @@ export class SimulationEngine {
   public storageLogistics: StorageLogisticsSystem;
   public capabilities: CivilizationCapabilitySystem;
   public projects: CivilizationProjectSystem;
+  public games: CivilizationGamesSystem;
+  public ufo: UfoLandingSystem;
+  public lastOfflineReport: OfflineCatchUpReport | null = null;
 
   // Adaptive Simulation Performance Architecture (Event-Driven Scheduler, Spatial Index, Shared Cache, 3 Detail Tiers)
   public scheduler: EventDrivenScheduler;
@@ -295,11 +331,15 @@ export class SimulationEngine {
   public dayCount = 1;
   /** 0..24 hour clock */
   public timeOfDay = 8.5;
-  /** Monotonic exact integer simulated minutes elapsed since genesis (+72 per 20Hz tick; zero drift) */
+  /** Monotonic exact integer simulated seconds elapsed since genesis (+432 per 20Hz tick = 1 yr/hr at 1x) */
+  public canonicalSimSeconds = 0;
+  /** Monotonic integer simulated minutes derived from canonicalSimSeconds / 60 */
   public canonicalSimMinutes = 0;
-  /** Exact continuous simulated hours elapsed since world genesis (derived from canonicalSimMinutes / 60) */
+  /** Exact continuous simulated hours elapsed since world genesis */
   public elapsedSimHours = 0;
-  /** Authoritative count of fully completed 10-simulated-month Wish & Prayer Council cycles */
+  /** Continuous speed-aware wish cycle accumulator (1.0 = one wish period completed) */
+  public wishCycleProgress = 0;
+  /** Authoritative count of fully completed Wish & Prayer Council cycles */
   public completedWishCycles = 0;
   /** Authoritative count of fully completed simulated 7-day weeks */
   public completedWeeks = 0;
@@ -315,7 +355,7 @@ export class SimulationEngine {
   private lastTpsMeasureMs = performance.now();
   public currentTps = 20;
   public achievedSpeed = 1;
-  public simDaysPerMin = 60;
+  public simDaysPerMin = 6;
   public populationHistory: PopulationHistoryPoint[] = [];
   private lastCarryingCapacity: CarryingCapacityBreakdown = {
     total: 48,
@@ -363,6 +403,9 @@ export class SimulationEngine {
     this.storageLogistics = new StorageLogisticsSystem();
     this.capabilities = new CivilizationCapabilitySystem();
     this.projects = new CivilizationProjectSystem();
+    this.games = new CivilizationGamesSystem();
+    this.ufo = new UfoLandingSystem();
+    this.wishes.setMode(this.settings.wishMode ?? 'manual');
     this.scheduler = new EventDrivenScheduler();
     this.spatialIndex = new HierarchicalSpatialIndex();
     this.cache = new SharedSimulationCache();
@@ -410,8 +453,8 @@ export class SimulationEngine {
   }
 
   public getWishCycleProgress01(): number {
-    const mod = this.canonicalSimMinutes % WISH_CYCLE_SIM_MINUTES;
-    return Math.max(0, Math.min(1, mod / WISH_CYCLE_SIM_MINUTES));
+    const frac = this.wishCycleProgress - Math.floor(this.wishCycleProgress);
+    return Math.max(0, Math.min(1, frac));
   }
 
   public getWeekProgress01(): number {
@@ -419,14 +462,39 @@ export class SimulationEngine {
   }
 
   public getRealSecondsUntilNextWishCycle(): number {
-    const remSimMin = WISH_CYCLE_SIM_MINUTES - (this.canonicalSimMinutes % WISH_CYCLE_SIM_MINUTES);
-    const simSecRemaining = remSimMin / (SIM_MINUTES_PER_TICK / FIXED_TIMESTEP);
-    const speed = this.paused || this.simSpeed <= 0 ? 1 : this.simSpeed;
-    return Math.max(0, Math.ceil(simSecRemaining / speed));
+    const intervalSec = getWishIntervalRealSeconds(this.paused || this.simSpeed <= 0 ? 1 : this.simSpeed);
+    const frac = this.wishCycleProgress - Math.floor(this.wishCycleProgress);
+    const remFrac = frac <= 1e-6 ? 1 : 1 - frac;
+    return Math.max(0, Math.ceil(remFrac * intervalSec));
   }
 
   public getRealSecondsUntilNextWeek(): number {
     return this.getRealSecondsUntilNextWishCycle();
+  }
+
+  public getUpcomingEventCountdowns() {
+    const gamesInfo = this.games.getDaysUntilNextGames(this.dayCount);
+    const nextHost = this.games.getHostClanForYear(gamesInfo.nextYear, this.society.clans);
+    const effSpeed: SimSpeed = this.paused || this.simSpeed <= 0 ? 1 : this.simSpeed;
+    const wishIntervalRealSec = getWishIntervalRealSeconds(effSpeed);
+    return {
+      nextWishRealSec: this.getRealSecondsUntilNextWishCycle(),
+      wishIntervalRealSec,
+      nextGamesDays: gamesInfo.daysRemaining,
+      nextGamesYear: gamesInfo.nextYear,
+      nextGamesHostName: nextHost?.name ?? 'Founding Clans',
+      isGamesCountdownWindow: gamesInfo.isCountdownWindow,
+      activeGamesLive: Boolean(this.games.liveSession && this.games.liveSession.phase !== 'complete'),
+      activeUfoCinematic: Boolean(this.ufo.getActiveCinematicSite()),
+    };
+  }
+
+  public setWishMode(mode: WishManagementMode): void {
+    this.settings.wishMode = mode;
+    this.wishes.setMode(mode);
+    if (mode !== 'manual') {
+      this.applyAutomaticWishPolicyNow();
+    }
   }
 
   private initializeFreshWorld(): void {
@@ -462,12 +530,18 @@ export class SimulationEngine {
     this.energyIndustry = new EnergyAndIndustrySystem();
     this.waterEngineering = new WaterEngineeringSystem();
     this.projects = new CivilizationProjectSystem();
+    this.games = new CivilizationGamesSystem();
+    this.ufo = new UfoLandingSystem();
+    this.lastOfflineReport = null;
+    this.wishes.setMode(this.settings.wishMode ?? 'manual');
     this.scheduler = new EventDrivenScheduler();
     this.spatialIndex = new HierarchicalSpatialIndex();
     this.cache = new SharedSimulationCache();
     this.simTierCounts = { nearby: 0, regional: 0, distant: 0, transitionsTotal: 0 };
+    this.canonicalSimSeconds = 0;
     this.canonicalSimMinutes = 0;
     this.elapsedSimHours = 0;
+    this.wishCycleProgress = 0;
     this.completedWishCycles = 0;
     this.completedWeeks = 0;
 
@@ -828,8 +902,10 @@ export class SimulationEngine {
     this.tick = 0;
     this.dayCount = 1;
     this.timeOfDay = 8.5;
+    this.canonicalSimSeconds = 0;
     this.canonicalSimMinutes = 0;
     this.elapsedSimHours = 0;
+    this.wishCycleProgress = 0;
     this.completedWishCycles = 0;
     this.completedWeeks = 0;
     this.accumulator = 0;
@@ -838,6 +914,7 @@ export class SimulationEngine {
     this.aiDecisionTimestamps = [];
     this.populationHistory = [];
     this.errors = [];
+    this.lastOfflineReport = null;
     this.world = new VoxelWorld(seed, { legacySingleValley: false, planetaryMode: true });
     this.initializeFreshWorld();
     this.saveStatus = 'New Earth–Moon world generated';
@@ -905,16 +982,17 @@ export class SimulationEngine {
     }
 
     // ZERO-DROP TIME-DEBT POLICY ('preserve_all_bounded_catchup'):
-    // Preserve 100% of elapsed real time scaled by authoritative 1x..5x speed without any silent cap.
+    // Preserve 100% of elapsed real time scaled by authoritative 1x..5x speed (1/2/4/8/12 yr/hr) without any silent cap.
     // Bounded per-frame CPU budget drains large interruptions smoothly across subsequent frames.
-    const queuedSimSec = safeRealDt * this.simSpeed;
+    const speedMult = getSpeedMultiplier(this.simSpeed);
+    const queuedSimSec = safeRealDt * speedMult;
     this.accumulator += queuedSimSec;
 
     const activeBudget = this.perf.getActiveConfig().simFrameBudgetMs;
     const isCatchingUp = this.accumulator > 0.25;
     const maxSubsteps = isCatchingUp
-      ? Math.max(20, Math.min(120, Math.ceil(this.simSpeed * 18)))
-      : Math.max(10, Math.min(60, Math.ceil(this.simSpeed * 8)));
+      ? Math.max(24, Math.min(180, Math.ceil(speedMult * 14)))
+      : Math.max(10, Math.min(80, Math.ceil(speedMult * 6)));
     const startMs = performance.now();
     let steps = 0;
 
@@ -959,24 +1037,38 @@ export class SimulationEngine {
     this.tick++;
 
     // Advance exact monotonic integer simulation clock:
-    // +72 sim min per 20Hz tick = 1,440 sim min/sec = 1.0 sim day/sec = exact 10 sim years/real hour at 1x
-    this.canonicalSimMinutes += SIM_MINUTES_PER_TICK;
-    const dtHours = SIM_MINUTES_PER_TICK / MINUTES_PER_HOUR; // exact 1.2 sim hours/tick
-    const dtDays = SIM_MINUTES_PER_TICK / MINUTES_PER_DAY; // exact 0.05 sim days/tick
-    this.elapsedSimHours = this.canonicalSimMinutes / MINUTES_PER_HOUR;
-    const totalFromDay1Minutes = 510 + this.canonicalSimMinutes; // starts at 08:30 on Day 1
-    const nextDayCount = Math.floor(totalFromDay1Minutes / MINUTES_PER_DAY) + 1;
-    this.timeOfDay = (totalFromDay1Minutes % MINUTES_PER_DAY) / MINUTES_PER_HOUR;
+    // +432 sim sec per 20Hz tick = 8,640 sim sec/real sec = 0.1 sim days/real sec = exact 1.0 sim year/real hour at 1x
+    this.canonicalSimSeconds += SIM_SECONDS_PER_TICK;
+    this.canonicalSimMinutes = Math.floor(this.canonicalSimSeconds / 60);
+    const dtDays = SIM_SECONDS_PER_TICK / SECONDS_PER_DAY; // exact 0.005 sim days/tick
+    this.elapsedSimHours = this.canonicalSimSeconds / 3600;
+    const totalFromDay1Sec = 8.5 * 3600 + this.canonicalSimSeconds; // starts at 08:30 on Day 1
+    const nextDayCount = Math.floor(totalFromDay1Sec / SECONDS_PER_DAY) + 1;
+    this.timeOfDay = (totalFromDay1Sec % SECONDS_PER_DAY) / 3600;
     while (this.dayCount < nextDayCount) {
       this.dayCount += 1;
       if (this.dayCount % DAYS_PER_MONTH === 1 || this.dayCount <= 10) {
         this.recordPopulationSnapshot();
       }
+      // Annual Grand Civilization Games check on Day 165 of each simulated year
+      const curYear = dayToYear(this.dayCount);
+      const dayOfYear = ((this.dayCount - 1) % DAYS_PER_YEAR) + 1;
+      if (
+        dayOfYear >= GAMES_START_DAY_OF_YEAR &&
+        !this.games.hasCompletedYear(curYear) &&
+        !this.games.liveSession
+      ) {
+        this.startAnnualGames(curYear, false);
+      }
     }
-    this.completedWeeks = Math.floor(this.canonicalSimMinutes / (DAYS_PER_WEEK * MINUTES_PER_DAY));
+    this.completedWeeks = Math.floor(this.canonicalSimSeconds / (DAYS_PER_WEEK * SECONDS_PER_DAY));
 
-    // Authoritative 10-simulated-month (= 300 sim days = 5 real min at 1x, 1 real min at 5x) Wish & Prayer Cycle
-    const nowCompletedCycles = Math.floor(this.canonicalSimMinutes / WISH_CYCLE_SIM_MINUTES);
+    // Speed-aware Wish & Prayer Cycle (1x=10m, 2x=8m, 3x=6m, 4x=4m, 5x=2m real-time equivalent)
+    const activeMult = Math.max(1, getSpeedMultiplier(this.simSpeed));
+    const realSecPerTick = FIXED_TIMESTEP / activeMult;
+    const wishIntervalSec = getWishIntervalRealSeconds(this.simSpeed);
+    this.wishCycleProgress += realSecPerTick / wishIntervalSec;
+    const nowCompletedCycles = Math.floor(this.wishCycleProgress + 1e-9);
     if (nowCompletedCycles > this.completedWishCycles) {
       this.completedWishCycles = nowCompletedCycles;
       // Bounded catch-up (max 6 cycles per tick) prevents synchronous freeze spikes on long fast-forward jumps
@@ -1004,6 +1096,40 @@ export class SimulationEngine {
       if (this.wishes.lastGeneratedWeek < this.completedWishCycles) {
         this.wishes.lastGeneratedWeek = this.completedWishCycles;
       }
+      if (this.wishes.mode !== 'manual') {
+        this.applyAutomaticWishPolicyNow();
+      }
+    }
+
+    // If a live Grand Civilization Games is running outside active spectator focus (e.g. background or headless soak),
+    // advance it smoothly so annual championships & UFO rewards still resolve naturally without stalling.
+    if (
+      this.games.liveSession &&
+      this.games.liveSession.phase !== 'complete' &&
+      !this.games.liveSession.spectatorModeActive
+    ) {
+      const done = this.games.stepLiveSession({
+        realDtSec: Math.min(0.25, realSecPerTick * 2.5),
+        dayCount: this.dayCount,
+        tick: this.tick,
+        inhabitants: this.inhabitants,
+        clans: this.society.clans,
+        getClanKnowledgeCount: (cid) => this.knowledge.getClanKnowledge(cid).length,
+        getGroundY: (x, z) => this.cache.getSafeGroundY(this.world, x, z),
+        history: this.history,
+      });
+      if (done) {
+        this.handleGamesEditionCompleted(done, false);
+      }
+    }
+    if (this.ufo.activeCinematicSiteId && !this.games.liveSession?.spectatorModeActive) {
+      this.ufo.stepCinematicArrival({
+        realDtSec: Math.min(0.25, realSecPerTick * 2.5),
+        deliverRewards: (cid, items) => this.deliverCarePackage(cid, items),
+        dayCount: this.dayCount,
+        tick: this.tick,
+        history: this.history,
+      });
     }
 
     // Drain any queued causal Wish Council interventions deterministically
@@ -1492,6 +1618,45 @@ export class SimulationEngine {
     // 9c. Dynamic Expandable Storage, Wish Reward Escrow Draining, Expeditions & Capabilities
     this.stepStorageExpeditionsAndCapabilities(dtDays);
 
+    // 9d. Grand Civilization Games Sporting Culture & Alien Technology Investigation
+    this.games.stepSportingCulture({
+      clans: this.society.clans,
+      inhabitants: this.inhabitants,
+      hasTrainingGround: (cid) =>
+        this.projects.projects.some(
+          (p) => p.clanId === cid && p.buildingKind === 'training_ground' && (p.status === 'completed' || p.status === 'operational')
+        ),
+      hasStadiumProject: () =>
+        this.projects.projects.some(
+          (p) => p.buildingKind === 'international_stadium' && p.status !== 'abandoned'
+        ),
+      day: this.dayCount,
+      dtDays,
+    });
+    this.ufo.stepAlienResearch({
+      dtDays,
+      dayCount: this.dayCount,
+      tick: this.tick,
+      clans: this.society.clans,
+      getClanResearchBonus: (cid) => this.projects.getClanBuildingEffects(cid).researchSpeedBonusPct,
+      onUnlockInsight: (cid, btId) => {
+        const members = this.inhabitants.filter((a) => a.alive && a.clanId === cid && a.ageYears >= 14);
+        const techMap: Record<string, any> = {
+          alien_alloy_analysis: 'metal_smelting',
+          resonant_crystal_power: 'energy_generation',
+          alien_circuit_decoding: 'mechanical_engineering',
+          xeno_biomedical_synthesis: 'herbal_medicine',
+        };
+        const targetId = techMap[btId];
+        if (targetId) {
+          for (const m of members.slice(0, 6)) {
+            this.knowledge.addInsight(m.id, targetId, 0.28);
+          }
+        }
+      },
+      history: this.history,
+    });
+
     // 9. Synchronize spatial index & scheduler with any macro births/deaths/constructions
     this.spatialIndex.rebuild(
       this.inhabitants,
@@ -1945,6 +2110,400 @@ export class SimulationEngine {
       handlers,
       history: this.history,
     });
+  }
+
+  /**
+   * Applies automatic wish approval (Auto Accept or Auto Accept with Safeguards) using live clan
+   * reserves and active emergency status.
+   */
+  public applyAutomaticWishPolicyNow() {
+    if (this.wishes.mode === 'manual') {
+      return { autoAccepted: 0, heldBySafeguard: 0, notices: [] };
+    }
+    const clanStats = new Map<
+      string,
+      { foodReserves: number; buildingReserves: number; livingCount: number; inEmergency: boolean }
+    >();
+    for (const clan of this.society.clans) {
+      const sp = this.stockpiles.find((s) => s.clanId === clan.id);
+      const living = this.inhabitants.filter((a) => a.alive && a.clanId === clan.id).length;
+      const foodReserves = sp ? getTotalEdibleCount(sp.inventory) : 0;
+      const buildingReserves = sp
+        ? getItemCount(sp.inventory, MaterialId.WOOD) +
+          getItemCount(sp.inventory, MaterialId.TIMBER_PLANK) +
+          getItemCount(sp.inventory, MaterialId.RAW_STONE) +
+          getItemCount(sp.inventory, MaterialId.STONE_BRICK)
+        : 0;
+      const hasWildfire = this.fire.fires.some(
+        (f) => f.kind === 'wildfire' && Math.hypot(f.x - clan.territoryCenter.x, f.z - clan.territoryCenter.z) <= 35
+      );
+      const inEmergency = hasWildfire || foodReserves < Math.max(4, living);
+      clanStats.set(clan.id, { foodReserves, buildingReserves, livingCount: living, inEmergency });
+    }
+    const handlers = this.makeInterventionHandlers();
+    return this.wishes.applyAutomaticWishPolicy({
+      dayCount: this.dayCount,
+      tick: this.tick,
+      getClanReserves: (clanId) => {
+        const s = clanStats.get(clanId);
+        return {
+          clanFoodCount: s?.foodReserves ?? 12,
+          clanWoodCount: s?.buildingReserves ?? 12,
+          clanStoneCount: s?.buildingReserves ?? 12,
+          clanLivingCount: s?.livingCount ?? 4,
+        };
+      },
+      deliverCarePackage: handlers.deliverCarePackage,
+      handlers,
+      history: this.history,
+    });
+  }
+
+  // --- Grand Civilization Games & Legendary UFO Landing Integration ---
+
+  private getClanGamesTechTier(clanId: string): { tier: number; label: string } {
+    const alienBonus = this.ufo.getClanAlienTechBonus(clanId);
+    const known = new Set(this.knowledge.getClanKnowledge(clanId));
+    if (alienBonus.unlockedCount >= 1) return { tier: 4, label: 'Alien-Alloy Forged Gear' };
+    if (known.has('steel_working' as any) || known.has('mechanical_engineering' as any)) {
+      return { tier: 3, label: 'Tempered Steel Equipment' };
+    }
+    if (known.has('metal_smelting' as any) || known.has('iron_working' as any)) {
+      return { tier: 2, label: 'Forged Iron Equipment' };
+    }
+    if (known.has('stone_masonry' as any) || known.has('kiln_firing' as any)) {
+      return { tier: 1, label: 'Bronze & Hardwood Gear' };
+    }
+    return { tier: 0, label: 'Crafted Timber & Stone Gear' };
+  }
+
+  public startAnnualGames(year: number, enterSpectatorImmediately = false) {
+    return this.games.startLiveGames({
+      year,
+      dayCount: this.dayCount,
+      tick: this.tick,
+      clans: this.society.clans,
+      inhabitants: this.inhabitants,
+      getGroundY: (x, z) => this.cache.getSafeGroundY(this.world, x, z),
+      getClanTechTier: (cid) => this.getClanGamesTechTier(cid),
+      history: this.history,
+      enterSpectatorImmediately,
+    });
+  }
+
+  /**
+   * Opens or focuses the Grand Civilization Games broadcast immediately (useful for watching live
+   * or triggering the current year's Games directly from the Events Center).
+   */
+  public triggerLiveGamesNow(enterSpectator = true) {
+    if (this.games.liveSession && this.games.liveSession.phase !== 'complete') {
+      this.games.setSpectatorModeActive(enterSpectator);
+      return this.games.liveSession;
+    }
+    const curYear = this.getYear();
+    const targetYear = this.games.hasCompletedYear(curYear)
+      ? Math.max(curYear + 1, (this.games.completedYears[this.games.completedYears.length - 1] ?? curYear) + 1)
+      : curYear;
+    return this.startAnnualGames(targetYear, enterSpectator);
+  }
+
+  public skipActiveGamesToCompletion(): GamesEditionRecord | null {
+    const session = this.games.liveSession;
+    if (!session || session.phase === 'complete') return null;
+    let safety = 0;
+    let completed: GamesEditionRecord | null = null;
+    while (this.games.liveSession && this.games.liveSession.phase !== 'complete' && safety++ < 20) {
+      this.games.liveSession.phaseElapsedSec = this.games.liveSession.phaseDurationSec;
+      completed = this.games.stepLiveSession({
+        realDtSec: 0.25,
+        dayCount: this.dayCount,
+        tick: this.tick,
+        inhabitants: this.inhabitants,
+        clans: this.society.clans,
+        getClanKnowledgeCount: (cid) => this.knowledge.getClanKnowledge(cid).length,
+        getGroundY: (x, z) => this.cache.getSafeGroundY(this.world, x, z),
+        history: this.history,
+      });
+      if (completed) break;
+    }
+    if (completed) {
+      this.handleGamesEditionCompleted(completed, false);
+    }
+    return completed;
+  }
+
+  private handleGamesEditionCompleted(edition: GamesEditionRecord, resolvedOffline: boolean): UfoLandingSite | null {
+    const winnerClan = this.society.getClan(edition.championClanId);
+    if (!winnerClan) return null;
+    const site = this.ufo.triggerChampionshipLanding({
+      year: edition.year,
+      dayCount: this.dayCount,
+      tick: this.tick,
+      winnerClan,
+      getGroundY: (x, z) => this.cache.getSafeGroundY(this.world, x, z),
+      resolvedOffline,
+      deliverRewards: (cid, items) => this.deliverCarePackage(cid, items),
+      history: this.history,
+    });
+    if (site) {
+      edition.ufoRewardTriggered = true;
+    }
+    return site;
+  }
+
+  /**
+   * Called from the 3D render loop with real frame delta seconds to animate active spectator Games
+   * and smooth non-strobing UFO arrival cinematics cleanly even if simulation speed is high.
+   */
+  public stepSpectatorVisuals(realDtSec: number): {
+    completedGames: GamesEditionRecord | null;
+    activeUfo: UfoLandingSite | null;
+  } {
+    const dt = Math.min(0.15, Math.max(0.005, realDtSec));
+    let completedGames: GamesEditionRecord | null = null;
+    if (this.games.liveSession && this.games.liveSession.phase !== 'complete') {
+      completedGames = this.games.stepLiveSession({
+        realDtSec: dt,
+        dayCount: this.dayCount,
+        tick: this.tick,
+        inhabitants: this.inhabitants,
+        clans: this.society.clans,
+        getClanKnowledgeCount: (cid) => this.knowledge.getClanKnowledge(cid).length,
+        getGroundY: (x, z) => this.cache.getSafeGroundY(this.world, x, z),
+        history: this.history,
+      });
+      if (completedGames) {
+        this.handleGamesEditionCompleted(completedGames, false);
+      }
+    }
+    let activeUfo: UfoLandingSite | null = null;
+    if (this.ufo.activeCinematicSiteId) {
+      activeUfo = this.ufo.stepCinematicArrival({
+        realDtSec: dt,
+        deliverRewards: (cid, items) => this.deliverCarePackage(cid, items),
+        dayCount: this.dayCount,
+        tick: this.tick,
+        history: this.history,
+      });
+    }
+    return { completedGames, activeUfo };
+  }
+
+  /**
+   * Optional Offline Progression Catch-Up (Section 3):
+   * Advances civilization smoothly across elapsed offline wall-clock time using causal macro epochs
+   * rather than frame-by-frame ticking, honoring max catch-up duration and producing zero duplicate
+   * wishes, games, or UFO rewards.
+   */
+  public applyOfflineProgression(
+    elapsedRealSec: number,
+    options?: { forceEnable?: boolean }
+  ): OfflineCatchUpReport | null {
+    const enabled = options?.forceEnable ?? (this.settings.offlineProgressionEnabled !== false);
+    if (!enabled) return null;
+    if (!Number.isFinite(elapsedRealSec) || elapsedRealSec < 30) return null;
+
+    const maxHours = Math.max(1, Math.min(168, Number(this.settings.offlineMaxCatchUpHours ?? 24)));
+    const maxSec = maxHours * 3600;
+    const clampedRealSec = Math.min(elapsedRealSec, maxSec);
+    const wasCappedByLimit = elapsedRealSec > maxSec;
+
+    const effSpeed: SimSpeed = this.simSpeed > 0 ? this.simSpeed : 1;
+    const yearsPerHr = Math.max(1, getSpeedMultiplier(effSpeed));
+    const totalSimYears = (clampedRealSec / 3600) * yearsPerHr;
+    const totalSimDays = totalSimYears * DAYS_PER_YEAR;
+    if (totalSimDays < 0.25) return null;
+
+    const startYear = this.getYear();
+    const popStart = this.inhabitants.filter((a) => a.alive).length;
+    const birthsStart = this.society.totalBirths;
+    const deathsStart = this.society.totalDeaths;
+    const propsStart = this.housing.properties.filter((p) => p.completed).length + this.projects.projects.filter((p) => p.status === 'completed' || p.status === 'operational').length;
+    const invStart = this.history.inventions.length;
+    const supplyStart = this.stockpiles.reduce((s, sp) => s + sp.inventory.items.reduce((a, it) => a + it.quantity, 0), 0);
+    const wishesGeneratedBefore = this.wishes.councils.reduce((s, c) => s + c.wishes.length, 0);
+    const wishesAutoBefore = this.wishes.autoGrantNotices.length;
+
+    const gamesSummaries: OfflineCatchUpReport['gamesSummaries'] = [];
+    const ufoLandings: OfflineCatchUpReport['ufoLandings'] = [];
+    const emergencies: string[] = [];
+
+    // Partition into bounded causal macro epochs (max 72 epochs -> executes in milliseconds)
+    const epochCount = Math.max(1, Math.min(72, Math.ceil(totalSimDays / 15)));
+    const chunkDays = totalSimDays / epochCount;
+    const chunkRealSec = clampedRealSec / epochCount;
+    const wishIntervalSec = getWishIntervalRealSeconds(effSpeed);
+
+    for (let e = 0; e < epochCount; e++) {
+      const simSecDelta = Math.round(chunkDays * SECONDS_PER_DAY);
+      this.canonicalSimSeconds += simSecDelta;
+      this.canonicalSimMinutes = Math.floor(this.canonicalSimSeconds / 60);
+      this.elapsedSimHours = this.canonicalSimSeconds / 3600;
+      const totalFromDay1Sec = 8.5 * 3600 + this.canonicalSimSeconds;
+      const prevDay = this.dayCount;
+      this.dayCount = Math.floor(totalFromDay1Sec / SECONDS_PER_DAY) + 1;
+      this.timeOfDay = (totalFromDay1Sec % SECONDS_PER_DAY) / 3600;
+      this.completedWeeks = Math.floor(this.canonicalSimSeconds / (DAYS_PER_WEEK * SECONDS_PER_DAY));
+      this.tick += Math.max(1, Math.round(chunkDays * 20));
+
+      // Keep clan baseline subsistence balanced during offline epochs (represents worker foraging/lumbering)
+      for (const clan of this.society.clans) {
+        const sp = this.stockpiles.find((s) => s.clanId === clan.id);
+        if (!sp) continue;
+        const workers = this.inhabitants.filter((a) => a.alive && a.clanId === clan.id && a.ageYears >= 14).length;
+        if (workers > 0) {
+          const foodGather = Math.max(1, Math.min(24, Math.round(workers * chunkDays * 0.22)));
+          const woodGather = Math.max(1, Math.min(18, Math.round(workers * chunkDays * 0.14)));
+          addItemToInventory(sp.inventory, MaterialId.HARVESTED_CROP, foodGather, 1.0);
+          addItemToInventory(sp.inventory, MaterialId.WOOD, woodGather, 1.0);
+        }
+      }
+
+      // Advance all macro civilization systems causally
+      this.stepMacroSystems(chunkDays);
+
+      // Process speed-accurate Wish Council cycles without duplicates
+      this.wishCycleProgress += chunkRealSec / wishIntervalSec;
+      const targetCycles = Math.floor(this.wishCycleProgress + 1e-9);
+      if (targetCycles > this.completedWishCycles) {
+        this.completedWishCycles = targetCycles;
+        let genCount = 0;
+        while (this.wishes.lastGeneratedWeek < this.completedWishCycles && genCount < 6) {
+          const nextCycle = this.wishes.lastGeneratedWeek + 1;
+          this.wishes.generateWeeklyCouncil({
+            week: nextCycle,
+            dayCount: this.dayCount,
+            tick: this.tick,
+            season: this.getSeason(),
+            society: this.society,
+            inhabitants: this.inhabitants,
+            stockpiles: this.stockpiles,
+            housing: this.housing,
+            knowledge: this.knowledge,
+            fire: this.fire,
+            fauna: this.fauna,
+            agriculture: this.agriculture,
+            crafting: this.crafting,
+            history: this.history,
+          });
+          genCount++;
+        }
+        if (this.wishes.lastGeneratedWeek < this.completedWishCycles) {
+          this.wishes.lastGeneratedWeek = this.completedWishCycles;
+        }
+        if (this.wishes.mode !== 'manual') {
+          this.applyAutomaticWishPolicyNow();
+        }
+      }
+
+      // Resolve any crossed annual Grand Civilization Games & their single Legendary UFO Landing
+      const startYrEpoch = dayToYear(prevDay);
+      const endYrEpoch = dayToYear(this.dayCount);
+      for (let yr = startYrEpoch; yr <= endYrEpoch; yr++) {
+        const gamesDayForYear = (yr - 1) * DAYS_PER_YEAR + GAMES_START_DAY_OF_YEAR;
+        if (this.dayCount >= gamesDayForYear && !this.games.hasCompletedYear(yr)) {
+          const edition = this.games.resolveEditionImmediately({
+            year: yr,
+            dayCount: gamesDayForYear,
+            tick: this.tick,
+            clans: this.society.clans,
+            inhabitants: this.inhabitants,
+            resolvedOffline: true,
+            getClanKnowledgeCount: (cid) => this.knowledge.getClanKnowledge(cid).length,
+            getClanTechTier: (cid) => this.getClanGamesTechTier(cid),
+            getGroundY: (x, z) => this.cache.getSafeGroundY(this.world, x, z),
+            history: this.history,
+          });
+          if (edition) {
+            gamesSummaries.push({
+              year: edition.year,
+              hostClanName: edition.hostClanName,
+              championClanName: edition.championClanName,
+              championAthleteName: edition.championAthleteName,
+              championPoints: edition.championPoints,
+              hadTiebreaker: Boolean(edition.tiebreaker),
+            });
+            const site = this.handleGamesEditionCompleted(edition, true);
+            if (site) {
+              ufoLandings.push({
+                year: site.year,
+                winnerClanName: site.winnerClanName,
+                rewardSummary: site.rewards.map((r) => `${r.quantity} ${r.label}`).join(', '),
+              });
+            }
+          }
+        }
+      }
+
+      this.recordPopulationSnapshot();
+    }
+
+    const endYear = this.getYear();
+    const popEnd = this.inhabitants.filter((a) => a.alive).length;
+    const births = Math.max(0, this.society.totalBirths - birthsStart);
+    const deaths = Math.max(0, this.society.totalDeaths - deathsStart);
+    const propsEnd = this.housing.properties.filter((p) => p.completed).length + this.projects.projects.filter((p) => p.status === 'completed' || p.status === 'operational').length;
+    const supplyEnd = this.stockpiles.reduce((s, sp) => s + sp.inventory.items.reduce((a, it) => a + it.quantity, 0), 0);
+
+    for (const clan of this.society.clans) {
+      const living = this.inhabitants.filter((a) => a.alive && a.clanId === clan.id).length;
+      const sp = this.stockpiles.find((s) => s.clanId === clan.id);
+      const food = sp ? getTotalEdibleCount(sp.inventory) : 0;
+      if (living > 0 && food < living * 2) {
+        emergencies.push(`${clan.name} food reserves are low (${food} rations for ${living} settlers).`);
+      }
+      if (living <= 2) {
+        emergencies.push(`${clan.name} lineage is fragile (${living} living members).`);
+      }
+    }
+
+    const clanRelationsHighlights: string[] = [];
+    for (const clan of this.society.clans) {
+      if ((clan.discoveredClanIds?.length ?? 0) > 0) {
+        clanRelationsHighlights.push(
+          `${clan.name} has contact with ${clan.discoveredClanIds.length} other clan(s) · Prestige ${this.games.clanPrestige[clan.id] ?? 10}`
+        );
+      }
+    }
+
+    const recentMajor = this.history.events
+      .filter((ev) => ev.landmark && ev.day >= Math.max(1, this.dayCount - Math.ceil(totalSimDays)))
+      .slice(-8)
+      .reverse()
+      .map((ev) => `Yr ${dayToYear(ev.day)}: ${ev.title}`);
+
+    const report: OfflineCatchUpReport = {
+      generatedAtIso: new Date().toISOString(),
+      realElapsedSec: Math.round(elapsedRealSec),
+      clampedRealSec: Math.round(clampedRealSec),
+      wasCappedByLimit,
+      simSpeedUsed: effSpeed,
+      simulatedDaysElapsed: Number(totalSimDays.toFixed(1)),
+      simulatedYearsElapsed: Number(totalSimYears.toFixed(2)),
+      startYear,
+      endYear,
+      populationStart: popStart,
+      populationEnd: popEnd,
+      births,
+      deaths,
+      newBuildingsAndProjects: Math.max(0, propsEnd - propsStart),
+      inventionsAndDiscoveries: Math.max(0, this.history.inventions.length - invStart),
+      economicSupplyDelta: supplyEnd - supplyStart,
+      wishesGenerated: Math.max(
+        0,
+        this.wishes.councils.reduce((s, c) => s + c.wishes.length, 0) - wishesGeneratedBefore
+      ),
+      wishesAutoGranted: Math.max(0, this.wishes.autoGrantNotices.length - wishesAutoBefore),
+      wishesPendingReview: this.wishes.getPendingWishes().length,
+      gamesSummaries,
+      ufoLandings,
+      clanRelationsHighlights: clanRelationsHighlights.slice(0, 6),
+      majorEvents: recentMajor,
+      emergencies,
+    };
+
+    this.lastOfflineReport = report;
+    return report;
   }
 
   // --- Phase 9: Player Limited Benefactor Care Package Intervention ---
@@ -2475,6 +3034,34 @@ export class SimulationEngine {
           ? { name: topDiscoverer.name, knowledgeCount: this.knowledge.getIndividualKnowledge(topDiscoverer.id).length }
           : null,
       },
+      games: {
+        liveSession: this.games.liveSession,
+        pastEditions: this.games.pastEditions,
+        leaderboard: this.games.getLeaderboardSummary(this.society.clans),
+        athleteCareers: Object.values(this.games.athleteCareers).sort((a, b) => b.totalPoints - a.totalPoints),
+        eventRecords: this.games.eventRecords,
+        internationalStadiumProgress: this.games.internationalStadiumProgress,
+        internationalStadiumBuilt: this.games.internationalStadiumBuilt,
+        internationalStadiumLocation: this.games.internationalStadiumLocation,
+        nextGames: this.games.getDaysUntilNextGames(this.dayCount),
+        nextHostClan: this.games.getHostClanForYear(
+          this.games.getDaysUntilNextGames(this.dayCount).nextYear,
+          this.society.clans
+        ),
+      },
+      ufo: {
+        sites: this.ufo.sites,
+        activeCinematicSite: this.ufo.getActiveCinematicSite(),
+        landedYears: this.ufo.landedYears,
+        clanBonuses: this.society.clans.map((c) => ({
+          clanId: c.id,
+          clanName: c.name,
+          ...this.ufo.getClanAlienTechBonus(c.id),
+        })),
+      },
+      countdowns: this.getUpcomingEventCountdowns(),
+      wishMode: this.wishes.mode,
+      yearsPerRealHour: getSpeedMultiplier(this.paused ? 0 : this.simSpeed),
       stockpiles: this.stockpiles,
       inhabitants: this.inhabitants,
     };
@@ -2495,7 +3082,10 @@ export class SimulationEngine {
       dayCount: this.dayCount,
       timeOfDay: this.timeOfDay,
       simSpeed: this.simSpeed,
+      canonicalSimSeconds: this.canonicalSimSeconds,
       canonicalSimMinutes: this.canonicalSimMinutes,
+      wishCycleProgress: this.wishCycleProgress,
+      lastSimulationTimestampMs: Date.now(),
       elapsedSimHours: this.elapsedSimHours,
       completedWishCycles: this.completedWishCycles,
       completedWeeks: this.completedWeeks,
@@ -2506,7 +3096,7 @@ export class SimulationEngine {
       shelter: JSON.parse(JSON.stringify(this.shelter)),
       dynamicObjects: JSON.parse(JSON.stringify(this.world.dynamicObjects)),
       fellingTrees: JSON.parse(JSON.stringify(this.world.fellingTrees)),
-      settings: { ...this.settings },
+      settings: { ...this.settings, wishMode: this.wishes.mode },
       history: this.history.exportState(),
       society: this.society.exportState(),
       ecology: this.ecology.exportState(),
@@ -2532,6 +3122,8 @@ export class SimulationEngine {
       storageLogistics: this.storageLogistics.exportState(),
       capabilities: this.capabilities.exportState(),
       projects: this.projects.exportState(),
+      games: this.games.exportState(),
+      ufo: this.ufo.exportState(),
       scheduler: this.scheduler.exportState(),
       timeFlow: {
         wallClockDelaySec: this.perf.wallClockDelaySec,
@@ -2574,21 +3166,28 @@ export class SimulationEngine {
     this.tick = data.tick;
     this.dayCount = data.dayCount;
     this.timeOfDay = data.timeOfDay;
-    this.canonicalSimMinutes =
-      typeof data.canonicalSimMinutes === 'number' && Number.isFinite(data.canonicalSimMinutes)
-        ? Math.max(0, Math.round(data.canonicalSimMinutes))
+    this.canonicalSimSeconds =
+      typeof data.canonicalSimSeconds === 'number' && Number.isFinite(data.canonicalSimSeconds)
+        ? Math.max(0, Math.round(data.canonicalSimSeconds))
+        : typeof data.canonicalSimMinutes === 'number' && Number.isFinite(data.canonicalSimMinutes)
+        ? Math.max(0, Math.round(data.canonicalSimMinutes * 60))
         : typeof data.elapsedSimHours === 'number' && Number.isFinite(data.elapsedSimHours)
-        ? Math.max(0, Math.round(data.elapsedSimHours * 60))
-        : Math.max(0, Math.round(((data.dayCount - 1) * 24 + Math.max(0, data.timeOfDay - 8.5)) * 60));
-    this.elapsedSimHours = this.canonicalSimMinutes / MINUTES_PER_HOUR;
+        ? Math.max(0, Math.round(data.elapsedSimHours * 3600))
+        : Math.max(0, Math.round(((data.dayCount - 1) * 24 + Math.max(0, data.timeOfDay - 8.5)) * 3600));
+    this.canonicalSimMinutes = Math.floor(this.canonicalSimSeconds / 60);
+    this.elapsedSimHours = this.canonicalSimSeconds / 3600;
     this.completedWishCycles =
       typeof data.completedWishCycles === 'number' && Number.isFinite(data.completedWishCycles)
         ? Math.max(0, Math.floor(data.completedWishCycles))
         : Math.floor(this.canonicalSimMinutes / WISH_CYCLE_SIM_MINUTES);
+    this.wishCycleProgress =
+      typeof data.wishCycleProgress === 'number' && Number.isFinite(data.wishCycleProgress)
+        ? Math.max(this.completedWishCycles, data.wishCycleProgress)
+        : this.completedWishCycles;
     this.completedWeeks =
       typeof data.completedWeeks === 'number'
         ? data.completedWeeks
-        : Math.floor(this.canonicalSimMinutes / (DAYS_PER_WEEK * MINUTES_PER_DAY));
+        : Math.floor(this.canonicalSimSeconds / (DAYS_PER_WEEK * SECONDS_PER_DAY));
     const roundedSpeed = Math.max(1, Math.min(5, Math.round(Number(data.simSpeed ?? 1)))) as SimSpeed;
     this.simSpeed = (SIM_SPEED_OPTIONS.includes(roundedSpeed) ? roundedSpeed : 1) as SimSpeed;
     this.paused = false;
@@ -2670,6 +3269,10 @@ export class SimulationEngine {
 
     this.wishes = new WishCouncilSystem();
     this.wishes.importState(data.wishes);
+    if (!data.wishes?.mode && this.settings.wishMode) {
+      this.wishes.setMode(this.settings.wishMode);
+    }
+    this.settings.wishMode = this.wishes.mode;
     // Align lastGeneratedWeek on legacy saves so loading an old save never spams duplicate past cycles
     if (!data.wishes && this.completedWishCycles > 0) {
       this.wishes.lastGeneratedWeek = this.completedWishCycles;
@@ -2730,6 +3333,11 @@ export class SimulationEngine {
     this.capabilities.importState(data.capabilities);
     this.projects = new CivilizationProjectSystem();
     this.projects.importState(data.projects);
+    this.games = new CivilizationGamesSystem();
+    this.games.importState(data.games);
+    this.ufo = new UfoLandingSystem();
+    this.ufo.importState(data.ufo);
+    this.lastOfflineReport = null;
 
     // Restore deterministic scheduler and rebuild transient spatial index & caches cleanly on load
     this.scheduler = new EventDrivenScheduler();
@@ -2810,6 +3418,7 @@ export class SimulationEngine {
       simTps: this.currentTps,
       requestedSpeed: this.paused ? 0 : this.simSpeed,
       achievedSpeed: this.paused ? 0 : this.achievedSpeed,
+      yearsPerRealHour: this.paused ? 0 : getSpeedMultiplier(this.simSpeed),
       simDaysPerMin: this.paused ? 0 : this.simDaysPerMin,
       carryingCapacity: cap.total,
       carryingCapacityBreakdown: cap,
@@ -2818,6 +3427,9 @@ export class SimulationEngine {
       modifiedChunks: this.world.persistentMods.size,
       activeWaterCells: this.world.activeWater.size,
       activePhysicsObjects: this.world.dynamicObjects.length,
+      activeAnimals: this.fauna.animals.reduce((cnt, an) => cnt + (an.alive ? 1 : 0), 0),
+      pendingScheduledEvents: this.scheduler.getTelemetry(this.tick).pendingQueueSize,
+      timeDebtSec: Number(this.accumulator.toFixed(3)),
       livingInhabitants: this.inhabitants.reduce((cnt, a) => cnt + (a.alive ? 1 : 0), 0),
       totalInhabitants: this.inhabitants.length,
       activePersistentPlans: this.inhabitants.reduce(
@@ -3136,18 +3748,22 @@ export class SimulationEngine {
         : `usesBridge=${usesBridge}, recoveredOk=${recoveredOk}`,
     });
 
-    // 16. Exact 1x–5x Authoritative Clock (10–50 sim yr/hr) & Dynamic Carrying Capacity
+    // 16. Exact 1x–5x Authoritative Clock (1/2/4/8/12 sim yr/hr) & Dynamic Carrying Capacity
     const cap = this.computeCurrentCarryingCapacity();
     const speedOptsExact =
       SIM_SPEED_OPTIONS.length === 5 &&
       SIM_SPEED_OPTIONS.every((v, i) => v === i + 1) &&
-      SIM_YEARS_PER_REAL_HOUR_AT_1X === 10 &&
-      WISH_CYCLE_REAL_SECONDS_AT_1X === 300;
+      getSpeedMultiplier(1) === 1 &&
+      getSpeedMultiplier(2) === 2 &&
+      getSpeedMultiplier(3) === 4 &&
+      getSpeedMultiplier(4) === 8 &&
+      getSpeedMultiplier(5) === 12 &&
+      WISH_CYCLE_REAL_SECONDS_AT_1X === 600;
     const capOk = cap.total >= 18 && cap.total <= cap.hardCeiling && speedOptsExact;
     results.push({
-      name: 'Dynamic Carrying Capacity & Exact 1×–5× Clock',
+      name: 'Dynamic Carrying Capacity & Exact 1×–5× Clock (1–12 yr/hr)',
       passed: capOk,
-      detail: `Capacity ${cap.total}/${cap.hardCeiling}; speeds [${SIM_SPEED_OPTIONS.join(', ')}]× (${SIM_YEARS_PER_REAL_HOUR_AT_1X}–${SIM_YEARS_PER_REAL_HOUR_AT_1X * 5} yr/hr); Wish cycle = ${WISH_CYCLE_MONTHS} sim mo (${WISH_CYCLE_REAL_SECONDS_AT_1X}s at 1×)`,
+      detail: `Capacity ${cap.total}/${cap.hardCeiling}; speeds [1/2/4/8/12 yr/hr]; Wish cadence = 10/8/6/4/2 min`,
     });
 
     // --- PLANETARY FOUNDATION UPGRADE CHECKS (17..20) ---
@@ -3360,13 +3976,13 @@ export class SimulationEngine {
       detail: `Wild fauna=${faunaSummary.totalWild}, livestock=${faunaSummary.totalLivestock}, hearths=${this.fire.hearths.length}`,
     });
 
-    // 27. Save Schema v12, Storage Escrow, Projects & Capability Progression Readiness
+    // 27. Save Schema v13, Grand Civilization Games, UFO Landings & Capability Progression Readiness
     const wishSummary = this.wishes.getSummary();
     const capRep = this.capabilities.getReport();
     results.push({
-      name: 'Save Schema v12, Wish Transactions, Projects & Capability System Ready',
-      passed: SAVE_SCHEMA_VERSION === 12 && this.society.clans.length === 6 && capRep.domainSummaries.length === 10,
-      detail: `Schema v${SAVE_SCHEMA_VERSION}, ${this.society.clans.length} clans, ${capRep.domainSummaries.length} domains, ${wishSummary.totalCouncils} council(s) logged`,
+      name: 'Save Schema v13, Games, UFO, Wishes & Capability System Ready',
+      passed: SAVE_SCHEMA_VERSION === 13 && this.society.clans.length === 6 && capRep.domainSummaries.length === 10,
+      detail: `Schema v${SAVE_SCHEMA_VERSION}, ${this.society.clans.length} clans, ${capRep.domainSummaries.length} domains, ${wishSummary.totalCouncils} council(s), ${this.games.pastEditions.length} Games, ${this.ufo.sites.length} UFO site(s)`,
     });
 
     // --- MASTER ENGINEERING CHECKS (28..30) ---
@@ -3428,7 +4044,7 @@ export class SimulationEngine {
       this.currentTps = Math.round((this.ticksInLastSec * 1000) / elapsedMs);
       this.achievedSpeed = Number((this.currentTps / 20).toFixed(2));
       this.simDaysPerMin = Number(
-        (((this.currentTps * FIXED_TIMESTEP * (SIM_HOURS_PER_REAL_MINUTE / 60)) / 24) * 60).toFixed(2)
+        (this.currentTps * (SIM_SECONDS_PER_TICK / SECONDS_PER_DAY) * 60).toFixed(2)
       );
       this.ticksInLastSec = 0;
       this.lastTpsMeasureMs = now;

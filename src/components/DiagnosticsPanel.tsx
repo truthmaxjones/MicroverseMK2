@@ -150,8 +150,26 @@ export const DiagnosticsPanel: React.FC<Props> = ({
           <div className="flex justify-between col-span-2">
             <span className="text-slate-400 font-sans">Speed (Req / Achieved)</span>
             <span className={speedShortfall ? 'text-amber-300' : 'text-emerald-300'}>
-              {diagnostics.requestedSpeed}× / {diagnostics.achievedSpeed}× ({diagnostics.simDaysPerMin} d/m)
+              {diagnostics.requestedSpeed}× / {diagnostics.achievedSpeed}× ({diagnostics.yearsPerRealHour} yr/hr · {diagnostics.simDaysPerMin} d/m)
             </span>
+          </div>
+          <div className="flex justify-between">
+            <span className="text-slate-400 font-sans">Active Animals</span>
+            <span>{diagnostics.activeAnimals}</span>
+          </div>
+          <div className="flex justify-between">
+            <span className="text-slate-400 font-sans">Pending Events</span>
+            <span>{diagnostics.pendingScheduledEvents}</span>
+          </div>
+          <div className="flex justify-between">
+            <span className="text-slate-400 font-sans">Time Debt</span>
+            <span className={diagnostics.timeDebtSec > 2 ? 'text-amber-300' : 'text-emerald-300'}>
+              {diagnostics.timeDebtSec.toFixed(1)}s
+            </span>
+          </div>
+          <div className="flex justify-between">
+            <span className="text-slate-400 font-sans">AI Rate (1m)</span>
+            <span>{diagnostics.aiDecisionsPerMin}/m</span>
           </div>
           <div className="flex justify-between">
             <span className="text-slate-400 font-sans">Chunks (Load/Act)</span>

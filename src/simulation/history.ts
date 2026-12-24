@@ -21,7 +21,9 @@ export type HistoryCategory =
   | 'agriculture'
   | 'craft'
   | 'wish'
-  | 'intervention';
+  | 'intervention'
+  | 'games'
+  | 'ufo';
 
 export type SeasonName = 'Spring' | 'Summer' | 'Autumn' | 'Winter';
 
@@ -80,7 +82,8 @@ export interface SerializedHistoryState {
  * - 30 simulated days = 1 canonical month
  * - 12 canonical months = 360 simulated days = 1 simulated year
  * - 3 months (90 days) per season: Spring (M1-M3), Summer (M4-M6), Autumn (M7-M9), Winter (M10-M12)
- * - Wish & Prayer Council Cycle: exact 10 simulated months = 300 simulated days (5 real min at 1x, 1 real min at 5x)
+ * - Simulation time scale: 1x=1 yr/hr (~6 sim days/real min), 2x=2, 3x=4, 4x=8, 5x=12 sim yr/real hr
+ * - Wish intervals: 1x=10m, 2x=8m, 3x=6m, 4x=4m, 5x=2m real-time equivalent
  */
 export const DAYS_PER_WEEK = 7;
 export const DAYS_PER_MONTH = 30;

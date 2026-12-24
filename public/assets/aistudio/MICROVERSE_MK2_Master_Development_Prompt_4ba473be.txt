@@ -1,0 +1,503 @@
+# MICROVERSE MK2
+## MASTER DEVELOPMENT MILESTONE
+### Civilization Evolution, Simulation Time, Offline Progression, UI Overhaul & Grand Civilization Games
+
+Repository: `truthmaxjones/MicroverseMK2`
+
+## Mission
+
+Continue developing the existing MICROVERSE MK2 project. Do not create a disconnected prototype or replace functioning systems unnecessarily.
+
+Build a more immersive, stable, visually impressive autonomous civilization simulation where inhabitants genuinely live, learn, invent, construct, cooperate, compete, and evolve.
+
+The player is an observing and occasionally intervening god-like presence. The player creates opportunities; the inhabitants create civilization.
+
+## Development rules
+
+1. Inspect the current GitHub `main` branch and existing architecture before changing anything.
+2. Reuse and improve existing systems instead of introducing unnecessary duplicates.
+3. Preserve existing functionality, world data, simulation systems, and save compatibility.
+4. Implement real mechanics, not decorative placeholders or disconnected catalogue entries.
+5. Keep simulated and rendered positions, dimensions, collisions, structures, inventories, activities, and outcomes consistent.
+6. Preserve deterministic behavior where appropriate.
+7. Maintain strong performance on modest mobile hardware and desktop.
+8. Add or update automated tests for major systems.
+9. Implement safe save-schema migrations.
+10. Build and validate before declaring completion.
+11. Document incomplete functionality honestly.
+12. Do not silently remove existing features to simplify implementation.
+
+---
+
+# 1. Simulation time overhaul
+
+Replace the current excessively accelerated schedule with this proposed time scale:
+
+| Speed | Simulated years per real hour |
+|---|---:|
+| 1× | 1 year |
+| 2× | 2 years |
+| 3× | 4 years |
+| 4× | 8 years |
+| 5× | 12 years |
+
+At 1×, approximately one real minute represents six simulated days.
+
+Use one authoritative canonical simulation clock for:
+
+- Human aging, childhood, adulthood, reproduction, pregnancy, lifespans, and mortality.
+- Agriculture and animal growth.
+- Construction.
+- Learning and education.
+- Inventions and technological progression.
+- Trade and economy.
+- Climate and environmental changes.
+- Wishes.
+- Annual competitions.
+- Historical records.
+- Offline progression.
+
+Changing speed must not create inconsistent biological or historical behavior. Rendering performance must never silently change the intended passage of simulation time. Preserve simulation time debt when the engine cannot process scheduled work immediately.
+
+Provide 1×–5× controls, a clear simulated date and year, a speed indicator, upcoming-event countdowns, and accurate catch-up behavior.
+
+# 2. Wish system overhaul
+
+Add three selectable wish-management modes:
+
+**Manual Approval:** Every clan wish waits for the player's decision.
+
+**Automatic Acceptance:** Automatically grant valid wishes.
+
+**Automatic Acceptance with Safeguards:** Automatically grant reasonable, affordable, safe wishes while holding extraordinary or resource-intensive requests for player approval.
+
+Add:
+
+- Accept All.
+- Individual accept, decline, and ignore controls.
+- Wish history, clan/requester identification, and grant notifications.
+- Transaction records and clear explanations for failed requests.
+- Duplicate-reward protection and reliable transaction rollback.
+- Persistent wish status.
+
+Automatic acceptance must not exhaust critical food reserves, essential building materials, emergency supplies, or other protected resources.
+
+Preserve the existing wish-generation architecture while correcting stale documentation and inconsistent cycle descriptions.
+
+## Wish frequency
+
+| Speed | Interval between wish cycles |
+|---|---:|
+| 1× | 10 minutes |
+| 2× | 8 minutes |
+| 3× | 6 minutes |
+| 4× | 4 minutes |
+| 5× | 2 minutes |
+
+Keep wish scheduling consistent during offline progression. Prevent duplicate wish generation during catch-up or save restoration.
+
+# 3. Optional offline progression
+
+Let the player choose whether the world continues progressing while the application is closed.
+
+Settings:
+
+- Offline progression ON.
+- Offline progression OFF.
+- Configurable maximum catch-up duration.
+
+When enabled, civilization continues developing while the player is away. When disabled, the simulation pauses when the application closes.
+
+Offline progression must account for population changes, births and deaths, family development, construction, resource production and consumption, crop growth and harvests, animal breeding and growth, inventions, learning, trade, diplomacy, wishes, annual competitions, and significant historical events.
+
+Use the existing event-driven scheduler and three-tier simulation architecture. Do not simulate every individual frame while offline. Use efficient causal and statistical progression where appropriate while preserving meaningful outcomes.
+
+On return, provide a catch-up report showing simulated years elapsed, population changes, births and deaths, new buildings and settlements, inventions and discoveries, economic changes, clan relationships, major events, wishes granted, competition results, and significant emergencies.
+
+Prevent duplicate events, rewards, and annual competitions. Apply a configurable catch-up limit and avoid destabilizing processing spikes.
+
+# 4. Autonomous navigation and stuck recovery
+
+Improve inhabitant movement and pathfinding. Inhabitants must not remain indefinitely stuck on trees, roofs, furniture, hills, construction sites, doorways, stairs, ladders, terrain obstacles, or other inhabitants.
+
+Implement stuck detection based on actual movement and task progress. When an inhabitant is stuck:
+
+1. Detect insufficient movement or failed progress.
+2. Determine the obstruction or navigation failure.
+3. Recalculate the route and try alternatives.
+4. Interact with doors or usable structures when appropriate.
+5. Use stairs, ladders, bridges, and other traversal systems.
+6. Attempt safe recovery if necessary.
+7. Abandon impossible routes and choose another goal.
+
+Avoid repeatedly attempting the same impossible route. Add diagnostics explaining why an inhabitant cannot reach a destination. Navigation must respect actual collision, terrain, elevation, and physical structure geometry.
+
+# 5. Functional homes and construction
+
+Make homes genuinely functional. Inhabitants should enter and exit through doors, open and close doors, sleep in beds, select appropriate sleeping arrangements, use rooms, move through interiors, interact with windows, use furniture and work areas, store and retrieve belongings, and expand homes as families grow.
+
+Support larger family houses, multiple bedrooms, kitchens, storage rooms, workshops, dining spaces, multi-story buildings, estates, and community buildings.
+
+Construction must create actual physical structures. Prevent floating or disconnected components. Integrate doors, windows, stairs, ladders, floors, roofs, furniture, and storage with navigation and interaction systems. Preserve modular construction and culturally influenced clan building styles.
+
+# 6. Agriculture and food production
+
+Expand autonomous agriculture. Allow inhabitants to discover, develop, and construct farms, large fields, vegetable gardens, orchards, greenhouses, irrigation systems, agricultural storage, food-processing facilities, community farms, and commercial farms.
+
+Expand crop varieties and farming techniques. Implement planting, growing, harvesting, seed collection, crop storage, soil management, crop rotation, irrigation, food processing, cooking, preservation, and seasonal preparation.
+
+Farming must be a real simulated activity with physical crops, resource requirements, labor, and harvest outcomes. Improve food security and population survival.
+
+# 7. Animal husbandry and fishing
+
+Allow inhabitants to domesticate, raise, breed, and use livestock, including chickens, ducks, cows, pigs, sheep, goats, and other suitable domestic animals.
+
+Animals need food, water, shelter, reproduction, growth, health, movement, and care. Support production of eggs, milk, meat, wool, leather, and other animal-derived resources. Allow construction of barns, coops, stables, pastures, and animal shelters.
+
+Develop fishing as a complete food and economic system across lakes, rivers, and oceans. Support different fish species, rods, nets, traps, boats, fish processing, preservation, and markets. Harvesting must respond to ecological conditions and sustainability.
+
+# 8. Material discovery and technological development
+
+Expand discovery and meaningful use of stone varieties, clay, ceramics, sand, glass, copper, iron, tin, silver, gold, coal, fuels, rare minerals, crystals, advanced alloys, timber varieties, plant fibers, leather, and textiles.
+
+Discovery must lead to understanding and application:
+
+1. Encounter an unfamiliar material.
+2. Recognize and investigate it.
+3. Experiment with its properties.
+4. Discover processing techniques.
+5. Develop tools and manufacturing methods.
+6. Teach the knowledge to others.
+7. Apply it to useful construction and inventions.
+
+Allow discoveries to spread through trade, teaching, exploration, and inter-clan relationships. Preserve creative problem-solving and hybrid invention systems. Do not rely exclusively on fixed recipes.
+
+# 9. Transportation and infrastructure
+
+Allow inhabitants to discover, invent, construct, operate, and maintain carts, wagons, animal-powered transport, boats, ferries, cargo ships, railways, motor vehicles, tractors, aircraft, advanced transportation, and spacecraft.
+
+Vehicles need real manufacturing, ownership, operators, passenger and cargo capacity, fuel or energy, maintenance, physical movement, route planning, and storage or parking.
+
+Integrate transportation with roads, bridges, settlements, and the economy. Preserve the existing 1.5× travel-speed benefit when road coverage requirements are met. Expand autonomous bridge and ladder construction.
+
+# 10. Storage expansion
+
+Allow inhabitants to construct and use additional storage whenever needed. Support crates, barrels, baskets, sacks, shelves, cabinets, sheds, granaries, silos, root cellars, warehouses, cold storage, fuel depots, and industrial storage.
+
+Storage must support actual inventories, ownership, accessibility, and capacity. Inhabitants should organize and redistribute goods and proactively expand capacity by constructing containers, enlarging facilities, building warehouses, establishing specialized storage, or relocating supplies.
+
+Remove artificial global storage bottlenecks. Wish rewards and inventory transfers must use reliable overflow handling and escrow.
+
+# 11. Survivability and prosperity
+
+Increase survivability without making inhabitants invincible. Improve food reserves, emergency supplies, shelter, winter preparation, insulation, sanitation, clean water, medical care, disease prevention, family support, and disaster recovery.
+
+Make inhabitants better at recognizing and preventing threats. Encourage sustainable population growth and prosperous settlements without sacrificing simulation quality. Maintain meaningful aging, mortality, reproduction, and ecological limitations.
+
+# 12. Inter-clan discovery and cooperation
+
+Encourage clans to encounter one another earlier and more naturally through exploration, expeditions, resource discovery, river and coastal exploration, roads, and trade routes.
+
+After contact, enable friendships, partnerships, cross-clan marriages, mixed ancestry, extended families, migration, shared communities, teaching, apprenticeships, specialists, shared discoveries, schools, barter, currency, markets, resource agreements, alliances, treaties, rivalries, conflicts, and negotiations.
+
+Never force pairings or guarantee reproduction.
+
+Allow clans to specialize naturally in agriculture, construction, mining, metallurgy, exploration, transportation, trade, education, or invention. Their development should create interdependence and meaningful differences.
+
+# 13. The Grand Civilization Games
+
+Create a major recurring annual world event called **THE GRAND CIVILIZATION GAMES**.
+
+Every simulated year, all six clans select one athlete to represent them. The games must be real simulated competitions that the player can watch, not just background calculations followed by a leaderboard.
+
+## Annual hosting
+
+The host location rotates among the six clan territories. Each year, a different clan hosts, prepares competition grounds, welcomes visiting clans, and displays its colors, flags, and banners.
+
+Eventually, clans may collectively develop a permanent international stadium. Do not force it into existence; let it emerge through autonomous construction and cooperation.
+
+## Athlete selection
+
+Each clan autonomously selects one representative, considering strength, speed, stamina, intelligence, creativity, problem-solving, experience, training, personality, willingness, and previous performance.
+
+Allow athletes to train and prepare. Avoid automatically selecting the same individual every year. Athletes must be real inhabitants with actual attributes and histories.
+
+## Five scored competitions
+
+**Event 1 — Strength:** Lifting, carrying, pushing, or moving heavy objects. Use actual strength, endurance, body attributes, and physical interaction.
+
+**Event 2 — Speed:** Race across a challenging course. Use actual movement, stamina, terrain, navigation, and physical performance.
+
+**Event 3 — Invention and Creative Problem-Solving:** Give each athlete a challenge requiring a creative invention or construction. Examples include building a device to move an object, designing a mechanism to cross an obstacle, creating a useful tool, or developing a structure to solve a physical problem. Athletes must use available materials, knowledge, and tools. Judge actual usefulness, effectiveness, and completion—not a random result.
+
+**Event 4 — The Great Maze:** Create an actual navigable maze. Athletes physically navigate it. Vary layouts, complexity, obstacles, and routes each year. Evaluate completion time, successful navigation, and mistakes.
+
+**Event 5 — The Great Survival Challenge:** Place each athlete in a simulated wilderness environment with limited supplies. Challenges include finding food and clean water, building shelter, making fire, navigating difficult terrain, managing energy and health, and adapting to changing conditions. Vary environments among forests, mountains, deserts, frozen terrain, islands, and other suitable biomes. Judge actual survival performance and task completion.
+
+## Scoring
+
+| Placement | Points |
+|---|---:|
+| 1st | 6 |
+| 2nd | 5 |
+| 3rd | 4 |
+| 4th | 3 |
+| 5th | 2 |
+| 6th | 1 |
+
+There are five scored events. Maximum regular competition score: **30 points per clan**.
+
+The clan with the highest combined score wins. Use deterministic, explainable scoring based on actual outcomes.
+
+## Championship tiebreaker — Armed Combat
+
+If two or more clans finish with equal championship points, use the requested final armed-combat death match to determine the winner. This is exclusively a tiebreaker, not a regular scored event.
+
+Combat must use actual simulated physical attributes, equipment, weapons, armor, health, injuries, and survival outcomes. Determine the outcome through the simulation rather than randomly selecting a winner. Death is permanent and recorded in world history. Do not trigger combat when there is no championship tie.
+
+## Training and sporting culture
+
+Introduce training grounds, gyms, practice arenas, athletic coaching, training routines, athlete records, legendary competitors, sporting traditions, and clan rivalries. Competition performance should influence reputation, prestige, and cultural development.
+
+# 14. Player spectator experience
+
+The player must be able to **watch the Grand Civilization Games every simulated year**. Do not merely calculate results in the background.
+
+Create a dedicated Games Spectator Mode.
+
+## Before the games
+
+Provide an upcoming-event countdown, host clan and location, athlete announcements, clan standings, training progress, event schedule, and notifications. Let the player enter spectator mode before the opening ceremony.
+
+## During the games
+
+Create an immersive sporting presentation with an opening ceremony, clan flags and colors, spectator crowds, athlete introductions, announcements, live scoreboards and standings, automatic camera switching, athlete-follow camera, close-ups, wide stadium views, camera controls, event progress, on-screen commentary, crowd reactions, and a championship ceremony.
+
+Use actual simulation events and real inhabitant behavior. Let the player follow any competitor and switch between:
+
+- Automatic broadcast camera.
+- Individual athlete camera.
+- Free spectator camera.
+- Overhead competition view.
+
+Keep presentation responsive and mobile-friendly.
+
+## After the games
+
+Provide final standings, event-by-event results, athlete statistics, winning clan, historical records, and replay or recorded highlights where supported, followed by the championship ceremony and UFO reward sequence.
+
+If offline progression causes the games to occur while the player is away, preserve actual results and offer a historical recap or replay-style presentation upon return. Do not fabricate replays or imply detailed actions were recorded when they were not.
+
+# 15. Legendary UFO landing reward
+
+The annual winning clan receives a mysterious legendary UFO landing at or near its settlement.
+
+## Cinematic arrival
+
+1. Strange lights appear in the sky.
+2. Inhabitants notice the approaching object.
+3. The UFO becomes visible.
+4. The craft descends.
+5. The UFO lands near the winning clan's settlement.
+6. A mysterious landing site is established.
+7. A reward cache becomes accessible.
+8. The winning clan investigates unfamiliar materials and technology.
+
+Use impressive lighting, sound design where available, particle effects, and cinematic camera presentation. Avoid disruptive flashing or strobing.
+
+## Reward contents
+
+Provide substantial rewards such as rare alien alloys, advanced circuitry, energy crystals, unknown minerals, advanced manufacturing components, scientific data, research artifacts, advanced energy technology, medical technology, advanced tools, transportation components, and mysterious artifacts.
+
+Rewards should accelerate progress without instantly unlocking every advanced technology.
+
+## Technology integration
+
+The winning clan must investigate and understand alien materials. Implement material identification, experimentation, research, processing, tool development, manufacturing, knowledge sharing, and technology adoption.
+
+Other clans may eventually discover the landing site, trade with winners, learn about the technology, or attempt to obtain it through diplomacy or conflict.
+
+Preserve meaningful world ownership, physical locations, inventories, and technological consequences. Record each landing in civilization history and prevent duplicate reward generation.
+
+# 16. Clan prestige and competition history
+
+Competition results must have lasting consequences.
+
+Track annual champions, historical points, event victories, individual athlete achievements, records, host-clan history, UFO landing locations, reward distributions, legendary athletes, and championship streaks.
+
+Winning clans gain prestige and influence. Prestige may affect diplomacy, trade relationships, cultural reputation, migration interest, recruitment, education, and relationships between clans.
+
+Allow rivalries and friendships to develop naturally. Make competition history viewable through the civilization history interface.
+
+# 17. Complete UI and user experience overhaul
+
+Make the interface substantially more visually attractive, informative, intuitive, and enjoyable. It should feel like a polished civilization strategy game rather than a basic debug interface.
+
+Preserve the actual 3D world as the primary focus. Use attractive, expandable information panels and contextual controls.
+
+## Main dashboard
+
+Display live information including world year, simulation speed, total population, population by clan, births and deaths, family statistics, wealth, economy, food reserves, stockpiles, shelters, farms, livestock, inventions, technology, construction, trade, diplomacy, and major world events.
+
+## Clan dashboard
+
+Each clan should have a distinctive identity, color and emblem, population, families, leader, wealth, resources, settlements, buildings, technology, inventions, relationships, prestige, competition history, and athlete information.
+
+## Civilization Atlas
+
+Improve the atlas to provide an engaging overview of the world and its civilizations.
+
+## Family and population interface
+
+Provide family trees, individual biographies, relationships, birth and death history, skills, ambitions, achievements, current activity, and employment or specialization.
+
+## Events Center
+
+Create one central place for wishes, competitions, UFO landings, births, deaths, inventions, discoveries, construction milestones, trade agreements, diplomacy, disasters, and significant historical events.
+
+## Technology interface
+
+Make technological development easy to understand. Show discovered materials, known techniques, inventions, research progress, knowledge sharing, manufacturing capability, and advanced technology opportunities.
+
+## Controls and mobile usability
+
+Redesign controls for intuitive mobile and desktop use. Provide large readable simulation-speed controls, easy camera rotation and zoom, follow-inhabitant mode, simple clan selection, pause and resume, easy wish access, contextual actions, expandable and collapsible panels, clear notifications, consistent navigation, touch-friendly interaction areas, and minimal clutter.
+
+Adapt to different screen sizes. Mobile users must comfortably navigate without covering the entire world view.
+
+# 18. Performance and stability
+
+Performance is a major priority. Improve the existing architecture instead of simply reducing simulation quality.
+
+Preserve and strengthen event-driven scheduling, nearby full-fidelity simulation, regional batched simulation, distant causal simulation, hierarchical spatial partitioning, persistent goals, efficient pathfinding, safe navigation caches, batched voxel and construction updates, event-based crop growth, regional animal simulation, efficient rendering, and inventory batching.
+
+Avoid unnecessary full-world recalculations. Prevent AI agents from repeatedly waking when no meaningful event requires them to update. Keep distant civilizations progressing without requiring full-detail simulation for every individual.
+
+Add a performance dashboard showing FPS, active inhabitants, active animals, loaded chunks, AI decisions, simulation throughput, pending events, time debt, and rendering workload.
+
+Prioritize stable performance on modest Android devices. Do not sacrifice simulation correctness to improve displayed FPS.
+
+# 19. Save system and data integrity
+
+Extend the save system safely. Persist:
+
+- Canonical simulation time and simulation speed.
+- Offline progression settings and last simulation timestamp.
+- Wish settings and history.
+- Clan identities and relationships.
+- Competition schedules, athlete records, outcomes, host rotation, and championship standings.
+- UFO landing history and rewards.
+- Technology discoveries.
+- New buildings and animal populations.
+- Inventories and historical events.
+
+Implement safe migrations from the existing save schema. Ensure old worlds load without losing civilization progress.
+
+Prevent duplicate annual competitions, UFO rewards, wishes, or event records after reloads.
+
+# 20. Testing and acceptance criteria
+
+Add comprehensive automated tests.
+
+## Time
+- Correct advancement at all five speeds.
+- Accurate canonical clock behavior.
+- Consistent aging.
+- Consistent annual scheduling.
+- Wish intervals.
+- No time duplication during offline catch-up.
+
+## Wishes
+- All three modes.
+- Accept All.
+- Safeguards.
+- Transaction integrity.
+- Failure handling.
+- History accuracy.
+- Duplicate prevention.
+
+## Offline progression
+- ON and OFF behavior.
+- Catch-up limits.
+- Correct population changes.
+- Correct construction and resource progression.
+- Annual event scheduling.
+- No duplicate rewards or events.
+
+## Navigation
+- Stuck detection.
+- Route recalculation.
+- Doors, stairs, ladders, bridges, and recovery behavior.
+
+## Homes and resources
+- Bed usage.
+- Door interaction.
+- Storage expansion.
+- Agricultural production.
+- Animal care.
+- Fishing.
+- Resource discovery.
+
+## Civilization
+- Inter-clan encounters.
+- Teaching.
+- Trade.
+- Cross-clan relationships.
+- Knowledge transfer.
+- Transportation.
+
+## Grand Civilization Games
+- One athlete selected per clan.
+- Six clans participate.
+- Five scored events.
+- Actual simulated event outcomes.
+- Correct scoring.
+- Maximum 30 regular points per clan.
+- Correct championship calculation.
+- Tiebreaker only when required.
+- Six-year host rotation.
+- Annual event scheduling.
+- Spectator camera behavior.
+- Historical results.
+- One UFO reward per winning clan per annual championship.
+
+## UI
+- Mobile and desktop responsiveness.
+- Accessible controls.
+- Correct live information.
+- Clan dashboard.
+- Events Center.
+- Spectator mode.
+- No overlapping or inaccessible controls.
+
+## Performance
+- Measure simulation throughput.
+- Test increasing population sizes.
+- Test offline catch-up.
+- Test multiple concurrent systems.
+- Verify distant simulation remains causally consistent.
+
+# FINAL DEVELOPMENT OBJECTIVE
+
+Deliver a unified, functioning MICROVERSE MK2 experience.
+
+The player should be able to:
+
+1. Start or load a civilization.
+2. Select simulation speed.
+3. Choose wish-management behavior.
+4. Enable or disable offline progression.
+5. Watch inhabitants independently develop their lives.
+6. Observe families grow and settlements expand.
+7. Watch inhabitants discover materials and invent technologies.
+8. Observe clans encounter, cooperate, trade, and compete.
+9. Watch the Grand Civilization Games every simulated year.
+10. Follow individual athletes and observe actual competition.
+11. See the annual championship determined.
+12. Witness the winning clan receive its legendary UFO landing.
+13. Observe how alien materials and technology affect civilization.
+14. Leave the world running and return to meaningful developments.
+
+The world should feel alive, persistent, surprising, and increasingly sophisticated.
+
+**Core design principle: The player creates opportunity. The inhabitants create civilization.**
