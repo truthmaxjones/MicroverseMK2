@@ -729,8 +729,8 @@ export class FaunaSystem {
         const sp = stockpiles.find((s) => s.clanId === a.clanId);
         const hh = a.householdId ? households.find((h) => h.id === a.householdId) : null;
         const feedAvailable = def.feedMaterials.reduce((sum, mat) =>
-          sum + getItemCount(hh?.inventory ?? sp?.inventory ?? { items: [] } as any, mat)
-          + (hh && sp ? getItemCount(sp.inventory, mat) : 0), 0);
+          sum + (hh ? getItemCount(hh.inventory, mat) : 0)
+          + (sp ? getItemCount(sp.inventory, mat) : 0), 0);
         const care = scoreLivestockCare({
           hunger: a.hunger,
           thirst: a.thirst,
