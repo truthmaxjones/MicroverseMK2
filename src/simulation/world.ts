@@ -789,6 +789,7 @@ export class VoxelWorld {
       for (let lx = 2; lx < CHUNK_SIZE - 2; lx++) {
         const wx = worldX0 + lx;
         const wz = worldZ0 + lz;
+        const centralBasinFactor = this.legacySingleValley ? 0 : getCentralBasinResourceFactor(wx, wz);
         const colIdx = lz * CHUNK_SIZE + lx;
         const sy = heights[colIdx];
         const surfaceMat = voxels[voxelIndex(lx, sy, lz)] as MaterialId;
