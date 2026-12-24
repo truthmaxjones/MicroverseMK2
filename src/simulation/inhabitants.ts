@@ -99,6 +99,8 @@ export type AgentActionType =
   | 'IDLE'
   | 'MOVE'
   | 'HARVEST'
+  | 'MINE'
+  | 'CLEAR_SITE'
   | 'FELL_TREE'
   | 'COLLECT_BUNDLE'
   | 'SPLIT_FIREWOOD'
