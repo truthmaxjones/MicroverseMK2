@@ -49,6 +49,8 @@ export interface ModularComponent {
   widthM: number;
   heightM: number;
   lengthM: number;
+  /** World-space component center in meters; required for safe automatic joint inference. */
+  positionM?: { x: number; y: number; z: number };
   loadBearing: boolean;
   doorwayOpen?: boolean;
   lockedByHouseholdId?: string | null;
@@ -214,6 +216,7 @@ export class ModularConstructionSystem {
     widthM?: number;
     heightM?: number;
     lengthM?: number;
+    positionM?: { x: number; y: number; z: number };
     investedMaterialQty?: number;
     lockedByHouseholdId?: string | null;
     storyLevel?: number;
@@ -243,6 +246,7 @@ export class ModularConstructionSystem {
       widthM: Number((params.widthM ?? defaults.w).toFixed(2)),
       heightM: Number((params.heightM ?? defaults.h).toFixed(2)),
       lengthM: Number((params.lengthM ?? defaults.l).toFixed(2)),
+      positionM: params.positionM ? { ...params.positionM } : undefined,
       loadBearing: defaults.loadBearing,
       doorwayOpen: params.kind === 'door_hinged' ? true : undefined,
       lockedByHouseholdId: params.kind === 'door_hinged' ? (params.lockedByHouseholdId ?? null) : undefined,
@@ -261,7 +265,46 @@ export class ModularConstructionSystem {
     };
 
     this.components.push(comp);
+    if (comp.positionM) this.autoConnectAdjacentComponents(comp, params.day);
     return comp;
+  }
+
+  /**
+   * Automatically fastens only components with explicit world-space placement and
+   * a real face contact/overlap. Components without coordinates are never guessed.
+   */
+  private autoConnectAdjacentComponents(component: ModularComponent, day: number): void {
+    const pos = component.positionM;
+    if (!pos) return;
+    const isTimber = (id: MaterialId) => [MaterialId.WOOD, MaterialId.TIMBER_PLANK, MaterialId.TIMBER_STAIR, MaterialId.TIMBER_BRIDGE].includes(id);
+    const isMetal = (id: MaterialId) => [MaterialId.IRON_INGOT, MaterialId.STEEL_INGOT, MaterialId.BRONZE_INGOT, MaterialId.ALLOY_PLACEHOLDER].includes(id as any);
+    for (const other of this.components) {
+      if (other.id === component.id || other.propertyId !== component.propertyId || !other.positionM) continue;
+      if (!(component.loadBearing || other.loadBearing)) continue;
+      const a = component.positionM;
+      const b = other.positionM;
+      const overlapX = (component.widthM + other.widthM) / 2 - Math.abs(a.x - b.x);
+      const overlapY = (component.heightM + other.heightM) / 2 - Math.abs(a.y - b.y);
+      const overlapZ = (component.lengthM + other.lengthM) / 2 - Math.abs(a.z - b.z);
+      const overlaps = [overlapX, overlapY, overlapZ];
+      const touching = overlaps.every((v) => v >= -0.06) && overlaps.some((v) => Math.abs(v) <= 0.06)
+        && overlaps.filter((v) => v > 0.12).length >= 2;
+      if (!touching) continue;
+      const timberPair = isTimber(component.materialId) && isTimber(other.materialId);
+      const metalPair = isMetal(component.materialId) || isMetal(other.materialId);
+      const jointKind: StructuralJointKind = metalPair ? 'bolt' : timberPair ? 'wooden_peg' : 'friction_fit';
+      const connectionMaterialId = metalPair
+        ? (isMetal(component.materialId) ? component.materialId : other.materialId)
+        : timberPair ? MaterialId.WOOD : MaterialId.RAW_STONE;
+      this.connectComponents({
+        componentAId: other.id,
+        componentBId: component.id,
+        jointKind,
+        connectionMaterialId,
+        quantity: Math.max(1, Math.ceil((component.loadBearing && other.loadBearing ? 500 : 250) / 250)),
+        day,
+      });
+    }
   }
 
   /**
@@ -693,6 +736,7 @@ export class ModularConstructionSystem {
         widthM: 3.6 * scale,
         heightM: 0.6,
         lengthM: 3.6 * scale,
+        positionM: { x: 0, y: 0.3, z: 0 },
       }),
       this.addComponent({
         propertyId: params.propertyId,
@@ -703,6 +747,7 @@ export class ModularConstructionSystem {
         widthM: 3.6 * scale,
         heightM: 2.35 * scale,
         lengthM: 0.35,
+        positionM: { x: 0, y: 1.775 * scale, z: -1.625 * scale },
       }),
       this.addComponent({
         propertyId: params.propertyId,
@@ -713,6 +758,7 @@ export class ModularConstructionSystem {
         widthM: 1.05 * scale,
         heightM: 2.15 * scale,
         lockedByHouseholdId: params.ownerHouseholdId,
+        positionM: { x: 0, y: 1.675 * scale, z: -1.625 * scale },
       }),
       this.addComponent({
         propertyId: params.propertyId,
@@ -723,6 +769,7 @@ export class ModularConstructionSystem {
         widthM: 3.8 * scale,
         heightM: 1.15 * scale,
         lengthM: 3.8 * scale,
+        positionM: { x: 0, y: 3.525 * scale, z: 0 },
       }),
       this.addComponent({
         propertyId: params.propertyId,
@@ -733,6 +780,7 @@ export class ModularConstructionSystem {
         widthM: 1.1 * scale,
         heightM: 0.65 * scale,
         lengthM: 2.05 * scale,
+        positionM: { x: 0, y: 0.625 * scale, z: 0.55 * scale },
       })
     );
 
@@ -747,6 +795,7 @@ export class ModularConstructionSystem {
           widthM: 1.2 * scale,
           heightM: 2.4 * scale,
           lengthM: 2.6 * scale,
+          positionM: { x: 1.2 * scale, y: 1.5 * scale, z: 0 },
         })
       );
     }
