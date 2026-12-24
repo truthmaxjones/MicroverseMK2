@@ -889,7 +889,8 @@ export class ModularConstructionSystem {
     if (idx < 0) {
       return { success: false, componentId, recoveredMaterials: [], reason: 'Component not found.' };
     }
-    const [comp] = this.components.splice(idx, 1);\n    this.connections = this.connections.filter((joint) => joint.componentAId !== componentId && joint.componentBId !== componentId);
+    const [comp] = this.components.splice(idx, 1);
+    this.connections = this.connections.filter((joint) => joint.componentAId !== componentId && joint.componentBId !== componentId);
     const eng = getMaterialEngineeringProperties(comp.materialId, comp.quality);
     const condRatio = Math.max(0.2, comp.condition / 100);
     const recoveryFraction = Math.min(0.85, Math.max(0.35, 0.42 + condRatio * 0.32 + eng.workability * 0.14));
@@ -1041,7 +1042,8 @@ export class ModularConstructionSystem {
 
   public exportState(): SerializedModularConstructionState {
     return {
-      components: JSON.parse(JSON.stringify(this.components)),\n      connections: JSON.parse(JSON.stringify(this.connections)),
+      components: JSON.parse(JSON.stringify(this.components)),
+      connections: JSON.parse(JSON.stringify(this.connections)),
       blueprints: JSON.parse(JSON.stringify(this.blueprints)),
       nextComponentSeq: this.nextComponentSeq,
       nextBlueprintSeq: this.nextBlueprintSeq,
@@ -1060,7 +1062,9 @@ export class ModularConstructionSystem {
       this.totalDismantles = 0;
       return;
     }
-    this.components = JSON.parse(JSON.stringify(data.components ?? []));\n    this.connections = JSON.parse(JSON.stringify(data.connections ?? []));\n    this.nextConnectionSeq = this.connections.reduce((max, joint) => Math.max(max, Number(joint.id.split('_').pop()) || 0), 0) + 1;
+    this.components = JSON.parse(JSON.stringify(data.components ?? []));
+    this.connections = JSON.parse(JSON.stringify(data.connections ?? []));
+    this.nextConnectionSeq = this.connections.reduce((max, joint) => Math.max(max, Number(joint.id.split('_').pop()) || 0), 0) + 1;
     this.blueprints = JSON.parse(JSON.stringify(data.blueprints ?? []));
     this.nextComponentSeq = Number(data.nextComponentSeq ?? this.components.length + 1);
     this.nextBlueprintSeq = Number(data.nextBlueprintSeq ?? this.blueprints.length + 1);
