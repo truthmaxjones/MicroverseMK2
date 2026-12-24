@@ -40,5 +40,8 @@ jobs:
       - name: Sleep recovery regression
         run: npm run test:sleep-recovery
 
+      - name: Civilization coordination regression
+        run: npm run test:coordination
+
       - name: Production build
         run: npm run build
