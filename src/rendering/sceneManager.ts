@@ -52,6 +52,10 @@ export interface RenderTelemetrySnapshot {
   totalSimulatedPeople: number;
   culledPeople: number;
   heapUsedMb: number | null;
+  drawCalls: number;
+  renderedTriangles: number;
+  geometryCount: number;
+  textureCount: number;
   activeQualityTier: ConcreteQualityTier;
   requestedQualityPreset: QualityPresetId;
   cameraGeoLabel: string;
@@ -1235,6 +1239,10 @@ export class MicroverseSceneManager {
       totalSimulatedPeople: this.totalSimulatedPeople,
       culledPeople: this.culledPeople,
       heapUsedMb,
+      drawCalls: this.renderer.info.render.calls,
+      renderedTriangles: this.renderer.info.render.triangles,
+      geometryCount: this.renderer.info.memory.geometries,
+      textureCount: this.renderer.info.memory.textures,
       activeQualityTier: this.engine.perf.activeTier,
       requestedQualityPreset: this.engine.perf.requestedPreset,
       cameraGeoLabel: this.lastCameraGeoLabel,
