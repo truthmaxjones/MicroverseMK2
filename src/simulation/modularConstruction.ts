@@ -734,7 +734,7 @@ export class ModularConstructionSystem {
         materialId: MaterialId.RAW_STONE,
         day: params.day,
         widthM: 3.6 * scale,
-        heightM: 0.6,
+        heightM: 0.6 * scale,
         lengthM: 3.6 * scale,
         positionM: { x: 0, y: 0.3, z: 0 },
       }),
