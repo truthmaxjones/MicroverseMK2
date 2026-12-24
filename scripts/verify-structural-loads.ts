@@ -1,0 +1,54 @@
+import { MaterialId } from '../src/simulation/materials';
+import { ModularConstructionSystem } from '../src/simulation/modularConstruction';
+
+function assert(condition: unknown, message: string): asserts condition {
+  if (!condition) throw new Error(message);
+}
+
+const construction = new ModularConstructionSystem();
+const unsupported = construction.evaluatePropertyStructuralIntegrity('unsupported-house', 0);
+assert(!unsupported.valid, 'A property without a foundation must not be considered structurally valid.');
+assert(!unsupported.foundationPresent, 'Missing foundation must be reported explicitly.');
+
+construction.addComponent({
+  propertyId: 'test-house',
+  clanId: 'test-clan',
+  kind: 'foundation',
+  materialId: MaterialId.STONE_BRICK,
+  day: 1,
+});
+const column = construction.addComponent({
+  propertyId: 'test-house',
+  clanId: 'test-clan',
+  kind: 'beam_column',
+  materialId: MaterialId.TIMBER_PLANK,
+  day: 1,
+  widthM: 0.35,
+  lengthM: 0.35,
+});
+construction.addComponent({
+  propertyId: 'test-house',
+  clanId: 'test-clan',
+  kind: 'wall_section',
+  materialId: MaterialId.TIMBER_PLANK,
+  day: 1,
+});
+
+const safe = construction.evaluatePropertyStructuralIntegrity('test-house', 100);
+assert(safe.valid, `A modest imposed load should be supported: ${safe.reason}`);
+assert(safe.safetyFactor === 4, 'Structural assessment must retain its documented 1:4 safety factor.');
+assert(safe.supportCapacityKg > safe.deadLoadKg, 'Support capacity must exceed the structure dead load.');
+assert(safe.weakestComponentId !== null, 'Assessment must identify its weakest load-bearing component.');
+
+const overload = construction.evaluatePropertyStructuralIntegrity('test-house', safe.remainingLoadKg + 1000);
+assert(!overload.valid, 'Loads above remaining capacity must be rejected.');
+
+column.condition = 20;
+const damaged = construction.evaluatePropertyStructuralIntegrity('test-house', 100);
+assert(damaged.supportCapacityKg < safe.supportCapacityKg, 'Damaged components must reduce calculated support capacity.');
+
+construction.components.find((component) => component.kind === 'foundation')!.condition = 0;
+const failedFoundation = construction.evaluatePropertyStructuralIntegrity('test-house', 0);
+assert(!failedFoundation.valid, 'A failed foundation must invalidate the structural load path.');
+
+console.log('PASS: structural load paths reject missing foundations and overloads, and account for component damage.');
