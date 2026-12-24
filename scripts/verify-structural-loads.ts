@@ -77,6 +77,6 @@ roundTrip.importState(construction.exportState());
 assert(roundTrip.connections.length === 1, 'Structural joints must survive save/load round trips.');
 assert(roundTrip.evaluateConnectionIntegrity(joint.id, 1).valid, 'Restored joint should retain its rated condition.');
 roundTrip.dismantleComponent(column.id);
-assert(roundTrip.connections.length === 0, 'Dismantling an endpoint must remove dependent joints.');
+assert(Number(roundTrip.connections.length) === 0, 'Dismantling an endpoint must remove dependent joints.');
 
 console.log('PASS: structural load paths and explicit mechanical joints enforce finite capacities, damage, and persistence.');
