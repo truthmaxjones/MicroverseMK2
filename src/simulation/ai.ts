@@ -2815,6 +2815,11 @@ function executeHarvestStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx:
   agent.yaw = Math.atan2(target.x + 0.5 - agent.x, target.z + 0.5 - agent.z);
   agent.heldMaterialId = currentMat;
 
+  const isMiningTask = matDef.category === 'mineral';
+  if (isMiningTask) ctx.crafting?.equipBestToolForTask(agent, 'mining');
+  const miningToolMultiplier = isMiningTask && ctx.crafting
+    ? ctx.crafting.getToolEfficiencyMultiplier(agent, 'mining')
+    : 1.0;
   const skillBonus =
     currentMat === MaterialId.WOOD
       ? agent.skills.woodcutting
@@ -2822,7 +2827,8 @@ function executeHarvestStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx:
       ? agent.skills.foraging
       : agent.skills.mining;
 
-  const duration = (step.durationSec ?? matDef.harvest.harvestTimeSec) / (agent.body.workOutputMultiplier * (0.7 + skillBonus * 0.3));
+  const duration = (step.durationSec ?? matDef.harvest.harvestTimeSec) /
+    (agent.body.workOutputMultiplier * (0.7 + skillBonus * 0.3) * miningToolMultiplier);
   step.progressSec = (step.progressSec ?? 0) + dt;
 
   if (step.progressSec >= Math.max(0.5, duration)) {
@@ -2832,6 +2838,7 @@ function executeHarvestStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx:
     ctx.ecology?.onBlockHarvested(target.x, target.y, target.z);
     ctx.economy?.recordGathered(harvest.dropMaterialId, harvest.dropQty);
     ctx.economy?.mintFromMineralExtraction(agent, harvest.dropMaterialId, harvest.dropQty);
+    if (isMiningTask) ctx.crafting?.applyToolWear(agent, 1);
 
     const added = addItemToInventory(agent.inventory, harvest.dropMaterialId, harvest.dropQty, 1.0);
     const leftover = harvest.dropQty - added;
