@@ -386,6 +386,10 @@ export class ModularConstructionSystem {
     valid: boolean;
     foundationPresent: boolean;
     supportCapacityKg: number;
+    jointCapacityKg: number;
+    structuralJointCount: number;
+    weakestJointId: string | null;
+    weakestJointCapacityKg: number | null;
     deadLoadKg: number;
     remainingLoadKg: number;
     safetyFactor: number;
@@ -414,7 +418,29 @@ export class ModularConstructionSystem {
         weakestComponentId = component.id;
       }
     }
-    const remainingLoadKg = Math.max(0, supportCapacityKg - deadLoadKg);
+    // Explicit joints between load-bearing members form an additional series limit
+    // on the material support estimate. Unconnected legacy structures retain their
+    // prior behavior until builders create actual fasteners/bonds.
+    const supportIds = new Set(supports.map((component) => component.id));
+    const structuralJoints = this.connections.filter((joint) =>
+      joint.propertyId === propertyId &&
+      joint.condition > 0 &&
+      supportIds.has(joint.componentAId) &&
+      supportIds.has(joint.componentBId)
+    );
+    const jointCapacityKg = structuralJoints.reduce(
+      (sum, joint) => sum + joint.ratedCapacityKg * (joint.condition / 100), 0
+    );
+    const weakestJoint = structuralJoints.reduce<ModularConnection | null>(
+      (weakest, joint) => !weakest ||
+        joint.ratedCapacityKg * joint.condition < weakest.ratedCapacityKg * weakest.condition
+        ? joint : weakest,
+      null
+    );
+    const effectiveSupportCapacityKg = structuralJoints.length > 0
+      ? Math.min(supportCapacityKg, jointCapacityKg)
+      : supportCapacityKg;
+    const remainingLoadKg = Math.max(0, effectiveSupportCapacityKg - deadLoadKg);
     const valid = foundationPresent && supports.length > 0 && imposedLoadKg <= remainingLoadKg;
     const reason = !foundationPresent
       ? 'No intact foundation: the structure has no verified ground load path.'
@@ -422,11 +448,17 @@ export class ModularConstructionSystem {
       ? 'No intact load-bearing components are available.'
       : imposedLoadKg > remainingLoadKg
       ? `Imposed load ${Math.round(imposedLoadKg)}kg exceeds conservative remaining capacity ${Math.round(remainingLoadKg)}kg.`
-      : `Load path verified with a 1:${safetyFactor} material-strength safety factor.`;
+      : structuralJoints.length > 0
+      ? `Material and joint load paths verified with a 1:${safetyFactor} material-strength safety factor.`
+      : `Material load path verified with a 1:${safetyFactor} material-strength safety factor; no explicit joints recorded.`;
     return {
       valid,
       foundationPresent,
-      supportCapacityKg: Math.round(supportCapacityKg),
+      supportCapacityKg: Math.round(effectiveSupportCapacityKg),
+      jointCapacityKg: Math.round(jointCapacityKg),
+      structuralJointCount: structuralJoints.length,
+      weakestJointId: weakestJoint?.id ?? null,
+      weakestJointCapacityKg: weakestJoint ? Math.round(weakestJoint.ratedCapacityKg * weakestJoint.condition / 100) : null,
       deadLoadKg: Math.round(deadLoadKg),
       remainingLoadKg: Math.round(remainingLoadKg),
       safetyFactor,
