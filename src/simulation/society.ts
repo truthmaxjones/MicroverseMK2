@@ -5,6 +5,8 @@
  * resources, kinship, and life history — never scripted spawns or fake groupings.
  */
 
+import { scoreDiplomaticOpening } from './civilizationCoordination';
+
 import {
   DeathCauseCategory,
   Inhabitant,
@@ -3371,8 +3373,21 @@ export class SocietySystem {
       for (const invitedId of prop.invitedClanIds) {
         if (prop.votes[invitedId] !== 'pending') continue;
         const clan = this.getClan(invitedId);
+        const proposer = this.getClan(prop.proposerClanId);
         const rel = clan?.relations[prop.proposerClanId];
-        const approve = (rel?.affinity ?? 0.15) >= 0.1;
+        const clanMembers = inhabitants.filter((a) => a.alive && a.clanId === invitedId);
+        const hungerPressure = clanMembers.length > 0
+          ? clanMembers.reduce((sum, a) => sum + a.hunger, 0) / clanMembers.length / 100
+          : 0.5;
+        const diplomacyScore = scoreDiplomaticOpening({
+          affinity: rel?.affinity ?? 0.15,
+          trust: Math.max(0, Math.min(1, ((rel?.affinity ?? 0.15) + 1) / 2)),
+          sharedInterests: Math.min(1, ((rel?.tradeCount ?? 0) * 0.12) + (proposer ? 0.2 : 0)),
+          scarcityPressure: hungerPressure,
+          aggression: 1 - (clan?.personality?.diplomacy ?? 0.5),
+          recentConflict: rel?.status === 'rival' ? 0.8 : 0,
+        });
+        const approve = diplomacyScore >= 0;
         this.voteOnSharedTownProposal({
           proposalId: prop.id,
           clanId: invitedId,
@@ -3399,7 +3414,21 @@ export class SocietySystem {
           if (partnerId <= clanA.id) continue;
           if ((livingCountByClan.get(partnerId) ?? 0) < 6) continue;
           const rel = clanA.relations[partnerId];
-          if (!rel || rel.affinity < 0.12) continue;
+          if (!rel) continue;
+          const clanB = this.getClan(partnerId);
+          const membersA = inhabitants.filter((a) => a.alive && a.clanId === clanA.id);
+          const membersB = inhabitants.filter((a) => a.alive && a.clanId === partnerId);
+          const scarcityA = membersA.length ? membersA.reduce((sum, a) => sum + a.hunger, 0) / membersA.length / 100 : 0.5;
+          const scarcityB = membersB.length ? membersB.reduce((sum, a) => sum + a.hunger, 0) / membersB.length / 100 : 0.5;
+          const openingScore = scoreDiplomaticOpening({
+            affinity: rel.affinity,
+            trust: Math.max(0, Math.min(1, (rel.affinity + 1) / 2)),
+            sharedInterests: Math.min(1, rel.tradeCount * 0.12 + 0.2),
+            scarcityPressure: (scarcityA + scarcityB) / 2,
+            aggression: 1 - (((clanA.personality?.diplomacy ?? 0.5) + (clanB?.personality?.diplomacy ?? 0.5)) / 2),
+            recentConflict: rel.status === 'rival' ? 0.8 : 0,
+          });
+          if (openingScore < 0) continue;
           this.proposeSharedTown({
             proposerClanId: clanA.id,
             partnerClanIds: [partnerId],
