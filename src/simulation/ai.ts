@@ -46,7 +46,7 @@ import type { EconomySystem } from './economy';
 import type { HistoryLog, SeasonName } from './history';
 import type { KnowledgeSystem } from './knowledge';
 import type { FireSystem } from './fire';
-import type { FaunaSystem } from './fauna';
+import { ANIMAL_SPECIES, type FaunaSystem } from './fauna';
 import type { AgricultureSystem, CropFamilyId } from './agriculture';
 import type { WishCouncilSystem } from './wishes';
 import { type CraftingAndToolsSystem, TOOL_RECIPES, ALL_TOOL_TYPES } from './crafting';
@@ -1737,6 +1737,16 @@ function buildPlanForGoal(
       getItemCount(agent.inventory, neededMat) > 0 ||
       (hh ? getItemCount(hh.inventory, neededMat) > 0 : false);
     const standPos = { x: nextBlock.x, y: Math.max(prop.origin.y, nextBlock.y - 1), z: nextBlock.z };
+    const siteMaterial = world.getVoxel(nextBlock.x, nextBlock.y, nextBlock.z);
+    if (siteMaterial === MaterialId.WILD_PLANT || siteMaterial === MaterialId.BERRY_BUSH) {
+      return {
+        reason: `Clearing ${getMaterial(siteMaterial).name} from the construction footprint of ${prop.name}`,
+        steps: [
+          { type: 'MOVE', targetPos: standPos },
+          { type: 'CLEAR_SITE', targetPos: { x: nextBlock.x, y: nextBlock.y, z: nextBlock.z }, targetMaterialId: siteMaterial, durationSec: 1.1 },
+        ],
+      };
+    }
     if (hasLocal) {
       return {
         reason: `Constructing ${prop.name}`,
@@ -2109,7 +2119,10 @@ export function stepInhabitantSimulation(agent: Inhabitant, ctx: AIContext, dt: 
 
   const prevNextDecisionTick = agent.nextDecisionTick;
   const startedThisTick = step.progressSec === undefined && agent.currentAction !== step.type;
-  agent.currentAction = step.type;
+  const harvestMaterial = step.type === 'HARVEST' && step.targetMaterialId !== undefined
+    ? getMaterial(step.targetMaterialId)
+    : null;
+  agent.currentAction = harvestMaterial?.category === 'mineral' ? 'MINE' : step.type;
   agent.targetPos = step.targetPos ?? null;
 
   switch (step.type) {
@@ -2118,6 +2131,12 @@ export function stepInhabitantSimulation(agent: Inhabitant, ctx: AIContext, dt: 
       break;
     case 'HARVEST':
       executeHarvestStep(agent, step, ctx, dt);
+      break;
+    case 'CLEAR_SITE':
+      executeClearSiteStep(agent, step, ctx, dt);
+      break;
+    case 'PICKUP':
+      executePickupStep(agent, step, dt);
       break;
     case 'FELL_TREE':
       executeFellTreeStep(agent, step, ctx, dt);
@@ -2692,6 +2711,44 @@ function executeSplitFirewoodStep(agent: Inhabitant, step: Inhabitant['plan'][0]
     agent.heldMaterialId = null;
     agent.plan.shift();
   }
+}
+
+function executeClearSiteStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx: AIContext, dt: number): void {
+  const target = step.targetPos;
+  if (!target) { agent.plan.shift(); return; }
+  const material = ctx.world.getVoxel(target.x, target.y, target.z);
+  if (material !== MaterialId.WILD_PLANT && material !== MaterialId.BERRY_BUSH) {
+    markLastDecisionOutcome(agent, 'failed');
+    agent.plan.shift();
+    return;
+  }
+  agent.vx = 0;
+  agent.vz = 0;
+  agent.yaw = Math.atan2(target.x + 0.5 - agent.x, target.z + 0.5 - agent.z);
+  agent.heldMaterialId = material;
+  step.progressSec = (step.progressSec ?? 0) + dt;
+  if (step.progressSec < (step.durationSec ?? 1.1)) return;
+  const harvest = getMaterial(material).harvest;
+  if (!harvest || !ctx.world.setVoxel(target.x, target.y, target.z, harvest.depleteToMaterialId, true, 0)) {
+    agent.heldMaterialId = null;
+    markLastDecisionOutcome(agent, 'failed');
+    agent.plan.shift();
+    return;
+  }
+  const added = addItemToInventory(agent.inventory, harvest.dropMaterialId, harvest.dropQty, 1.0);
+  if (added < harvest.dropQty) {
+    ctx.world.spawnDynamicObject(harvest.dropMaterialId, harvest.dropQty - added, target.x + 0.5, target.y + 0.35, target.z + 0.5, false);
+  }
+  if (harvest.secondaryDropId !== undefined && Math.random() < (harvest.secondaryDropChance ?? 0)) {
+    const secondaryAdded = addItemToInventory(agent.inventory, harvest.secondaryDropId, 1, 1.0);
+    if (secondaryAdded < 1) ctx.world.spawnDynamicObject(harvest.secondaryDropId, 1, target.x + 0.5, target.y + 0.35, target.z + 0.5, false);
+  }
+  ctx.ecology?.onBlockHarvested(target.x, target.y, target.z);
+  ctx.economy?.recordGathered(harvest.dropMaterialId, harvest.dropQty);
+  agent.skills.foraging = Number(Math.min(5, agent.skills.foraging + 0.025).toFixed(3));
+  agent.heldMaterialId = null;
+  markLastDecisionOutcome(agent, 'success');
+  agent.plan.shift();
 }
 
 function executeHarvestStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx: AIContext, dt: number): void {
@@ -3473,10 +3530,36 @@ function executeAnimalCareStep(agent: Inhabitant, step: Inhabitant['plan'][0], c
   const stockpile = getPrimaryStockpile(ctx, agent);
   if (animal) {
     if (animal.domesticated) {
-      animal.hunger = Math.max(0, animal.hunger - 45);
-      animal.thirst = Math.max(0, animal.thirst - 40);
-      animal.health = Math.min(100, animal.health + 8);
-      markLastDecisionOutcome(agent, 'success');
+      const feedOptions = ANIMAL_SPECIES[animal.species].feedMaterials;
+      const feedMaterial = feedOptions.find((materialId) =>
+        getItemCount(agent.inventory, materialId) > 0 || (stockpile ? getItemCount(stockpile.inventory, materialId) > 0 : false)
+      );
+      let fed = false;
+      if (feedMaterial !== undefined) {
+        const removedFromAgent = removeItemFromInventory(agent.inventory, feedMaterial, 1);
+        const removed = removedFromAgent > 0 ? removedFromAgent : stockpile ? removeItemFromInventory(stockpile.inventory, feedMaterial, 1) : 0;
+        fed = removed > 0;
+        if (fed) {
+          agent.heldMaterialId = feedMaterial;
+          animal.hunger = Math.max(0, animal.hunger - 38);
+          ctx.economy?.recordConsumed(feedMaterial, removed);
+        }
+      }
+      let watered = false;
+      const ax = Math.round(animal.x);
+      const az = Math.round(animal.z);
+      for (let radius = 0; radius <= 2 && !watered; radius++) {
+        for (let dx = -radius; dx <= radius && !watered; dx++) {
+          for (let dz = -radius; dz <= radius && !watered; dz++) {
+            if (ctx.world.findWaterSurfaceY(ax + dx, az + dz) !== null) {
+              animal.thirst = Math.max(0, animal.thirst - 38);
+              watered = true;
+            }
+          }
+        }
+      }
+      if (fed) animal.health = Math.min(100, animal.health + 4);
+      markLastDecisionOutcome(agent, fed || watered ? 'success' : 'failed');
     } else if (agent.clanId && ctx.society && ctx.knowledge) {
       const clan = ctx.society.getClan(agent.clanId);
       const hh = ctx.society.getHousehold(agent.householdId);
@@ -3602,6 +3685,17 @@ function executeCraftStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx: A
   agent.plan.shift();
 }
 
+function executePickupStep(agent: Inhabitant, step: Inhabitant['plan'][0], dt: number): void {
+  agent.vx = 0;
+  agent.vz = 0;
+  if (step.targetMaterialId !== undefined) agent.heldMaterialId = step.targetMaterialId;
+  step.progressSec = (step.progressSec ?? 0) + dt;
+  if (step.progressSec >= (step.durationSec ?? 0.65)) {
+    agent.heldMaterialId = null;
+    agent.plan.shift();
+  }
+}
+
 function executeFishStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx: AIContext, dt: number): void {
   if (!ctx.fauna) {
     agent.plan.shift();
@@ -3622,7 +3716,11 @@ function executeFishStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx: AI
       ctx.economy?.recordGathered(MaterialId.RAW_FISH, caught);
       ctx.crafting?.applyToolWear(agent, 1);
       agent.skills.foraging = Number(Math.min(5, agent.skills.foraging + 0.04).toFixed(3));
+      agent.heldMaterialId = MaterialId.RAW_FISH;
+      agent.plan.shift();
+      agent.plan.unshift({ type: 'PICKUP', targetMaterialId: MaterialId.RAW_FISH, durationSec: 0.8 });
       markLastDecisionOutcome(agent, 'success');
+      return;
     } else {
       markLastDecisionOutcome(agent, 'failed');
     }
