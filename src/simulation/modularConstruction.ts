@@ -281,8 +281,9 @@ export class ModularConstructionSystem {
     for (const other of this.components) {
       if (other.id === component.id || other.propertyId !== component.propertyId || !other.positionM) continue;
       if (!(component.loadBearing || other.loadBearing)) continue;
-      const a = component.positionM;
+      const a = pos;
       const b = other.positionM;
+      if (!b) continue;
       const overlapX = (component.widthM + other.widthM) / 2 - Math.abs(a.x - b.x);
       const overlapY = (component.heightM + other.heightM) / 2 - Math.abs(a.y - b.y);
       const overlapZ = (component.lengthM + other.lengthM) / 2 - Math.abs(a.z - b.z);
