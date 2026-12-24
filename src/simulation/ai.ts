@@ -2739,9 +2739,12 @@ function executeClearSiteStep(agent: Inhabitant, step: Inhabitant['plan'][0], ct
   if (added < harvest.dropQty) {
     ctx.world.spawnDynamicObject(harvest.dropMaterialId, harvest.dropQty - added, target.x + 0.5, target.y + 0.35, target.z + 0.5, false);
   }
-  if (harvest.secondaryDropId !== undefined && Math.random() < (harvest.secondaryDropChance ?? 0)) {
-    const secondaryAdded = addItemToInventory(agent.inventory, harvest.secondaryDropId, 1, 1.0);
-    if (secondaryAdded < 1) ctx.world.spawnDynamicObject(harvest.secondaryDropId, 1, target.x + 0.5, target.y + 0.35, target.z + 0.5, false);
+  if (harvest.secondaryDropId !== undefined) {
+    const roll = deterministicUnitHash(ctx.world.seed, target.x, target.y, target.z, ctx.tick + 53);
+    if (roll < (harvest.secondaryDropChance ?? 0)) {
+      const secondaryAdded = addItemToInventory(agent.inventory, harvest.secondaryDropId, 1, 1.0);
+      if (secondaryAdded < 1) ctx.world.spawnDynamicObject(harvest.secondaryDropId, 1, target.x + 0.5, target.y + 0.35, target.z + 0.5, false);
+    }
   }
   ctx.ecology?.onBlockHarvested(target.x, target.y, target.z);
   ctx.economy?.recordGathered(harvest.dropMaterialId, harvest.dropQty);
