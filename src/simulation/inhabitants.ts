@@ -346,6 +346,18 @@ export interface PersistentPlan {
   status: PersistentPlanStatus;
 }
 
+export type DeathCauseCategory =
+  | 'starvation'
+  | 'dehydration'
+  | 'exposure'
+  | 'illness'
+  | 'injury'
+  | 'predation'
+  | 'childbirth'
+  | 'old_age'
+  | 'combat'
+  | 'other';
+
 export interface Inhabitant {
   id: string;
   name: string;
@@ -359,6 +371,11 @@ export interface Inhabitant {
   lifeStage: LifeStage;
   deathDay: number | null;
   deathCause: string | null;
+  deathCauseCategory?: DeathCauseCategory | null;
+  /** Currently occupied physical component (bed, workbench, table, ladder, etc.) */
+  usingComponentId?: string | null;
+  /** Currently occupied property ID when inside a home or building */
+  insidePropertyId?: string | null;
   generation: number;
   motherId: string | null;
   fatherId: string | null;
@@ -752,12 +769,16 @@ export interface FoundingPersonTemplate {
   appearance: AgentAppearance;
 }
 
+export const INITIAL_FOUNDING_CLANS_COUNT = 6;
+export const INITIAL_FOUNDERS_PER_CLAN = 6;
+export const INITIAL_TOTAL_FOUNDERS = INITIAL_FOUNDING_CLANS_COUNT * INITIAL_FOUNDERS_PER_CLAN; // 36
+
 export interface FoundingClanQuartetSpec {
   clanName: string;
   emblem: 'river' | 'sun' | 'peak' | 'wheat' | 'oak' | 'anvil';
   primaryHex: string;
   secondaryHex: string;
-  members: [FoundingPersonTemplate, FoundingPersonTemplate, FoundingPersonTemplate, FoundingPersonTemplate];
+  members: FoundingPersonTemplate[];
 }
 
 export interface FoundingClanPairSpec {
@@ -775,7 +796,7 @@ export interface FoundingClanGroup {
   emblem: 'river' | 'sun' | 'peak' | 'wheat' | 'oak' | 'anvil';
   primaryHex: string;
   secondaryHex: string;
-  /** All 4 founding adults (2 female + 2 male, all age 18, zero preassigned pairings) */
+  /** All 6 founding adults (3 female + 3 male, all age 18, zero preassigned pairings) */
   founders: Inhabitant[];
   females: Inhabitant[];
   males: Inhabitant[];
@@ -785,8 +806,8 @@ export interface FoundingClanGroup {
 }
 
 /**
- * Canonical 24 Original Founders across 6 geographically separated founding clans:
- *  - Exactly 4 unrelated founders per clan (2 adult females + 2 adult males)
+ * Canonical 36 Original Founders across 6 geographically separated founding clans:
+ *  - Exactly 6 unrelated founders per clan (3 adult females + 3 adult males)
  *  - Every founder begins at exactly 18 years old
  *  - Zero predetermined couples, pregnancies, or cross-clan relationships
  *  - Complementary varied personalities, roles, skills, and appearances
@@ -829,6 +850,21 @@ export const SIX_CLAN_FOUNDER_QUARTETS: FoundingClanQuartetSpec[] = [
         appearance: { skinHex: '#cfa182', hairHex: '#6c492d', tunicHex: '#398a70', trouserHex: '#383d42', accentHex: '#d8b66c', hairStyle: 'long' },
       },
       {
+        id: 'founder_c1_f3',
+        name: 'Linnea Holm',
+        sex: 'female',
+        ageYears: 18,
+        heightM: 1.70,
+        bodyMassKg: 62,
+        muscleMassKg: 25,
+        strength: 41,
+        skinToneIndex: 0.26,
+        hairToneIndex: 0.38,
+        economicRole: 'caretaker',
+        personality: { curiosity: 0.76, diligence: 0.80, sociability: 0.84, caution: 0.68, boldness: 0.56 },
+        appearance: { skinHex: '#dbb295', hairHex: '#8c6940', tunicHex: '#2d725e', trouserHex: '#353d44', accentHex: '#d8b66c', hairStyle: 'bob' },
+      },
+      {
         id: 'founder_c1_m',
         name: 'Marcus Thorne',
         sex: 'male',
@@ -857,6 +893,21 @@ export const SIX_CLAN_FOUNDER_QUARTETS: FoundingClanQuartetSpec[] = [
         economicRole: 'woodcutter',
         personality: { curiosity: 0.78, diligence: 0.68, sociability: 0.80, caution: 0.54, boldness: 0.68 },
         appearance: { skinHex: '#ad7b59', hairHex: '#1f1b18', tunicHex: '#256c59', trouserHex: '#35373b', accentHex: '#d8b66c', hairStyle: 'short' },
+      },
+      {
+        id: 'founder_c1_m3',
+        name: 'Owen Mercer',
+        sex: 'male',
+        ageYears: 18,
+        heightM: 1.74,
+        bodyMassKg: 71,
+        muscleMassKg: 30,
+        strength: 46,
+        skinToneIndex: 0.42,
+        hairToneIndex: 0.64,
+        economicRole: 'miner',
+        personality: { curiosity: 0.82, diligence: 0.76, sociability: 0.70, caution: 0.62, boldness: 0.66 },
+        appearance: { skinHex: '#bf9070', hairHex: '#503724', tunicHex: '#316a5e', trouserHex: '#373a3e', accentHex: '#d8b66c', hairStyle: 'short' },
       },
     ],
   },
@@ -897,6 +948,21 @@ export const SIX_CLAN_FOUNDER_QUARTETS: FoundingClanQuartetSpec[] = [
         appearance: { skinHex: '#926142', hairHex: '#211c19', tunicHex: '#b36b28', trouserHex: '#3b3733', accentHex: '#f0d599', hairStyle: 'bun' },
       },
       {
+        id: 'founder_c2_f3',
+        name: 'Sofia Delgado',
+        sex: 'female',
+        ageYears: 18,
+        heightM: 1.65,
+        bodyMassKg: 58,
+        muscleMassKg: 23,
+        strength: 38,
+        skinToneIndex: 0.44,
+        hairToneIndex: 0.82,
+        economicRole: 'caretaker',
+        personality: { curiosity: 0.78, diligence: 0.84, sociability: 0.86, caution: 0.64, boldness: 0.54 },
+        appearance: { skinHex: '#c08f6e', hairHex: '#2e221b', tunicHex: '#ba722a', trouserHex: '#393632', accentHex: '#f0d599', hairStyle: 'long' },
+      },
+      {
         id: 'founder_c2_m',
         name: 'Tomas Lindqvist',
         sex: 'male',
@@ -925,6 +991,21 @@ export const SIX_CLAN_FOUNDER_QUARTETS: FoundingClanQuartetSpec[] = [
         economicRole: 'forester',
         personality: { curiosity: 0.82, diligence: 0.74, sociability: 0.76, caution: 0.60, boldness: 0.70 },
         appearance: { skinHex: '#bb8c6c', hairHex: '#251e1a', tunicHex: '#9d5a2b', trouserHex: '#363432', accentHex: '#f0d599', hairStyle: 'short' },
+      },
+      {
+        id: 'founder_c2_m3',
+        name: 'Rafael Costa',
+        sex: 'male',
+        ageYears: 18,
+        heightM: 1.79,
+        bodyMassKg: 76,
+        muscleMassKg: 33,
+        strength: 50,
+        skinToneIndex: 0.54,
+        hairToneIndex: 0.88,
+        economicRole: 'woodcutter',
+        personality: { curiosity: 0.70, diligence: 0.82, sociability: 0.78, caution: 0.56, boldness: 0.72 },
+        appearance: { skinHex: '#a87857', hairHex: '#211b18', tunicHex: '#ae662d', trouserHex: '#383531', accentHex: '#f0d599', hairStyle: 'short' },
       },
     ],
   },
@@ -965,6 +1046,21 @@ export const SIX_CLAN_FOUNDER_QUARTETS: FoundingClanQuartetSpec[] = [
         appearance: { skinHex: '#d8b093', hairHex: '#593d28', tunicHex: '#567594', trouserHex: '#343840', accentHex: '#d6c29f', hairStyle: 'bob' },
       },
       {
+        id: 'founder_c3_f3',
+        name: 'Kira Dorji',
+        sex: 'female',
+        ageYears: 18,
+        heightM: 1.68,
+        bodyMassKg: 60,
+        muscleMassKg: 25,
+        strength: 42,
+        skinToneIndex: 0.38,
+        hairToneIndex: 0.90,
+        economicRole: 'caretaker',
+        personality: { curiosity: 0.74, diligence: 0.82, sociability: 0.80, caution: 0.72, boldness: 0.58 },
+        appearance: { skinHex: '#c79878', hairHex: '#1f1b19', tunicHex: '#4b6582', trouserHex: '#333840', accentHex: '#d6c29f', hairStyle: 'bun' },
+      },
+      {
         id: 'founder_c3_m',
         name: 'Darius Kael',
         sex: 'male',
@@ -993,6 +1089,21 @@ export const SIX_CLAN_FOUNDER_QUARTETS: FoundingClanQuartetSpec[] = [
         economicRole: 'woodcutter',
         personality: { curiosity: 0.72, diligence: 0.78, sociability: 0.74, caution: 0.72, boldness: 0.62 },
         appearance: { skinHex: '#c49676', hairHex: '#1d1917', tunicHex: '#46617d', trouserHex: '#32363c', accentHex: '#d6c29f', hairStyle: 'short' },
+      },
+      {
+        id: 'founder_c3_m3',
+        name: 'Henrik Lind',
+        sex: 'male',
+        ageYears: 18,
+        heightM: 1.80,
+        bodyMassKg: 77,
+        muscleMassKg: 34,
+        strength: 52,
+        skinToneIndex: 0.22,
+        hairToneIndex: 0.46,
+        economicRole: 'forester',
+        personality: { curiosity: 0.76, diligence: 0.80, sociability: 0.70, caution: 0.66, boldness: 0.68 },
+        appearance: { skinHex: '#e1bda3', hairHex: '#825d38', tunicHex: '#425d78', trouserHex: '#353941', accentHex: '#d6c29f', hairStyle: 'short' },
       },
     ],
   },
@@ -1033,6 +1144,21 @@ export const SIX_CLAN_FOUNDER_QUARTETS: FoundingClanQuartetSpec[] = [
         appearance: { skinHex: '#dcb899', hairHex: '#201f24', tunicHex: '#6d8c4b', trouserHex: '#363b36', accentHex: '#e0c67e', hairStyle: 'bun' },
       },
       {
+        id: 'founder_c4_f3',
+        name: 'Nora Benali',
+        sex: 'female',
+        ageYears: 18,
+        heightM: 1.67,
+        bodyMassKg: 59,
+        muscleMassKg: 24,
+        strength: 40,
+        skinToneIndex: 0.48,
+        hairToneIndex: 0.84,
+        economicRole: 'caretaker',
+        personality: { curiosity: 0.74, diligence: 0.84, sociability: 0.82, caution: 0.66, boldness: 0.60 },
+        appearance: { skinHex: '#b88868', hairHex: '#281f1a', tunicHex: '#638343', trouserHex: '#343832', accentHex: '#e0c67e', hairStyle: 'bob' },
+      },
+      {
         id: 'founder_c4_m',
         name: 'Idris Mensah',
         sex: 'male',
@@ -1061,6 +1187,21 @@ export const SIX_CLAN_FOUNDER_QUARTETS: FoundingClanQuartetSpec[] = [
         economicRole: 'miner',
         personality: { curiosity: 0.70, diligence: 0.84, sociability: 0.80, caution: 0.58, boldness: 0.72 },
         appearance: { skinHex: '#be8e6d', hairHex: '#271e19', tunicHex: '#59753c', trouserHex: '#343632', accentHex: '#e0c67e', hairStyle: 'short' },
+      },
+      {
+        id: 'founder_c4_m3',
+        name: 'Kenji Takahashi',
+        sex: 'male',
+        ageYears: 18,
+        heightM: 1.73,
+        bodyMassKg: 70,
+        muscleMassKg: 30,
+        strength: 46,
+        skinToneIndex: 0.26,
+        hairToneIndex: 0.92,
+        economicRole: 'woodcutter',
+        personality: { curiosity: 0.84, diligence: 0.78, sociability: 0.74, caution: 0.64, boldness: 0.64 },
+        appearance: { skinHex: '#dec0a2', hairHex: '#1b1c21', tunicHex: '#55713a', trouserHex: '#333633', accentHex: '#e0c67e', hairStyle: 'short' },
       },
     ],
   },
@@ -1101,6 +1242,21 @@ export const SIX_CLAN_FOUNDER_QUARTETS: FoundingClanQuartetSpec[] = [
         appearance: { skinHex: '#e0bca2', hairHex: '#8d5934', tunicHex: '#ab5843', trouserHex: '#393634', accentHex: '#e3be84', hairStyle: 'long' },
       },
       {
+        id: 'founder_c5_f3',
+        name: 'Zara Osei',
+        sex: 'female',
+        ageYears: 18,
+        heightM: 1.71,
+        bodyMassKg: 62,
+        muscleMassKg: 26,
+        strength: 43,
+        skinToneIndex: 0.74,
+        hairToneIndex: 0.92,
+        economicRole: 'caretaker',
+        personality: { curiosity: 0.76, diligence: 0.80, sociability: 0.86, caution: 0.64, boldness: 0.64 },
+        appearance: { skinHex: '#845538', hairHex: '#1b1715', tunicHex: '#a0523d', trouserHex: '#373536', accentHex: '#e3be84', hairStyle: 'bun' },
+      },
+      {
         id: 'founder_c5_m',
         name: 'Rowan Gallagher',
         sex: 'male',
@@ -1129,6 +1285,21 @@ export const SIX_CLAN_FOUNDER_QUARTETS: FoundingClanQuartetSpec[] = [
         economicRole: 'forester',
         personality: { curiosity: 0.78, diligence: 0.72, sociability: 0.84, caution: 0.64, boldness: 0.66 },
         appearance: { skinHex: '#7f5236', hairHex: '#191615', tunicHex: '#8c4936', trouserHex: '#353437', accentHex: '#e3be84', hairStyle: 'short' },
+      },
+      {
+        id: 'founder_c5_m3',
+        name: 'Caleb Dawson',
+        sex: 'male',
+        ageYears: 18,
+        heightM: 1.76,
+        bodyMassKg: 73,
+        muscleMassKg: 32,
+        strength: 48,
+        skinToneIndex: 0.34,
+        hairToneIndex: 0.68,
+        economicRole: 'miner',
+        personality: { curiosity: 0.74, diligence: 0.82, sociability: 0.72, caution: 0.62, boldness: 0.68 },
+        appearance: { skinHex: '#cea081', hairHex: '#463020', tunicHex: '#854634', trouserHex: '#383431', accentHex: '#e3be84', hairStyle: 'short' },
       },
     ],
   },
@@ -1169,6 +1340,21 @@ export const SIX_CLAN_FOUNDER_QUARTETS: FoundingClanQuartetSpec[] = [
         appearance: { skinHex: '#b88868', hairHex: '#241d1a', tunicHex: '#7e6094', trouserHex: '#373842', accentHex: '#dfd0b8', hairStyle: 'bob' },
       },
       {
+        id: 'founder_c6_f3',
+        name: 'Elena Kovacs',
+        sex: 'female',
+        ageYears: 18,
+        heightM: 1.69,
+        bodyMassKg: 61,
+        muscleMassKg: 25,
+        strength: 41,
+        skinToneIndex: 0.24,
+        hairToneIndex: 0.54,
+        economicRole: 'caretaker',
+        personality: { curiosity: 0.80, diligence: 0.78, sociability: 0.84, caution: 0.68, boldness: 0.58 },
+        appearance: { skinHex: '#dfb99e', hairHex: '#66452b', tunicHex: '#75588a', trouserHex: '#353740', accentHex: '#dfd0b8', hairStyle: 'long' },
+      },
+      {
         id: 'founder_c6_m',
         name: 'Soren Halvorsen',
         sex: 'male',
@@ -1198,9 +1384,26 @@ export const SIX_CLAN_FOUNDER_QUARTETS: FoundingClanQuartetSpec[] = [
         personality: { curiosity: 0.82, diligence: 0.74, sociability: 0.78, caution: 0.56, boldness: 0.74 },
         appearance: { skinHex: '#dab396', hairHex: '#3c2a1e', tunicHex: '#66507a', trouserHex: '#34363d', accentHex: '#dfd0b8', hairStyle: 'short' },
       },
+      {
+        id: 'founder_c6_m3',
+        name: 'Tariq Nassar',
+        sex: 'male',
+        ageYears: 18,
+        heightM: 1.78,
+        bodyMassKg: 75,
+        muscleMassKg: 33,
+        strength: 50,
+        skinToneIndex: 0.50,
+        hairToneIndex: 0.88,
+        economicRole: 'woodcutter',
+        personality: { curiosity: 0.74, diligence: 0.82, sociability: 0.76, caution: 0.64, boldness: 0.66 },
+        appearance: { skinHex: '#b38262', hairHex: '#201a17', tunicHex: '#604b74', trouserHex: '#35363c', accentHex: '#dfd0b8', hairStyle: 'short' },
+      },
     ],
   },
 ];
+
+export const SIX_CLAN_FOUNDER_GROUPS = SIX_CLAN_FOUNDER_QUARTETS;
 
 /** Backward-compatible projection of the primary pair per clan */
 export const SIX_CLAN_FOUNDER_PAIRS: FoundingClanPairSpec[] = SIX_CLAN_FOUNDER_QUARTETS.map((q) => ({
@@ -1209,12 +1412,12 @@ export const SIX_CLAN_FOUNDER_PAIRS: FoundingClanPairSpec[] = SIX_CLAN_FOUNDER_Q
   primaryHex: q.primaryHex,
   secondaryHex: q.secondaryHex,
   female: q.members[0],
-  male: q.members[2],
+  male: q.members[3],
 }));
 
 /**
- * Creates 24 original inhabitants organized as 6 founding clans of 4 unrelated 18-year-old
- * adults each (2 female + 2 male per clan), placed in 6 geographically separated biomes with:
+ * Creates 36 original inhabitants organized as 6 founding clans of 6 unrelated 18-year-old
+ * adults each (3 female + 3 male per clan), placed in 6 geographically separated biomes with:
  *  - ZERO initial cross-clan relationships or knowledge of other clans
  *  - ZERO preassigned couples, mates, pregnancies, or close-kin ties
  *  - Full baseline biological development (1.0x) and decoupled cognitive development
@@ -1227,10 +1430,12 @@ export function createSixClanFounders(
   const pairGroups: FoundingClanGroup[] = [];
 
   const spawnOffsets: Array<[number, number]> = [
-    [-1.8, 1.6],
-    [1.8, 1.6],
-    [-1.8, -1.6],
-    [1.8, -1.6],
+    [-2.0, 1.8],
+    [0.0, 2.2],
+    [2.0, 1.8],
+    [-2.0, -1.8],
+    [0.0, -2.2],
+    [2.0, -1.8],
   ];
 
   const buildFounder = (
@@ -1242,7 +1447,8 @@ export function createSixClanFounders(
   ): Inhabitant => {
     const y = getGroundY(spawnX, spawnZ);
     const inv = createInventory(computeCarryCapacityKg(tpl.strength, tpl.bodyMassKg));
-    addItemToInventory(inv, MaterialId.BERRIES, 2, 1.0);
+    addItemToInventory(inv, MaterialId.BERRIES, 3, 1.0);
+    addItemToInventory(inv, MaterialId.GRAIN, 2, 1.0);
 
     // Individual genetic potential varies naturally across founders (1.5x..2.6x initial ceiling;
     // multi-generational sustained abundance can raise descendants gradually toward 5.0x)
@@ -1276,13 +1482,16 @@ export function createSixClanFounders(
       id: tpl.id,
       name: tpl.name,
       sex: tpl.sex,
-      ageYears: 18, // Strictly age 18 for all 24 original founders
+      ageYears: 18, // Strictly age 18 for all 36 original founders
       alive: true,
-      birthDay: Math.round(1 - 18 * 12),
-      expectedLifespanYears: Math.round(66 + genetics.vigor * 14),
+      birthDay: Math.round(1 - 18 * 365.2425),
+      expectedLifespanYears: Math.round(68 + genetics.vigor * 14),
       lifeStage: computeLifeStage(18),
       deathDay: null,
       deathCause: null,
+      deathCauseCategory: null,
+      usingComponentId: null,
+      insidePropertyId: null,
       generation: 1,
       motherId: null,
       fatherId: null,
@@ -1295,7 +1504,7 @@ export function createSixClanFounders(
       genetics,
       pregnancy: null,
       lastBirthDay: -100,
-      wallet: 20, // 24 * 20 = 480 ◈ total initial conserved currency supply across founding wallets
+      wallet: 20, // 36 * 20 = 720 ◈ total initial conserved currency supply across founding wallets
       economicRole: tpl.economicRole,
       x: spawnX,
       y,
@@ -1401,8 +1610,8 @@ export function createSixClanFounders(
     if (!region) break;
 
     const clanFounders: Inhabitant[] = spec.members.map((tpl, slot) => {
-      const [ox, oz] = spawnOffsets[slot];
-      return buildFounder(tpl, region.x + ox, region.z + oz, region, i * 4 + slot);
+      const [ox, oz] = spawnOffsets[slot % spawnOffsets.length];
+      return buildFounder(tpl, region.x + ox, region.z + oz, region, i * INITIAL_FOUNDERS_PER_CLAN + slot);
     });
 
     // STRICT ISOLATION + NON-PREASSIGNED RELATIONSHIPS:
@@ -1822,119 +2031,155 @@ export function computeWorkMultiplier(
   return Number((strengthFactor * fatigueFactor * nutritionFactor * Math.max(0.6, bioWorkMultiplier)).toFixed(2));
 }
 
+export interface PhysiologyStepOutcome {
+  diedNow: boolean;
+  causeCategory: DeathCauseCategory | null;
+  causeDetail: string | null;
+}
+
 /**
  * Advances survival needs, metabolism, nutrition reserves, and body development
- * for one inhabitant over `dt` simulation seconds.
+ * for one inhabitant over `dt` real-scaled seconds.
+ *
+ * NOTE: Aging is handled strictly ONCE by the authoritative Gregorian clock in SocietySystem
+ * (eliminating the former double-aging & unit mismatch bug).
+ * Returns whether the inhabitant died on this step with an exact classified cause.
  */
-export function updateInhabitantPhysiology(agent: Inhabitant, dt: number): void {
-  if (!agent.alive || !Number.isFinite(dt) || dt <= 0) return;
+export function updateInhabitantPhysiology(agent: Inhabitant, dt: number): PhysiologyStepOutcome {
+  if (!agent.alive || !Number.isFinite(dt) || dt <= 0) {
+    return { diedNow: false, causeCategory: null, causeDetail: null };
+  }
 
-  // Advance biological age on the same canonical simulation clock as survival needs.
-  // The simulation calendar uses 360 days per year; dt is simulated seconds.
-  const simulatedDays = dt / 86400;
-  agent.ageYears = Number((agent.ageYears + simulatedDays / 360).toFixed(6));
-  agent.lifeStage = computeLifeStage(agent.ageYears);
-
+  const isDependent = agent.lifeStage === 'infant' || agent.lifeStage === 'child';
   const exertion =
-    agent.currentAction === 'HARVEST' || agent.currentAction === 'BUILD'
-      ? 2.2
+    agent.currentAction === 'HARVEST' || agent.currentAction === 'BUILD' || agent.currentAction === 'FELL_TREE'
+      ? 1.75
       : agent.currentAction === 'MOVE'
-      ? 1.35
+      ? 1.2
       : agent.currentAction === 'REST'
-      ? 0.45
-      : 0.75;
+      ? 0.42
+      : 0.72;
 
   // Caloric burn scaled by metabolic size demand (larger 2x-5x individuals genuinely require more food)
   const bioCalMult = agent.biologicalDevelopment?.calorieDemandMultiplier ?? 1.0;
-  const kcalBurn = (1.6 + agent.body.bodyMassKg * 0.014) * exertion * bioCalMult * dt;
+  const ageCalFactor = isDependent ? 0.55 : agent.pregnancy ? 1.15 : 1.0;
+  const kcalBurn = (0.48 + agent.body.bodyMassKg * 0.0045) * exertion * bioCalMult * ageCalFactor * dt;
   agent.nutrition.caloriesKcal = Math.max(0, agent.nutrition.caloriesKcal - kcalBurn);
-  agent.nutrition.carbsG = Math.max(0, agent.nutrition.carbsG - kcalBurn * 0.12);
-  agent.nutrition.proteinG = Math.max(0, agent.nutrition.proteinG - kcalBurn * 0.025);
-  agent.nutrition.fatG = Math.max(0, agent.nutrition.fatG - kcalBurn * 0.02);
+  agent.nutrition.carbsG = Math.max(0, agent.nutrition.carbsG - kcalBurn * 0.11);
+  agent.nutrition.proteinG = Math.max(0, agent.nutrition.proteinG - kcalBurn * 0.022);
+  agent.nutrition.fatG = Math.max(0, agent.nutrition.fatG - kcalBurn * 0.018);
 
-  // Hunger rises steadily, accelerated if calorie reserves are low
-  const hungerRate = (0.20 + (agent.nutrition.caloriesKcal < 900 ? 0.14 : 0)) * (0.75 + exertion * 0.25);
+  // Calibrated, survivable hunger & thirst rates so inhabitants have realistic time to gather, cook & drink
+  const sizeAppetiteScale = 1 + Math.max(0, (bioCalMult - 1) * 0.16);
+  const hungerRate =
+    (0.055 + (agent.nutrition.caloriesKcal < 750 ? 0.045 : 0)) *
+    (0.75 + exertion * 0.25) *
+    (isDependent ? 0.68 : sizeAppetiteScale);
   agent.hunger = Math.min(100, agent.hunger + hungerRate * dt);
 
-  // Hydration drains steadily, faster during physical labor
-  const thirstRate = 0.23 * (0.75 + exertion * 0.25);
+  const thirstRate =
+    0.064 * (0.75 + exertion * 0.25) * (isDependent ? 0.65 : 1 + Math.max(0, (bioCalMult - 1) * 0.12));
   agent.hydration = Math.max(0, agent.hydration - thirstRate * dt);
 
-  // Energy & Stamina dynamics
+  // Energy & Stamina dynamics (sheltered bed rest grants superior recovery)
   if (agent.currentAction === 'REST') {
-    const recoveryBonus = agent.hunger < 70 && agent.hydration > 30 ? 1.0 : 0.45;
-    agent.energy = Math.min(100, agent.energy + 3.6 * recoveryBonus * dt);
-    agent.stamina = Math.min(100, agent.stamina + 6.0 * recoveryBonus * dt);
+    const bedBonus = agent.usingComponentId ? 1.45 : agent.insidePropertyId ? 1.2 : 1.0;
+    const recoveryBonus = (agent.hunger < 72 && agent.hydration > 28 ? 1.0 : 0.5) * bedBonus;
+    agent.energy = Math.min(100, agent.energy + 4.4 * recoveryBonus * dt);
+    agent.stamina = Math.min(100, agent.stamina + 7.2 * recoveryBonus * dt);
   } else {
-    const energyDrain = 0.18 * exertion;
+    const energyDrain = 0.11 * exertion * (isDependent ? 0.65 : 1.0);
     agent.energy = Math.max(0, agent.energy - energyDrain * dt);
     if (exertion > 1.5) {
-      agent.stamina = Math.max(0, agent.stamina - 1.1 * dt);
+      agent.stamina = Math.max(0, agent.stamina - 0.85 * dt);
     } else {
-      agent.stamina = Math.min(100, agent.stamina + 1.4 * dt);
+      agent.stamina = Math.min(100, agent.stamina + 1.8 * dt);
     }
   }
 
-  // Body development model (muscle growth from work + protein; weight loss in caloric deficit)
+  // Body development model (muscle growth from work + protein; weight loss only in severe caloric deficit)
   const hasGoodNutrition = agent.nutrition.caloriesKcal > 1400 && agent.nutrition.proteinG > 30;
-  if (exertion > 1.6 && hasGoodNutrition) {
+  if (exertion > 1.4 && hasGoodNutrition) {
     const muscleGain = 0.0009 * dt * agent.nutrition.qualityScore;
     agent.body.muscleMassKg = Math.min(agent.body.heightM * 28, agent.body.muscleMassKg + muscleGain);
     agent.body.strength = Math.min(95, agent.body.strength + muscleGain * 3.2);
-  } else if (agent.nutrition.caloriesKcal < 500 || agent.hunger > 85) {
-    // Catabolic weight loss during starvation
+  } else if (agent.nutrition.caloriesKcal < 450 || agent.hunger > 88) {
     if (agent.body.fatMassKg > 4) {
-      agent.body.fatMassKg = Math.max(4, agent.body.fatMassKg - 0.004 * dt);
+      agent.body.fatMassKg = Math.max(4, agent.body.fatMassKg - 0.003 * dt);
     } else {
-      agent.body.muscleMassKg = Math.max(14, agent.body.muscleMassKg - 0.002 * dt);
-      agent.body.strength = Math.max(12, agent.body.strength - 0.008 * dt);
+      agent.body.muscleMassKg = Math.max(14, agent.body.muscleMassKg - 0.0015 * dt);
+      agent.body.strength = Math.max(12, agent.body.strength - 0.005 * dt);
     }
   }
 
-  // Recompute body mass & carrying capacity
-  const baseLeanMass = agent.body.heightM * 12.8;
+  // Recompute body mass & carrying capacity coupled to biologicalDevelopment multipliers
+  const sizeScale = agent.biologicalDevelopment?.sizeMultiplier ?? 1.0;
+  const baseLeanMass = agent.body.heightM * 12.8 * Math.pow(sizeScale, 1.15);
   agent.body.bodyMassKg = Number(
-    (baseLeanMass + agent.body.muscleMassKg + agent.body.fatMassKg).toFixed(1)
+    (baseLeanMass + agent.body.muscleMassKg * Math.pow(sizeScale, 0.9) + agent.body.fatMassKg * Math.pow(sizeScale, 0.85)).toFixed(1)
   );
   agent.inventory.maxCapacityKg = computeCarryCapacityKg(
     agent.body.strength,
-    agent.body.bodyMassKg
+    agent.body.bodyMassKg,
+    agent.biologicalDevelopment?.carryCapacityMultiplier ?? 1.0
   );
 
-  // Survival consequences: starvation & dehydration cause real health damage
+  // Survival consequences: starvation & dehydration cause real, diagnosable health loss
   let healthDelta = 0;
-  if (agent.hunger >= 95) healthDelta -= 0.45;
-  else if (agent.hunger >= 85) healthDelta -= 0.14;
+  let primaryStress: DeathCauseCategory | null = null;
+  if (agent.hydration <= 4) {
+    healthDelta -= 0.34;
+    primaryStress = 'dehydration';
+  } else if (agent.hydration <= 14) {
+    healthDelta -= 0.09;
+    primaryStress = 'dehydration';
+  }
 
-  if (agent.hydration <= 5) healthDelta -= 0.75;
-  else if (agent.hydration <= 18) healthDelta -= 0.22;
-
-  // Healthy aging: age gradually reduces physiological reserve, while good care
-  // improves recovery. This is deliberately gradual and does not impose a fixed death age.
-  const ageYears = Math.max(0, agent.ageYears);
-  const ageStress = ageYears <= 58 ? 0 : Math.min(3.5, Math.pow((ageYears - 58) / 32, 1.65) * 1.35);
-  if (ageStress > 0) healthDelta -= ageStress / (360 * 86400);
+  if (agent.hunger >= 96) {
+    healthDelta -= 0.28;
+    if (!primaryStress) primaryStress = 'starvation';
+  } else if (agent.hunger >= 88) {
+    healthDelta -= 0.08;
+    if (!primaryStress) primaryStress = 'starvation';
+  }
 
   // Natural health regeneration when well-fed, hydrated, rested and nourished.
-  if (agent.hunger < 45 && agent.hydration > 55 && agent.energy > 35 && agent.health < 100) {
-    const recoveryQuality = Math.max(0.25, agent.nutrition.qualityScore) * (ageYears >= 70 ? 0.72 : 1);
-    healthDelta += 0.22 * recoveryQuality;
+  const ageYears = Math.max(0, agent.ageYears);
+  if (agent.hunger < 58 && agent.hydration > 42 && agent.energy > 28 && agent.health < 100) {
+    const shelterFactor = agent.insidePropertyId ? 1.35 : 1.0;
+    const recoveryQuality = Math.max(0.35, agent.nutrition.qualityScore) * (ageYears >= 72 ? 0.75 : 1) * shelterFactor;
+    healthDelta += 0.38 * recoveryQuality;
   }
 
   agent.health = Math.max(0, Math.min(100, agent.health + healthDelta * dt));
   if (agent.health <= 0) {
+    const causeCategory: DeathCauseCategory =
+      primaryStress ?? (ageYears >= 65 ? 'old_age' : 'other');
+    const causeDetail =
+      causeCategory === 'dehydration'
+        ? 'Severe dehydration'
+        : causeCategory === 'starvation'
+        ? 'Starvation and malnutrition'
+        : causeCategory === 'old_age'
+        ? 'Old age and frailty'
+        : 'Succumbed to prolonged survival stress';
+
     agent.alive = false;
     agent.currentAction = 'IDLE';
-    agent.deathCause = ageYears >= 58 ? 'Age-related health decline compounded by survival stress' : 'Succumbed to harsh survival conditions';
-    agent.goalReason = agent.deathCause;
+    agent.deathCause = causeDetail;
+    agent.deathCauseCategory = causeCategory;
+    agent.goalReason = causeDetail;
+    return { diedNow: true, causeCategory, causeDetail };
   }
 
   agent.body.workOutputMultiplier = computeWorkMultiplier(
     agent.body.strength,
     agent.stamina,
     agent.energy,
-    agent.nutrition.qualityScore
+    agent.nutrition.qualityScore,
+    agent.biologicalDevelopment?.workCapacityMultiplier ?? 1.0
   );
+  return { diedNow: false, causeCategory: null, causeDetail: null };
 }
 
 /**

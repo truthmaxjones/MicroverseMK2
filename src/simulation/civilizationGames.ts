@@ -21,9 +21,9 @@ import type { Inhabitant } from './inhabitants';
 import { advancePersonalAmbition, recordPersonalLifeEvent } from './inhabitants';
 import type { Clan } from './society';
 import type { HistoryLog } from './history';
-import { DAYS_PER_YEAR } from './history';
+import { DAYS_PER_YEAR, dayCountToGregorianDate } from './history';
 
-export const GAMES_START_DAY_OF_YEAR = 165; // Month 6, Day 15 (late Summer festival)
+export const GAMES_START_DAY_OF_YEAR = 172; // June 21 (Summer Solstice festival)
 export const GAMES_COUNTDOWN_NOTICE_DAYS = 25;
 export const PLACEMENT_POINTS: readonly number[] = [6, 5, 4, 3, 2, 1];
 export const MAX_REGULAR_GAMES_POINTS = 30; // 5 events × 6 pts
@@ -408,23 +408,23 @@ export class CivilizationGamesSystem {
    */
   public getHostClanForYear(year: number, clans: Clan[]): Clan | null {
     if (clans.length === 0) return null;
-    const idx = ((Math.max(1, Math.floor(year)) - 1) % clans.length + clans.length) % clans.length;
+    const y = Math.floor(year);
+    const idx = ((y % clans.length) + clans.length) % clans.length;
     return clans[idx] ?? clans[0];
   }
 
   /**
-   * Days remaining until the next annual Grand Civilization Games.
+   * Days remaining until the next annual Grand Civilization Games (Gregorian calendar aware).
    */
   public getDaysUntilNextGames(dayCount: number): { daysRemaining: number; nextYear: number; isCountdownWindow: boolean } {
-    const year = Math.floor((Math.max(1, dayCount) - 1) / DAYS_PER_YEAR) + 1;
-    const dayOfYear = ((Math.max(1, dayCount) - 1) % DAYS_PER_YEAR) + 1;
-    const alreadyDoneThisYear = this.completedYears.includes(year);
-    if (!alreadyDoneThisYear && dayOfYear <= GAMES_START_DAY_OF_YEAR) {
-      const rem = GAMES_START_DAY_OF_YEAR - dayOfYear;
-      return { daysRemaining: rem, nextYear: year, isCountdownWindow: rem <= GAMES_COUNTDOWN_NOTICE_DAYS };
+    const g = dayCountToGregorianDate(Math.max(1, dayCount));
+    const alreadyDoneThisYear = this.completedYears.includes(g.year);
+    if (!alreadyDoneThisYear && g.dayOfYear <= GAMES_START_DAY_OF_YEAR) {
+      const rem = GAMES_START_DAY_OF_YEAR - g.dayOfYear;
+      return { daysRemaining: rem, nextYear: g.year, isCountdownWindow: rem <= GAMES_COUNTDOWN_NOTICE_DAYS };
     }
-    const nextYear = year + 1;
-    const rem = DAYS_PER_YEAR - dayOfYear + GAMES_START_DAY_OF_YEAR;
+    const nextYear = g.year + 1;
+    const rem = g.daysInYear - g.dayOfYear + GAMES_START_DAY_OF_YEAR;
     return { daysRemaining: rem, nextYear, isCountdownWindow: rem <= GAMES_COUNTDOWN_NOTICE_DAYS };
   }
 

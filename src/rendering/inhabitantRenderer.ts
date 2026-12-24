@@ -395,7 +395,7 @@ export function updateInhabitantRig(
 
   // Reflect actual physical body height, life-stage build & 1x-5x biological development multiplier
   const bioSizeMult = Math.max(1.0, Math.min(5.0, agent.biologicalDevelopment?.sizeMultiplier ?? 1.0));
-  const heightScale = Math.max(0.36, agent.body.heightM / 1.72);
+  const heightScale = Math.max(0.32, agent.body.heightM / 1.7);
   const baseWidthScale =
     agent.lifeStage === 'infant'
       ? 0.44
@@ -403,9 +403,14 @@ export function updateInhabitantRig(
       ? 0.64
       : agent.lifeStage === 'adolescent'
       ? 0.82
-      : 0.86 + Math.min(0.32, Math.max(0, (agent.body.bodyMassKg / Math.pow(bioSizeMult, 2.25) - 50) / 110));
+      : 0.88 + Math.min(0.28, Math.max(0, (agent.body.bodyMassKg / Math.pow(bioSizeMult, 2.25) - 52) / 115));
   const massWidthScale = baseWidthScale * Math.pow(bioSizeMult, 0.92);
   rig.bodyGroup.scale.set(massWidthScale, heightScale, massWidthScale);
+
+  // Keep raycast hitbox and selection ring proportional to physical stature (grounded at y = 0)
+  rig.hitProxy.scale.set(massWidthScale, heightScale, massWidthScale);
+  rig.hitProxy.position.y = 0.95 * heightScale;
+  rig.selectionRing.scale.set(massWidthScale, massWidthScale, 1);
 
   if (agent.lifeStage === 'elder') {
     rig.hairMat.color.set('#c8ccd0');

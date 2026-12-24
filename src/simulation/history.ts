@@ -78,75 +78,239 @@ export interface SerializedHistoryState {
 }
 
 /**
- * Authoritative Canonical Calendar (Zero Leap-Year Drift):
- * - 30 simulated days = 1 canonical month
- * - 12 canonical months = 360 simulated days = 1 simulated year
- * - 3 months (90 days) per season: Spring (M1-M3), Summer (M4-M6), Autumn (M7-M9), Winter (M10-M12)
- * - Simulation time scale: 1x=1 yr/hr (~6 sim days/real min), 2x=2, 3x=4, 4x=8, 5x=12 sim yr/real hr
- * - Wish intervals: 1x=10m, 2x=8m, 3x=6m, 4x=4m, 5x=2m real-time equivalent
+ * Authoritative Proleptic Gregorian Calendar (Astronomical Year Numbering):
+ * - World genesis begins at Year 0 — January 1 — Day 1 (Saturday).
+ * - Astronomical year numbering includes Year 0 (equivalent to 1 BCE in historical notation);
+ *   Year 0 is divisible by 400 and is therefore a 366-day leap year (February has 29 days).
+ * - Standard Gregorian leap-year rule: divisible by 4, except century years not divisible by 400.
+ *   Common years = 365 days; Leap years = 366 days; mean Gregorian year = 365.2425 days.
+ * - Derived strictly from the single authoritative monotonic simulation clock (no competing clock).
+ * - Simulation speed schedule: 1×=1, 2×=2, 3×=4, 4×=8, 5×=12 mean Gregorian years per real hour.
  */
-export const DAYS_PER_WEEK = 7;
-export const DAYS_PER_MONTH = 30;
-export const MONTHS_PER_YEAR = 12;
-export const DAYS_PER_YEAR = DAYS_PER_MONTH * MONTHS_PER_YEAR; // 360 days/year
-export const DAYS_PER_SEASON = DAYS_PER_MONTH * 3; // 90 days/season
-export const WEEKS_PER_YEAR = Math.floor(DAYS_PER_YEAR / DAYS_PER_WEEK); // 51 complete weeks
-export const WISH_CYCLE_MONTHS = 10;
-export const WISH_CYCLE_DAYS = WISH_CYCLE_MONTHS * DAYS_PER_MONTH; // 300 simulated days = 10 simulated months
+export type CalendarHemisphere = 'north' | 'south';
 
-export const MONTH_NAMES: readonly string[] = [
-  'Thawmoon',   // Month 1  (Spring)
-  'Bloomtide',  // Month 2  (Spring)
-  'Greenleaf',  // Month 3  (Spring)
-  'Suncrest',   // Month 4  (Summer)
-  'Highheat',   // Month 5  (Summer)
-  'Goldfield',  // Month 6  (Summer)
-  'Reapmoon',   // Month 7  (Autumn)
-  'Amberfall',  // Month 8  (Autumn)
-  'Mistwane',   // Month 9  (Autumn)
-  'Frostgate',  // Month 10 (Winter)
-  'Deepwinter', // Month 11 (Winter)
-  'Starstill',  // Month 12 (Winter)
+export const DAYS_PER_WEEK = 7;
+export const MONTHS_PER_YEAR = 12;
+export const MEAN_GREGORIAN_YEAR_DAYS = 365.2425;
+export const DAYS_PER_YEAR = 365.2425; // Mean Gregorian year length for continuous rate calculations
+export const DAYS_PER_MONTH = 30.436875; // Mean Gregorian month length (365.2425 / 12)
+export const DAYS_PER_SEASON = 91.310625;
+export const WEEKS_PER_YEAR = 52;
+export const WISH_CYCLE_MONTHS = 10;
+export const WISH_CYCLE_DAYS = 300;
+
+export const GREGORIAN_MONTH_NAMES: readonly string[] = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
 ];
 
+export const MONTH_NAMES: readonly string[] = GREGORIAN_MONTH_NAMES;
+
+export const WEEKDAY_NAMES: readonly string[] = [
+  'Sunday',
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+];
+
+export const WEEKDAY_SHORT_NAMES: readonly string[] = [
+  'Sun',
+  'Mon',
+  'Tue',
+  'Wed',
+  'Thu',
+  'Fri',
+  'Sat',
+];
+
+export interface GregorianDate {
+  /** Astronomical year number (starts at 0; 0 is a leap year; -1 is the year prior to Year 0) */
+  year: number;
+  /** 1-indexed month (1 = January .. 12 = December) */
+  month: number;
+  monthName: string;
+  /** 1-indexed day of month (1..28/29/30/31) */
+  dayOfMonth: number;
+  /** 1-indexed day within the current year (1..365 or 1..366) */
+  dayOfYear: number;
+  /** 1-indexed monotonic simulation day count since Year 0, January 1 */
+  dayCount: number;
+  /** 0 = Sunday .. 6 = Saturday (Year 0, January 1 is Saturday = 6) */
+  weekdayIndex: number;
+  weekdayName: string;
+  weekdayShort: string;
+  isLeapYear: boolean;
+  daysInYear: number;
+  season: SeasonName;
+  hemisphere: CalendarHemisphere;
+}
+
+/**
+ * Proleptic Gregorian leap year rule under astronomical year numbering.
+ * Year 0 is divisible by 400 and is a leap year; century years (100, 200, 300) are common years.
+ */
+export function isGregorianLeapYear(year: number): boolean {
+  const y = Math.trunc(year);
+  return ((y % 4 === 0 && y % 100 !== 0) || y % 400 === 0);
+}
+
+export function daysInGregorianYear(year: number): number {
+  return isGregorianLeapYear(year) ? 366 : 365;
+}
+
+const COMMON_MONTH_LENGTHS: readonly number[] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+
+export function daysInGregorianMonth(year: number, month1Based: number): number {
+  const idx = Math.max(1, Math.min(12, Math.trunc(month1Based))) - 1;
+  if (idx === 1 && isGregorianLeapYear(year)) return 29;
+  return COMMON_MONTH_LENGTHS[idx] ?? 30;
+}
+
+/**
+ * Inverse O(1) conversion: Proleptic Gregorian (year, month 1..12, dayOfMonth 1..31) -> 1-indexed dayCount
+ * where (0, 1, 1) === 1.
+ */
+export function gregorianDateToDayCount(year: number, month: number, dayOfMonth: number): number {
+  const y = month <= 2 ? year - 1 : year;
+  const era = Math.floor(y / 400);
+  const yoe = y - era * 400; // 0..399
+  const doyFromMar = Math.floor((153 * (month > 2 ? month - 3 : month + 9) + 2) / 5) + dayOfMonth - 1;
+  const doe = yoe * 365 + Math.floor(yoe / 4) - Math.floor(yoe / 100) + doyFromMar;
+  const daysSinceZeroMar1 = era * 146097 + doe;
+  return daysSinceZeroMar1 + 61; // +60 shifts from 0000-03-01 to 0000-01-01; +1 makes 0000-01-01 = Day 1
+}
+
+/**
+ * Computes seasonal name from Gregorian month/day and simulated hemisphere.
+ * Uses astronomical solstice/equinox boundaries (Mar 20, Jun 21, Sep 22, Dec 21).
+ */
+export function gregorianSeasonForDate(
+  month: number,
+  dayOfMonth: number,
+  hemisphere: CalendarHemisphere = 'north'
+): SeasonName {
+  const md = month * 100 + dayOfMonth;
+  let northSeason: SeasonName;
+  if (md >= 320 && md < 621) northSeason = 'Spring';
+  else if (md >= 621 && md < 922) northSeason = 'Summer';
+  else if (md >= 922 && md < 1221) northSeason = 'Autumn';
+  else northSeason = 'Winter';
+
+  if (hemisphere === 'north') return northSeason;
+  if (northSeason === 'Spring') return 'Autumn';
+  if (northSeason === 'Summer') return 'Winter';
+  if (northSeason === 'Autumn') return 'Spring';
+  return 'Summer';
+}
+
+/**
+ * Exact O(1) proleptic Gregorian civil date conversion from monotonic 1-indexed dayCount.
+ * Day 1 => Year 0 — January 1 — Day 1 (Saturday, Leap Year).
+ */
+export function dayCountToGregorianDate(
+  dayCount: number,
+  hemisphere: CalendarHemisphere = 'north'
+): GregorianDate {
+  const dc = Math.floor(dayCount);
+  const z = dc - 1; // 0-based days since 0000-01-01
+  const daysSinceZeroMar1 = z - 60;
+  const era = Math.floor(daysSinceZeroMar1 / 146097);
+  const doe = daysSinceZeroMar1 - era * 146097; // 0..146096
+  const yoe = Math.floor(
+    (doe - Math.floor(doe / 1460) + Math.floor(doe / 36524) - Math.floor(doe / 146096)) / 365
+  );
+  const y = yoe + era * 400;
+  const doyFromMar = doe - (365 * yoe + Math.floor(yoe / 4) - Math.floor(yoe / 100));
+  const mp = Math.floor((5 * doyFromMar + 2) / 153);
+  const dayOfMonth = doyFromMar - Math.floor((153 * mp + 2) / 5) + 1;
+  const month = mp < 10 ? mp + 3 : mp - 9;
+  const year = month <= 2 ? y + 1 : y;
+
+  const jan1DayCount = gregorianDateToDayCount(year, 1, 1);
+  const dayOfYear = dc - jan1DayCount + 1;
+  // 0000-01-01 (z=0) is Saturday (weekdayIndex = 6); 0001-01-01 (z=366) is Monday (weekdayIndex = 1)
+  const weekdayIndex = (((z + 6) % 7) + 7) % 7;
+  const leap = isGregorianLeapYear(year);
+
+  return {
+    year,
+    month,
+    monthName: GREGORIAN_MONTH_NAMES[month - 1] ?? 'January',
+    dayOfMonth,
+    dayOfYear,
+    dayCount: dc,
+    weekdayIndex,
+    weekdayName: WEEKDAY_NAMES[weekdayIndex] ?? 'Saturday',
+    weekdayShort: WEEKDAY_SHORT_NAMES[weekdayIndex] ?? 'Sat',
+    isLeapYear: leap,
+    daysInYear: leap ? 366 : 365,
+    season: gregorianSeasonForDate(month, dayOfMonth, hemisphere),
+    hemisphere,
+  };
+}
+
 export function dayToWeek(day: number): number {
-  return Math.floor((Math.max(1, day) - 1) / DAYS_PER_WEEK) + 1;
+  return Math.floor((Math.max(1, Math.floor(day)) - 1) / DAYS_PER_WEEK) + 1;
 }
 
 export function dayToYear(day: number): number {
-  return Math.floor((Math.max(1, day) - 1) / DAYS_PER_YEAR) + 1;
+  return dayCountToGregorianDate(day).year;
 }
 
-/** Returns 1-indexed canonical month within the current year (1..12). */
+/** Returns 1-indexed Gregorian month within the current year (1..12). */
 export function dayToMonth(day: number): number {
-  const dayInYear = (Math.max(1, Math.floor(day)) - 1) % DAYS_PER_YEAR;
-  return Math.floor(dayInYear / DAYS_PER_MONTH) + 1;
+  return dayCountToGregorianDate(day).month;
 }
 
-/** Returns 1-indexed day within the current 30-day canonical month (1..30). */
+/** Returns 1-indexed day within the current Gregorian month (1..28/29/30/31). */
 export function dayToDayOfMonth(day: number): number {
-  return ((Math.max(1, Math.floor(day)) - 1) % DAYS_PER_MONTH) + 1;
+  return dayCountToGregorianDate(day).dayOfMonth;
 }
 
 export function dayToMonthName(day: number): string {
-  return MONTH_NAMES[(dayToMonth(day) - 1) % MONTH_NAMES.length] ?? 'Month 1';
+  return dayCountToGregorianDate(day).monthName;
 }
 
-export function dayToSeason(day: number): SeasonName {
-  const dayInYear = (Math.max(1, Math.floor(day)) - 1) % DAYS_PER_YEAR;
-  const seasonIdx = Math.floor(dayInYear / DAYS_PER_SEASON);
-  if (seasonIdx === 0) return 'Spring';
-  if (seasonIdx === 1) return 'Summer';
-  if (seasonIdx === 2) return 'Autumn';
-  return 'Winter';
+export function dayToDayOfYear(day: number): number {
+  return dayCountToGregorianDate(day).dayOfYear;
 }
 
-export function formatCanonicalDate(day: number): string {
-  const y = dayToYear(day);
-  const m = dayToMonth(day);
-  const d = dayToDayOfMonth(day);
-  const season = dayToSeason(day);
-  return `Yr ${y} · M${m} (${MONTH_NAMES[m - 1]}) · D${d} · ${season}`;
+export function dayToWeekdayName(day: number): string {
+  return dayCountToGregorianDate(day).weekdayName;
+}
+
+export function dayToSeason(day: number, hemisphere: CalendarHemisphere = 'north'): SeasonName {
+  return dayCountToGregorianDate(day, hemisphere).season;
+}
+
+export function formatGregorianDate(
+  day: number,
+  hemisphere: CalendarHemisphere = 'north',
+  includeWeekday = true
+): string {
+  const g = dayCountToGregorianDate(day, hemisphere);
+  if (includeWeekday) {
+    return `Year ${g.year} — ${g.monthName} ${g.dayOfMonth} — Day ${g.dayOfYear} (${g.weekdayName} · ${g.season})`;
+  }
+  return `Year ${g.year} — ${g.monthName} ${g.dayOfMonth} — Day ${g.dayOfYear}`;
+}
+
+export function formatCanonicalDate(day: number, hemisphere: CalendarHemisphere = 'north'): string {
+  const g = dayCountToGregorianDate(day, hemisphere);
+  return `Year ${g.year} · ${g.monthName} ${g.dayOfMonth} · Day ${g.dayOfYear} · ${g.weekdayShort} · ${g.season}`;
 }
 
 export class HistoryLog {
@@ -180,9 +344,9 @@ export class HistoryLog {
       tick: 0,
       day: 1,
       category: 'clan',
-      epochLabel: 'Year 1 · Month 1 · Day 1',
-      title: 'Dawn of Humanity: Twenty-Four Founders Across Six Lands',
-      description: 'Twenty-four founding individuals (four per clan across six separated biomes) awakened with no knowledge of one another, beginning autonomous human civilization.',
+      epochLabel: 'Year 0 — January 1 — Day 1',
+      title: 'Dawn of Humanity: Thirty-Six Founders Across Six Lands',
+      description: 'Thirty-six founding adults (six per clan — three women and three men, all age 18 — across six separated biomes) awakened with no knowledge of one another, beginning autonomous human civilization.',
       landmark: true,
     });
   }

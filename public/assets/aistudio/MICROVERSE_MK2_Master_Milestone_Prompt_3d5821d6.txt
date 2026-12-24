@@ -1,0 +1,866 @@
+MICROVERSE MK2 — MASTER DEVELOPMENT PROMPT
+OPEN-ENDED CIVILIZATION EVOLUTION, MATERIALS & INVENTION, REAL-TIME CLOCK, GREGORIAN CALENDAR, POPULATION SURVIVAL, BIOLOGICAL GROWTH & PHYSICAL FUNCTIONALITY
+
+Repository: truthmaxjones/MicroverseMK2
+Target branch: main
+Purpose: Continue and improve the existing MICROVERSE MK2 application. Do not create a disconnected prototype or replace working systems with superficial mockups.
+
+============================================================
+0. NON-NEGOTIABLE DEVELOPMENT RULES
+============================================================
+
+Before changing code:
+
+1. Inspect the entire current repository, current main branch, recent commits, existing architecture, data models, save format, tests, and current implementation. Do not rely on this prompt or old reports as proof of current code.
+2. Identify the actual root causes of the reported issues. Trace each feature end-to-end from UI through simulation logic, persistence, rendering, collision, and navigation.
+3. Preserve existing working features and established design decisions unless this prompt explicitly changes them.
+4. Do not create duplicate clocks, competing simulation systems, duplicate material registries, or parallel invention/knowledge systems. Extend and integrate existing systems.
+5. Keep simulation state authoritative and rendering a faithful representation of it. Visual objects must correspond to real simulation entities, positions, dimensions, inventory, ownership, collision, and functional state.
+6. Keep the application performant on mobile devices, including modest Android hardware. Use event-driven updates, batching, spatial partitioning, caching, and the existing near/regional/distant simulation tiers.
+7. Maintain deterministic, reproducible simulation behavior wherever practical. Avoid rendering-frame-dependent simulation outcomes.
+8. Preserve save compatibility. Implement versioned migrations, validation, safe defaults, and rollback protection for all changed persisted structures.
+9. Do not silently discard player saves, inhabitants, history, inventories, discoveries, or world structures.
+10. Do not fake functionality. A catalogue entry, UI button, research percentage, construction project, or visual prop does not count as a working feature unless the underlying simulation behavior exists and is tested.
+11. Run the relevant existing tests, add tests for every new or corrected behavior, run TypeScript/lint/build checks available in the repository, and report exact results. Never claim a test passed unless it was actually run.
+12. Work in coherent stages if the complete scope is too large for one safe change. Prioritize correctness and integration over superficial breadth. Do not leave half-integrated systems or disable existing functionality to make tests pass.
+13. Before pushing changes, fetch the latest main branch head and use a safe non-force update. Do not overwrite newer work.
+14. At completion, provide a factual summary of files changed, architecture decisions, migrations, tests actually run and their results, known limitations, and any work intentionally deferred.
+
+CORE PRINCIPLE:
+The player creates opportunity. The inhabitants create civilization.
+
+============================================================
+1. MASTER OBJECTIVE
+============================================================
+
+Develop MICROVERSE MK2 into a coherent autonomous civilization simulation where inhabitants:
+- Survive, form families, raise children, and grow communities.
+- Discover and evaluate materials.
+- Learn through observation, experimentation, mistakes, and teaching.
+- Invent tools, machines, structures, processes, and systems to solve real problems.
+- Improve existing inventions for functionality, efficiency, durability, safety, and comfort.
+- Share or independently rediscover knowledge.
+- Build and physically use homes, doors, beds, furniture, stairs, ladders, bridges, roads, workshops, farms, and infrastructure.
+- Adapt their bodies and environments through realistic, gradual biological and engineering systems.
+- Develop different specializations organically through geography, resources, culture, needs, personalities, and discoveries.
+
+Do not make the simulation depend exclusively on a fixed sequence of predefined recipes or technology unlocks. Existing catalogues should provide starting examples and constraints, not a ceiling on creativity.
+
+============================================================
+2. CORRECT THE REAL-TIME SIMULATION CLOCK — CRITICAL
+============================================================
+
+The 1×–5× speed controls must change actual elapsed simulation time, not merely a displayed setting or animation speed.
+
+First trace the entire timing pipeline:
+- Real elapsed wall-clock time.
+- Frame delta and pause handling.
+- Fixed-step accumulator.
+- Simulation tick duration.
+- Number of fixed steps per real second.
+- Speed multiplier.
+- Time debt/backlog and catch-up behavior.
+- All scheduled systems and persisted clock state.
+
+Investigate and fix any mismatch between fixed steps per second and simulated seconds advanced per step. In particular, verify whether the engine's fixed-step frequency and per-step time increment are being combined correctly. Do not apply an arbitrary multiplier without deriving the correct relationship from the actual implementation.
+
+Use one authoritative simulation clock for:
+- Aging and lifespan.
+- Births, pregnancies, fertility, and child development.
+- Hunger, thirst, nutrition, sleep, health, illness, injuries, and recovery.
+- Animal aging, reproduction, feeding, and production.
+- Crop growth, seasons, planting, and harvest.
+- Construction, deterioration, and repairs.
+- Learning, teaching, research, experimentation, and invention.
+- Production, crafting, logistics, trade, travel, and economy.
+- Climate, weather, day/night, and environmental processes.
+- Wishes, events, annual competitions, and history.
+- Offline progression, if enabled.
+
+Required speed schedule:
+
+| Speed | Simulated years per real hour |
+|---|---:|
+| 1× | 1 year |
+| 2× | 2 years |
+| 3× | 4 years |
+| 4× | 8 years |
+| 5× | 12 years |
+
+The simulation must preserve the intended rate even when rendering FPS changes. Rendering must never speed up or slow down the authoritative clock. Correctly handle long frames, tab backgrounding, pause/resume, device sleep, and accumulated time debt without runaway catch-up spikes.
+
+Add diagnostics showing:
+- Selected speed.
+- Requested simulation-time rate.
+- Actual measured simulation-time rate over a meaningful rolling window.
+- Real elapsed time.
+- Simulated elapsed time.
+- Fixed-step frequency.
+- Pending time debt.
+- Number of processed steps.
+- Whether the simulation is falling behind.
+
+If the device cannot sustain the selected speed, expose the measured shortfall and use safe bounded catch-up. Do not pretend the requested rate was achieved.
+
+Create automated tests that advance a controlled real-time clock and verify the expected simulation-time progression at 1×, 2×, 3×, 4×, and 5×. Test pause, resume, frame-rate independence, long frames, and backlog handling.
+
+============================================================
+3. REAL GREGORIAN CALENDAR AND PLAYER-FACING DATE
+============================================================
+
+Replace any artificial 360-day year or fixed 30-day month calendar with a real proleptic Gregorian calendar using astronomical year numbering.
+
+The beginning of the world must visibly display:
+Year 0 — January 1 — Day 1
+
+Requirements:
+- Twelve correctly named Gregorian months.
+- Correct month lengths.
+- 365-day common years.
+- 366-day leap years.
+- Gregorian leap-year rule: divisible by 4, except century years not divisible by 400. Astronomical year 0 is a leap year.
+- Correct date rollover at midnight, month boundaries, year boundaries, and leap days.
+- Correct day-of-week calculation.
+- Correct season calculation for the chosen simulated hemisphere/location, with climate/hemisphere differences where appropriate.
+- Clear player-facing display of day, month, year, weekday, season, and simulation speed.
+- No internal debug labels, obscure units, or unexplained terminology in the normal player interface.
+- Keep the simulation's internal time representation precise and monotonic. Calendar display must be derived from the authoritative clock, not maintained as an independent competing clock.
+- Clearly document how year zero and astronomical numbering work. Do not silently skip year zero.
+
+Test:
+- Year 0 January 1.
+- Every month boundary.
+- February 28/29.
+- Leap years and non-leap century years.
+- Year 0 to year 1 rollover.
+- Multi-year accelerated progression.
+- Save/load at a date boundary.
+
+============================================================
+4. FOUNDING POPULATION — UPDATE TO 36
+============================================================
+
+Change the initial population from the former 24-founder setup to:
+
+- Exactly 6 founding clans.
+- Exactly 6 original founders per clan.
+- 3 male and 3 female founders per clan.
+- All founders begin as adults aged exactly 18.
+- Exactly 36 original founders total.
+
+This explicitly supersedes the older four-founder-per-clan configuration.
+
+Do not create forced couples, predetermined pairings, guaranteed pregnancies, or guaranteed births. Preserve individual agency, relationship development, consent/compatibility rules already used by the simulation, genetic diversity, and natural family formation.
+
+Update all relevant:
+- World bootstrap and clan initialization.
+- Population counts and UI.
+- Clan/family/relationship generation.
+- Founder validation.
+- Save schema and migration.
+- Tests, documentation, and any hardcoded assumptions about 24 or 4 founders.
+
+Existing saves must not be destructively reset or have existing inhabitants duplicated. Apply the 36-founder configuration to new worlds. For existing worlds, preserve their established population unless a clearly safe, explicit migration policy is necessary. Never silently add founders to an active save.
+
+============================================================
+5. POPULATION SURVIVAL AND GROWTH — TOP PRIORITY
+============================================================
+
+Population survival and sustainable growth must become one of the highest priorities in inhabitant AI decision-making. The current observation that inhabitants are dying must be investigated through actual death-cause data, not addressed by simply making inhabitants immortal or hiding deaths.
+
+A. Death diagnostics:
+Track and expose a clear cause for every death, including as applicable:
+- Starvation / malnutrition.
+- Dehydration.
+- Exposure / temperature.
+- Illness / disease.
+- Injury / accident.
+- Predation or other environmental danger.
+- Pregnancy or birth-related complications if modeled.
+- Old age / natural lifespan.
+- Other clearly defined causes.
+
+Record age, clan, household, location, recent needs, available resources, and relevant events at death. Add population trend charts and birth/death/cause summaries.
+
+B. Survival priority order:
+1. Immediate danger and critical health.
+2. Drinking water and hydration.
+3. Food and adequate nutrition.
+4. Safe shelter and temperature protection.
+5. Sleep and recovery.
+6. Medical care and sanitation.
+7. Child and dependent care.
+8. Food reserves and household resilience.
+9. Voluntary family formation and reproduction.
+10. Education, invention, comfort, and expansion.
+
+AI must recognize urgent needs, interrupt lower-priority tasks, request help, cooperate, and recover from failed plans. Avoid oscillating between goals and avoid repeatedly selecting impossible tasks.
+
+C. Sustainable population growth:
+- Improve survival of infants, children, adults, and elderly inhabitants.
+- Ensure pregnant inhabitants have access to food, water, shelter, rest, and appropriate care.
+- Improve family formation opportunities without forced pairings.
+- Model pregnancy, birth, recovery, child dependency, childcare, and maturation consistently with the authoritative clock.
+- Support multi-adult households and cooperative childcare.
+- Encourage food reserves before household expansion.
+- Make settlement planning anticipate expected household growth.
+- Do not guarantee pregnancies or births; make healthy conditions increase realistic opportunities.
+- Do not eliminate natural mortality. The goal is robust, sustainable survival, not invincibility.
+- Prevent artificial mass death caused by bad pathfinding, inaccessible food, unusable doors, broken inventory access, time-step errors, or incorrect needs calculations.
+
+D. Food and water:
+- Ensure inhabitants can find, harvest, transport, store, prepare, and consume food.
+- Support diverse diets and nutrition, not just raw inventory quantity.
+- Make water sources accessible and safe.
+- Build food storage and emergency reserves.
+- Prevent food spoilage from deleting essential reserves without warning.
+- Make agriculture, fishing, hunting, animal husbandry, cooking, preservation, and trade reliable.
+- Detect shortages early and make the AI respond before starvation occurs.
+
+E. Population targets:
+- Provide a population health/sustainability dashboard.
+- Show total population, clan populations, births, deaths, age distribution, dependents, households, food security, water security, health, and growth trend.
+- Add tests for multiple years of survival and reproduction under controlled adequate-resource conditions.
+- Run stress tests for shortages and recovery.
+- Report actual survival rates and causes; do not fabricate success.
+
+============================================================
+6. BIOLOGICAL DEVELOPMENT, NUTRITION, BODY SIZE AND CAPABILITIES
+============================================================
+
+The existing biological-development system has a body-size multiplier concept from 1× to 5×. Inspect its actual implementation and integrate it with nutrition, growth, genetics, strength, movement, energy needs, collision, and housing.
+
+Reference adult human height at 1×: 1.7 meters.
+
+Target reference sizes:
+- 1× = 1.7 m
+- 1.25× = 2.125 m
+- 1.5× = 2.55 m
+- 2× = 3.4 m
+- 3× = 5.1 m
+- 4× = 6.8 m
+- 5× = 8.5 m
+
+These are reference targets for a configurable biological scaling model, not an instruction to instantly resize inhabitants. Growth must be gradual and physically coherent.
+
+A. Nutrition-driven growth:
+- Adequate calories, protein, micronutrients, hydration, sleep, health, recovery, and activity support healthy development.
+- Malnutrition, illness, dehydration, and poor living conditions impair growth and conditioning.
+- Children develop through age-appropriate stages.
+- Genetic potential and individual variation influence attainable adult size.
+- Growth slows and becomes harder at higher size levels.
+- Do not allow unlimited growth from one meal or short-term food surplus.
+- Adult growth must be possible when sustained nutrition, health, genetics, and other modeled conditions justify it. The existing adult policy reportedly restricts growth to childhood/adolescence; inspect and revise it so adult growth can occur gradually.
+- Separate body size, muscle/conditioning, health, and temporary performance effects. Eating more should not instantly create muscle or strength.
+
+B. Performance benefits:
+Use the prior intended design targets as approximate tuning references at larger sizes:
+- At 5×: strength approximately 4.6×.
+- Carrying capacity approximately 4.7×.
+- Speed approximately 3.4×.
+- Work capacity approximately 4.6×.
+- Calorie requirement approximately 7.8×.
+
+Do not blindly apply these multipliers to every attribute. Use sensible allometric scaling, physical limits, balance, acceleration, endurance, agility, injury risk, and terrain. Larger inhabitants may be stronger and carry more but also consume more food, require larger spaces, have different mobility, and place greater loads on structures. Tune and document the curves.
+
+C. Energy and nutrition:
+- Increase daily food and water requirements as body mass increases.
+- Scale energy expenditure for movement, labor, temperature, growth, and recovery.
+- Avoid a feedback loop where increased size causes starvation that causes repeated collapse.
+- Make adequate food production and storage necessary to support large populations.
+- Let inhabitants decide whether growth is worth its food and housing costs.
+- Support body-size variation among individuals; not every inhabitant should reach 5×.
+
+D. Physical correctness:
+- Character visual scale, collision capsule, hitboxes, navigation clearance, step height, reach, carrying, animation, interaction range, and environmental contact must agree with actual simulated body size.
+- Avoid visual-only scaling.
+- Make size changes update physical dimensions safely and preserve grounded position.
+
+============================================================
+7. HOUSING, FURNITURE AND STRUCTURES MUST SCALE WITH INHABITANTS
+============================================================
+
+A larger inhabitant cannot be forced to live in a standard-sized house. Housing must adapt to body dimensions and household needs.
+
+Scale and validate:
+- Door width, height, frames, handles, and interaction reach.
+- Ceiling height and room clearance.
+- Corridors, stairs, landings, and hallways.
+- Beds, mattresses, blankets, and sleeping space.
+- Tables, chairs, counters, workbenches, and tools.
+- Ladders, railings, steps, and climbing clearance.
+- Storage containers and shelves.
+- Kitchens, cooking facilities, bathrooms, and household fixtures.
+- Windows and accessible controls.
+- Foundations, beams, columns, floors, walls, roofs, and supports.
+- Furniture spacing and navigation routes.
+
+Use coherent scale-aware design rules rather than multiplying every dimension blindly. Structural load-bearing components must support actual inhabitant and furniture loads.
+
+Requirements:
+- Existing houses may be expanded or adapted where practical.
+- Families can build larger homes as household size or body size increases.
+- Inhabitants can construct new homes designed for larger residents.
+- Larger furniture must be physically usable and correctly placed.
+- Smaller inhabitants can still use larger buildings where accessibility permits.
+- Avoid furniture clipping, floating furniture, blocked doors, unusable beds, and disconnected structural parts.
+- House capacity must reflect usable sleeping space, room volume, sanitation, safety, and household needs—not just a numeric resident limit.
+- Make housing expansion a proactive AI goal when a household is overcrowded or expects growth.
+
+============================================================
+8. MAKE EXISTING DOORS, LADDERS, STAIRS AND FURNITURE ACTUALLY USED
+============================================================
+
+The repository reportedly already contains definitions and partial logic for hinged doors, stairs, climbable ladders, beds, tables, room layouts, bed assignments, and household upgrade recommendations. Verify current code and complete the end-to-end integration.
+
+A component does not count as implemented just because it exists in a catalogue or project.
+
+A. Doors:
+- Inhabitants detect doors in their path.
+- Approach and interact with doors.
+- Open, pass through, and close doors where appropriate.
+- Doors have correct collision states and navigation integration.
+- Doors can be built, repaired, and maintained.
+- Door size is appropriate for the inhabitants using them.
+
+B. Stairs:
+- Inhabitants identify stair routes to elevated floors.
+- Pathfinding can traverse stairs in both directions.
+- Step height, collision, landings, and floor transitions work.
+- Stairs are built as physically connected structures with support.
+- Large inhabitants receive appropriately sized stairs.
+
+C. Ladders:
+- Ladders are actual climbable navigation links, not decorative props.
+- Inhabitants can recognize, approach, mount, climb, dismount, and descend.
+- Navigation handles height transitions and avoids repeated failed attempts.
+- Ladders are placed with correct attachment and clearance.
+- Test both upward and downward travel.
+
+D. Furniture:
+- Inhabitants identify and use assigned beds for sleep.
+- Beds are reachable, correctly sized, and not blocked.
+- Tables, chairs, workstations, storage, cooking facilities, and other furniture support their intended activities.
+- Furniture placement respects room clearance and navigation.
+- Inhabitants can build, move, repair, replace, and upgrade furniture where supported.
+- Household size and body dimensions influence furniture requirements.
+
+E. Construction and navigation:
+- Ensure components have real collision, attachment, support, interaction, and navigation semantics.
+- Prevent floating or disconnected parts.
+- Recover from stuck states and reroute when paths fail.
+- Record diagnostic reasons when a component cannot be used.
+
+F. Required gameplay verification:
+Automate or create reproducible integration tests demonstrating that an inhabitant:
+1. Approaches a house.
+2. Opens a door.
+3. Walks through it.
+4. Reaches and uses a bed.
+5. Leaves through the door.
+6. Traverses stairs to another floor.
+7. Climbs and descends a ladder.
+8. Uses a table/workbench or other appropriate furniture.
+9. Can perform these actions in a house scaled for a larger inhabitant.
+
+If full graphical end-to-end testing is unavailable, implement deterministic simulation integration tests and clearly report what was not verified visually.
+
+============================================================
+9. EXPAND MATERIALS INTO A DISCOVERABLE, PROPERTY-BASED SYSTEM
+============================================================
+
+The existing project reportedly has around 71 material definitions, including raw resources and processed goods. Expand the system significantly, but do not simply hardcode hundreds of disconnected entries. Build a composable material-property and processing framework.
+
+Design target: 200–400+ useful material definitions and variants over time. This is a target, not permission to create meaningless filler entries.
+
+A. Material families:
+1. Geological/natural:
+   Stone, granite, limestone, marble, slate, basalt, clay, sand, gravel, salt, quartz, crystals, ores, minerals, volcanic rock, gemstones, and other deposits.
+2. Biological:
+   Timber, hardwood, softwood, bamboo, bark, roots, reeds, plant fibers, resin, natural rubber, cotton, hemp, flax, wool, silk, leather, bone, horn, shells, feathers, and other organic resources.
+3. Metals and alloys:
+   Copper, tin, iron, bronze, steel, aluminum, silver, gold, nickel, titanium, and progressively advanced alloys where geology, processing, and knowledge support them.
+4. Manufactured:
+   Ceramics, pottery, bricks, glass, mortar, concrete, paper, charcoal, coke, refined fuels, polymers, insulation, composites, and engineered construction products.
+5. Advanced:
+   Silicon, carbon fiber, semiconductors, conductive materials, advanced ceramics, high-performance composites, and rare extraterrestrial or fictional materials only where justified by world discovery and progression.
+
+B. Every material should expose relevant measurable properties:
+- Density and weight.
+- Strength and structural load capacity.
+- Hardness and abrasion resistance.
+- Flexibility and elasticity.
+- Thermal conductivity and heat resistance.
+- Electrical conductivity and insulation.
+- Water resistance and permeability.
+- Durability and degradation.
+- Workability and required tools/processes.
+- Toxicity and health hazards.
+- Rarity, availability, and trade value.
+- Fire behavior and environmental impact where relevant.
+- Recyclability and repairability where relevant.
+
+Do not require every property to affect every material. Use meaningful typed properties and safe defaults.
+
+C. Material discovery:
+- Inhabitants observe deposits, plants, animal products, and environmental materials.
+- Investigate and identify unknown materials.
+- Test hardness, weight, strength, heat response, conductivity, and other properties through experiments.
+- Discover uses through trial, comparison, and successful application.
+- Record discoverer, location, evidence, properties, processing methods, and known applications.
+- Share discoveries through teaching and trade.
+- Allow independent discovery by separate clans.
+
+D. Processing:
+- Support harvesting, extraction, sorting, crushing, drying, heating, smelting, refining, weaving, firing, molding, cutting, joining, treating, recycling, and other suitable processes.
+- Processing requires appropriate tools, workstations, energy, knowledge, labor, and time.
+- Processing can fail, waste resources, or create hazards if knowledge/equipment is inadequate.
+- Outputs must be real inventory items and physical resources.
+
+E. Material combinations:
+- Support composites, alloys, laminates, reinforced structures, treated materials, and novel combinations.
+- Do not require every combination to be pre-authored. Use property compatibility, processing constraints, and experimental validation to generate candidates.
+- Validate that a combination has plausible properties and can actually be manufactured.
+- Prevent arbitrary combinations from granting unrealistic properties.
+
+============================================================
+10. OPEN-ENDED INVENTION AND CREATIVE PROBLEM-SOLVING ENGINE
+============================================================
+
+The current project has predefined tools, invention blueprints, and knowledge disciplines. Preserve useful known inventions, but ensure they are examples and starting points, not a closed list.
+
+Design target: 500+ possible invention outcomes and variants over time, with procedural invention generation beyond the catalogue. Do not create 500 fake static entries.
+
+A. Invention must begin with a real need or opportunity:
+- A problem an inhabitant or community experiences.
+- An inefficiency in a repeated task.
+- A safety or health issue.
+- A resource bottleneck.
+- A desire for comfort, capacity, speed, durability, or quality.
+- An observation from nature.
+- A scientific question or curiosity.
+- A challenge posed by geography, climate, population, or competition.
+
+B. Invention lifecycle:
+1. Recognize and describe a problem.
+2. Set a measurable goal.
+3. Search personal, family, clan, and accessible shared knowledge.
+4. Identify available materials, tools, facilities, and energy.
+5. Generate multiple candidate solutions.
+6. Compare cost, effort, efficiency, safety, reliability, durability, and maintainability.
+7. Form a hypothesis or design.
+8. Build a prototype.
+9. Test it under actual conditions.
+10. Record success, partial success, or failure.
+11. Revise and improve.
+12. Reproduce a successful design.
+13. Teach and transfer the method.
+14. Track adoption, variants, and later improvements.
+
+C. Inventions can include:
+- Tools and instruments.
+- Agricultural tools and machines.
+- Construction methods and structural systems.
+- Transport and vehicles.
+- Energy generation and storage.
+- Manufacturing and industrial equipment.
+- Medicine, hygiene, and sanitation.
+- Communication and information systems.
+- Computing and automation.
+- Environmental and hydraulic engineering.
+- Domestic appliances and comfort technologies.
+- Scientific instruments and research apparatus.
+- Organizational systems, production workflows, and logistical methods.
+
+D. Multiple valid solutions:
+A water-supply challenge could produce channels, pipes, aqueducts, wells, cisterns, pumps, reservoirs, or gravity-fed systems. Each solution should have different costs, maintenance, energy needs, and suitability. Different clans may independently develop different solutions.
+
+E. Optimization motivation:
+Inhabitants should actively ask through their AI decision-making:
+- Can this task be done faster?
+- Can it use fewer materials?
+- Can it be made stronger or safer?
+- Can energy use be reduced?
+- Can repetitive labor be automated?
+- Can it be easier to repair?
+- Can more food be produced with less land?
+- Can more cargo be moved per trip?
+- Can homes be more comfortable?
+- Can the same resources produce more useful output?
+- Can waste be reused?
+- Can a process be simplified without reducing quality?
+
+F. Evaluation:
+Evaluate real outcomes:
+- Time saved.
+- Labor saved.
+- Energy consumed.
+- Materials consumed.
+- Output quantity and quality.
+- Failure rate.
+- Durability.
+- Repair burden.
+- Safety.
+- Environmental impact.
+- Cost and accessibility.
+
+An invention is not successful merely because a research counter reaches 100%. It must work in the simulation.
+
+G. Persistent invention records:
+Record:
+- Invention name and category.
+- Inventor and contributors.
+- Clan and location.
+- Original problem and intended benefit.
+- Materials, components, tools, and knowledge used.
+- Prototype history and failed attempts.
+- Measured performance.
+- Successful functional validation.
+- Production requirements and cost.
+- Improvements, variants, and version history.
+- Who learned, taught, copied, traded, or adopted it.
+- Current locations and active uses.
+
+Allow inventions that are not in a predefined catalogue. Use constrained procedural generation from known functional components, materials, mechanisms, and capabilities. Generated designs must be validated against actual simulation functionality before being marked usable.
+
+============================================================
+11. LIVING KNOWLEDGE SYSTEM, LEARNING AND TEACHING
+============================================================
+
+The knowledge system must be a connected graph of concepts, practical skills, methods, evidence, and applications. The existing knowledge disciplines should become expandable and composable.
+
+Design target: 100–200+ disciplines/subdisciplines over time, without filler or a rigid cap.
+
+Five knowledge layers:
+1. Individual: discoveries, skills, experience, observations, memories.
+2. Family: parents, siblings, elders, and children teaching one another.
+3. Community: apprenticeships, workshops, schools, research groups.
+4. Clan: shared practices, specializations, institutions, traditions.
+5. Humanity-wide: exchange through trade, travel, migration, alliances, and collaboration.
+
+Requirements:
+- Knowledge is not automatically known by everyone.
+- Learning requires exposure, instruction, practice, resources, and time.
+- Track levels of familiarity, theoretical understanding, practical proficiency, and ability to teach.
+- Teaching requires actual interaction and suitable time/place.
+- Children can learn from family, community, and observation.
+- Apprentices learn by assisting and practicing.
+- Inhabitants can independently rediscover known knowledge.
+- Knowledge can spread through books, records, demonstrations, trade, migration, and institutions where those systems exist.
+- Knowledge may decline or be forgotten when nobody practices, teaches, or preserves it.
+- Preserve valuable knowledge in records, schools, libraries, and archives.
+- Knowledge should be adapted to local materials, climate, culture, and needs.
+- Different clans can specialize organically and exchange knowledge.
+- No predetermined clan technology specialization.
+
+Track discoverers, teachers, students, practitioners, institutions, evidence, confidence, practical success, and applications.
+
+============================================================
+12. FUNCTIONALITY AND EFFICIENCY DRIVE
+============================================================
+
+Create an ongoing optimization motive shared by individuals, households, workgroups, and clans.
+
+The AI should periodically inspect real activities and systems for opportunities:
+- Inefficient travel routes.
+- Repeated unnecessary trips.
+- Poor storage placement.
+- Excessive material waste.
+- Low crop yields.
+- Food spoilage.
+- Inadequate housing.
+- Weak or unsafe structures.
+- Excessive labor.
+- Poor energy conversion.
+- Broken or underused equipment.
+- Bottlenecks in production.
+- Unnecessary manual work.
+- Lack of sanitation or clean water.
+- Poor transport capacity.
+
+Prioritize improvements by expected benefit, urgency, available resources, skill, risk, and cost.
+
+Do not make every inhabitant constantly optimize every system. Use personality, interests, abilities, goals, local conditions, and workload. Preserve rest, social life, culture, recreation, and individual choice.
+
+============================================================
+13. CULTURAL SPECIALIZATION AND INTER-CLAN KNOWLEDGE EXCHANGE
+============================================================
+
+Six clans should develop independently based on:
+- Geography and climate.
+- Local materials and biodiversity.
+- Population and household needs.
+- Individual personalities and talents.
+- Chance discoveries.
+- Successful inventions.
+- Teaching networks.
+- Historical events and cultural preferences.
+
+Specializations may emerge in agriculture, construction, metallurgy, medicine, transport, mathematics, science, manufacturing, or other fields. Do not hardcode one specialization per clan.
+
+Support:
+- Trade in materials, tools, inventions, and knowledge.
+- Apprenticeship and migration.
+- Independent rediscovery.
+- Cooperative projects.
+- Cultural adaptation and invention variants.
+- Diplomacy, alliances, rivalries, and competition.
+- Shared institutions and mixed communities where naturally established.
+
+Knowledge exchange must obey actual access, travel, communication, trust, and social relationships.
+
+============================================================
+14. INTEGRATE WITH EXISTING CIVILIZATION SYSTEMS
+============================================================
+
+Connect the expanded systems to existing:
+- Crafting and workstations.
+- Agriculture, crops, soil, irrigation, and greenhouses.
+- Animal husbandry, wildlife, fishing, and food processing.
+- Housing, modular construction, furniture, and storage.
+- Roads, bridges, stairs, ladders, and transportation.
+- Energy generation, fuel, electricity, and machines.
+- Economy, trade, currency, and logistics.
+- Research, experiments, knowledge transfer, and history.
+- Civilization capabilities and technology progression.
+- Clan wishes and player interventions.
+- Simulation scheduler, spatial index, and performance tiers.
+
+Example coherent chain:
+A clan observes a copper deposit -> investigates the ore -> develops extraction and smelting knowledge -> builds a furnace -> produces copper -> experiments with tools -> improves farming and construction -> increases food production -> develops surplus -> trades with another clan -> builds roads and storage -> attracts new residents -> expands schools and workshops -> produces more advanced inventions.
+
+This is an example of emergent connected behavior, not a fixed mandatory progression.
+
+============================================================
+15. UI AND OBSERVABILITY
+============================================================
+
+Keep the world visually primary and avoid panels that obscure it unnecessarily. Make mobile controls comfortable and responsive.
+
+Add or improve:
+- Calendar: weekday, day, month, year, season.
+- Simulation speed: 1×–5× and actual measured rate diagnostic.
+- Population: total, per-clan, births, deaths, causes, age groups, households, growth trend.
+- Survival: hunger, hydration, health, food security, water security, shelter adequacy.
+- Biology: individual size, height, body mass where modeled, nutrition, strength, carrying capacity, health, and growth history.
+- Housing: capacity, occupancy, room quality, accessibility, size compatibility, beds, doors, stairs, ladders, furniture.
+- Materials: known materials, unknown deposits, properties, processing, stockpiles, and discoveries.
+- Inventions: active projects, prototypes, failed experiments, validated designs, improvements, inventors, adoption.
+- Knowledge: disciplines, skills, proficiency, teachers, students, institutions, and spread.
+- Efficiency: detected bottlenecks, proposed improvements, measured results.
+- History: discoveries, births, deaths, inventions, migrations, construction, and major milestones.
+
+Use readable explanations rather than internal variable names. Provide drill-down inspectors for inhabitants, households, buildings, materials, inventions, and clans.
+
+============================================================
+16. PERFORMANCE AND SIMULATION ARCHITECTURE
+============================================================
+
+Preserve and improve the established architecture:
+- Event-driven scheduler.
+- Near-field full simulation.
+- Regional batched simulation.
+- Distant causal simulation.
+- Hierarchical spatial partitioning.
+- Persistent goals.
+- Efficient pathfinding and recovery.
+- Batched inventory and production.
+- Cached material/property calculations.
+- Event-driven crop and animal updates.
+- Bounded invention and optimization evaluation.
+- Efficient save serialization.
+
+Do not run open-ended invention searches every frame. Trigger invention/optimization on meaningful events, needs, observations, or scheduled opportunities. Use candidate limits, caching, and relevance scoring.
+
+The simulation must remain coherent across 1×–5× speeds and offline catch-up if supported. Ensure no feature only works at high FPS or only when an entity is in the near-field tier.
+
+Add performance diagnostics for:
+- FPS and frame time.
+- Active inhabitants and animals.
+- Active chunks/regions.
+- AI decisions.
+- Simulation steps per second.
+- Simulated time per real second.
+- Pending events and time debt.
+- Pathfinding workload.
+- Invention/optimization workload.
+- Rendering workload.
+
+============================================================
+17. SAVE SCHEMA, MIGRATIONS AND DATA INTEGRITY
+============================================================
+
+Persist all necessary state:
+- Authoritative clock, speed, calendar epoch, and time debt.
+- Population, founders, demographics, relationships, pregnancies, births, deaths, and causes.
+- Body size, growth, nutrition, health, and capabilities.
+- Housing dimensions, furniture, structural state, and occupancy.
+- Door/stair/ladder state and navigation connections where appropriate.
+- Material discoveries, properties, processing, and inventories.
+- Knowledge graph, proficiency, teaching, and diffusion.
+- Invention candidates, experiments, prototypes, validated designs, variants, and history.
+- Optimization goals and outcomes.
+- Clan specialization and cultural history.
+- All existing world, economy, construction, animal, crop, and player-intervention data.
+
+Implement versioned migrations with:
+- Safe defaults.
+- Validation and repair where possible.
+- Duplicate prevention.
+- No silent loss of data.
+- Backward compatibility for supported existing saves.
+- Clear migration logs and recoverable errors.
+
+New worlds must use 36 founders. Existing saves must preserve their current inhabitants; do not silently reset or inject new founders.
+
+============================================================
+18. REQUIRED TEST PLAN AND ACCEPTANCE CRITERIA
+============================================================
+
+Add automated unit, integration, and deterministic simulation tests. Use existing repository test conventions and scripts.
+
+A. Clock:
+- All five speed settings achieve their specified simulated years per real hour in controlled tests.
+- Speed changes affect all timed systems consistently.
+- Results are independent of rendering FPS.
+- Pause/resume, long frames, backgrounding, and time debt are correct.
+- Diagnostics report measured rather than assumed speed.
+
+B. Calendar:
+- Gregorian month lengths and leap-year rules.
+- Astronomical year zero and year one.
+- Correct date/day-of-week rollover.
+- Save/load around leap day and year boundary.
+
+C. Founders:
+- Exactly six clans.
+- Six founders each.
+- Three males and three females per clan.
+- All 36 original founders age 18.
+- No forced pairings or guaranteed pregnancies.
+- Existing saves are preserved without duplicate founders.
+
+D. Population:
+- Multi-year survival under adequate food, water, shelter, and health resources.
+- Births and family growth can occur naturally.
+- Infant/child survival and care.
+- Cause-of-death recording.
+- Shortage detection and recovery.
+- No unexplained mass death due to clock, navigation, or inventory bugs.
+
+E. Biological development:
+- Nutrition and health affect growth.
+- Adult growth can occur gradually under appropriate conditions.
+- No instant growth from one meal.
+- Growth respects genetic potential and biological constraints.
+- Size affects physical collision, navigation, strength, carrying, speed, work, and food requirements.
+- 1× through 5× reference dimensions are correct.
+
+F. Housing and physical use:
+- Doors open and are traversable.
+- Beds are reached and used.
+- Stairs are traversable up and down.
+- Ladders are climbable up and down.
+- Furniture is usable and correctly sized.
+- Structures remain physically supported and connected.
+- Larger inhabitants can use appropriately scaled homes and furniture.
+- Household expansion responds to overcrowding and growth.
+
+G. Materials:
+- Material properties are validated.
+- Discovery and identification work.
+- Processing creates actual inventory outputs.
+- Material combinations are constrained and testable.
+- Hazards and durability matter where modeled.
+
+H. Inventions:
+- Problems can generate multiple candidate solutions.
+- Prototypes use actual materials and components.
+- Tests evaluate real functional outcomes.
+- Failures are recorded and can inform revisions.
+- Validated inventions can be reproduced and taught.
+- Improvements measurably improve one or more relevant properties.
+- Generated inventions cannot claim functionality without validation.
+
+I. Knowledge:
+- Individuals learn through observation, practice, and teaching.
+- Knowledge is not automatically global.
+- Knowledge can spread through real interactions.
+- Different clans can independently discover and specialize.
+- Knowledge preservation and forgetting behave coherently.
+
+J. Performance and persistence:
+- Bounded workload on modest devices.
+- No runaway AI or invention loops.
+- Save/load preserves all new systems.
+- Migrations preserve old saves.
+- Simulation tiers remain coherent.
+- Run all relevant existing tests, new tests, TypeScript/lint, and production build.
+
+Do not claim a gameplay behavior has passed unless the relevant test or live gameplay verification actually occurred. Clearly separate automated tests, source inspection, and visual/manual gameplay verification.
+
+============================================================
+19. IMPLEMENTATION ORDER
+============================================================
+
+Use this order to reduce risk and ensure dependencies are correct:
+
+PHASE 1 — AUDIT AND CLOCK:
+- Inspect current source.
+- Fix authoritative real-time speed calculation.
+- Add measured-speed diagnostics and clock tests.
+- Implement Gregorian calendar and date tests.
+
+PHASE 2 — POPULATION AND SURVIVAL:
+- Update new-world founders to 36.
+- Diagnose actual death causes.
+- Fix survival priorities, food/water access, childcare, and household resilience.
+- Add multi-year population tests and demographic UI.
+
+PHASE 3 — BIOLOGICAL DEVELOPMENT:
+- Integrate nutrition-driven gradual growth for children and adults.
+- Implement coherent size-dependent physical attributes and food requirements.
+- Test all size and capability relationships.
+
+PHASE 4 — HOUSING AND PHYSICAL FUNCTIONALITY:
+- Make doors, stairs, ladders, beds, and furniture actually usable.
+- Complete construction, collision, attachment, and navigation.
+- Scale homes and furnishings for larger inhabitants.
+- Add deterministic integration tests.
+
+PHASE 5 — MATERIAL AND KNOWLEDGE FOUNDATIONS:
+- Expand property-based material definitions and discovery.
+- Build/extend the connected knowledge graph.
+- Add experimentation and teaching.
+- Integrate with existing crafting, research, and production.
+
+PHASE 6 — OPEN-ENDED INVENTION AND OPTIMIZATION:
+- Implement problem-driven candidate generation.
+- Prototype, test, validate, improve, reproduce, and teach inventions.
+- Add efficiency motivation and measurable outcomes.
+- Integrate with all existing civilization systems.
+
+PHASE 7 — UI, PERSISTENCE AND FINAL VALIDATION:
+- Complete observability and player interfaces.
+- Migrate saves safely.
+- Run the complete test/build suite.
+- Report verified outcomes and remaining limitations.
+
+If the current architecture requires a different order, explain why before deviating. Do not skip clock and survival correctness to add large catalogues.
+
+============================================================
+20. FINAL DEFINITION OF SUCCESS
+============================================================
+
+A successful result is not merely a larger catalogue or more elaborate UI.
+
+A new world must begin with six clans and 36 adult founders. The calendar begins at Year 0, January 1. The 1×–5× controls genuinely change the rate of simulated time. The inhabitants can survive, find food and water, form families voluntarily, raise children, and grow sustainable populations. Nutrition can gradually affect body size and capabilities. Larger inhabitants require and can build appropriately scaled homes, doors, beds, stairs, ladders, and furniture. They physically use these components.
+
+Inhabitants discover materials, learn their properties, develop processing methods, identify real problems, create multiple possible solutions, experiment, fail, improve, validate working inventions, teach others, and develop different technological specializations organically. They continually seek useful improvements in efficiency, safety, comfort, productivity, and reliability.
+
+The world must remain coherent, persistent, performant, and visually faithful to its simulation state. Existing saves and working systems must be protected.
+
+The player should be able to leave the world running and return to find meaningful, explainable developments—not arbitrary progress counters.
+
+FINAL PRINCIPLE:
+The player creates opportunity. The inhabitants create civilization.

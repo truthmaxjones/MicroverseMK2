@@ -22,6 +22,27 @@ import type { Clan, Household } from './society';
 import type { HistoryLog } from './history';
 import type { ToolTypeId } from './crafting';
 import { createPRNG, hashSeedString } from './noise';
+import {
+  ALL_CONCEPT_IDS,
+  LIVING_KNOWLEDGE_GRAPH,
+  masteryLevelFromScore,
+  masteryRank,
+  type ConceptMasteryRecord,
+  type KnowledgeConceptNode,
+  type KnowledgeDiscipline,
+  type MasteryLevel,
+} from './knowledgeGraphData';
+
+export {
+  ALL_CONCEPT_IDS,
+  LIVING_KNOWLEDGE_GRAPH,
+  masteryLevelFromScore,
+  masteryRank,
+  type ConceptMasteryRecord,
+  type KnowledgeConceptNode,
+  type KnowledgeDiscipline,
+  type MasteryLevel,
+};
 
 export type KnowledgeId =
   | 'foraging_lore'
@@ -667,6 +688,14 @@ export interface SerializedKnowledgeState {
   scientificExperiments?: ScientificExperiment[];
   teachCountByAgent: Record<string, number>;
   discoveryCountByAgent: Record<string, number>;
+  /** Living Knowledge Graph (128+ concepts) 4-level mastery per agent */
+  conceptMastery?: Record<string, Record<string, ConceptMasteryRecord>>;
+  /** Concepts held at clan level across the living knowledge graph */
+  clanConcepts?: Record<string, string[]>;
+  /** Concepts preserved in durable institutional archives per clan (immune to forgetting) */
+  archivedConceptsByClan?: Record<string, string[]>;
+  conceptTeachingSessionsCount?: number;
+  conceptDecayEventsCount?: number;
   nextExpSeq: number;
   nextProtoSeq?: number;
   rngState: number;
@@ -688,6 +717,13 @@ export class KnowledgeSystem {
   public scientificExperiments: ScientificExperiment[] = [];
   public teachCountByAgent: Map<string, number> = new Map();
   public discoveryCountByAgent: Map<string, number> = new Map();
+
+  // Living Knowledge Graph (128+ concepts, 4-level mastery, archival & forgetting)
+  public conceptMastery: Map<string, Map<string, ConceptMasteryRecord>> = new Map();
+  public clanConcepts: Map<string, Set<string>> = new Map();
+  public archivedConceptsByClan: Map<string, Set<string>> = new Map();
+  public conceptTeachingSessionsCount = 0;
+  public conceptDecayEventsCount = 0;
 
   private nextExpSeq = 1;
   private nextProtoSeq = 1;
@@ -859,7 +895,296 @@ export class KnowledgeSystem {
         commSet.add(id);
       }
     }
+    // Mirror core KnowledgeId into the Living Knowledge Graph at practical mastery
+    if (LIVING_KNOWLEDGE_GRAPH[id]) {
+      this.recordConceptMastery(agentId, id, 68, 1, null, clanId ?? null);
+    }
     return true;
+  }
+
+  // ============================================================================
+  // LIVING KNOWLEDGE GRAPH (128+ Concepts, 4-Level Mastery, Teaching & Decay)
+  // ============================================================================
+
+  public getConceptMastery(agentId: string, conceptId: string): ConceptMasteryRecord | null {
+    return this.conceptMastery.get(agentId)?.get(conceptId) ?? null;
+  }
+
+  public getAgentConceptIds(agentId: string, minLevel: MasteryLevel = 'familiarity'): string[] {
+    const m = this.conceptMastery.get(agentId);
+    if (!m) return [];
+    const minR = masteryRank(minLevel);
+    const out: string[] = [];
+    for (const [cid, rec] of m.entries()) {
+      if (masteryRank(rec.level) >= minR) out.push(cid);
+    }
+    return out;
+  }
+
+  public clanHasConcept(clanId: string | null, conceptId: string): boolean {
+    if (!clanId) return false;
+    return (
+      (this.clanConcepts.get(clanId)?.has(conceptId) ?? false) ||
+      (this.archivedConceptsByClan.get(clanId)?.has(conceptId) ?? false)
+    );
+  }
+
+  public recordConceptMastery(
+    agentId: string,
+    conceptId: string,
+    scoreDeltaOrFloor: number,
+    day: number,
+    learnedFromId: string | null = null,
+    clanId: string | null = null,
+    isDelta = false
+  ): ConceptMasteryRecord | null {
+    const node = LIVING_KNOWLEDGE_GRAPH[conceptId];
+    if (!node) return null;
+    let agentMap = this.conceptMastery.get(agentId);
+    if (!agentMap) {
+      agentMap = new Map();
+      this.conceptMastery.set(agentId, agentMap);
+    }
+    const existing = agentMap.get(conceptId);
+    const nextScore = existing
+      ? isDelta
+        ? Math.min(100, Math.max(0, existing.score + scoreDeltaOrFloor))
+        : Math.min(100, Math.max(existing.score, scoreDeltaOrFloor))
+      : Math.min(100, Math.max(5, scoreDeltaOrFloor));
+    const rec: ConceptMasteryRecord = {
+      conceptId,
+      score: Number(nextScore.toFixed(1)),
+      level: masteryLevelFromScore(nextScore),
+      lastPracticedDay: day,
+      learnedDay: existing ? existing.learnedDay : day,
+      learnedFromId: existing ? existing.learnedFromId : learnedFromId,
+      timesPracticed: (existing?.timesPracticed ?? 0) + 1,
+      timesTaught: existing?.timesTaught ?? 0,
+    };
+    agentMap.set(conceptId, rec);
+
+    if (clanId && masteryRank(rec.level) >= masteryRank('practical')) {
+      let cset = this.clanConcepts.get(clanId);
+      if (!cset) {
+        cset = new Set();
+        this.clanConcepts.set(clanId, cset);
+      }
+      cset.add(conceptId);
+    }
+    if (node.coreKnowledgeId && masteryRank(rec.level) >= masteryRank('practical')) {
+      let set = this.individual.get(agentId);
+      if (!set) {
+        set = new Set();
+        this.individual.set(agentId, set);
+      }
+      set.add(node.coreKnowledgeId);
+    }
+    return rec;
+  }
+
+  public practiceConcept(agent: Inhabitant, conceptId: string, day: number, practiceBonus = 12): ConceptMasteryRecord | null {
+    const existing = this.getConceptMastery(agent.id, conceptId);
+    const mentalFactor = 0.85 + (agent.mentalDevelopment?.reasoning ?? 0.6) * 0.35;
+    const gain = Number((practiceBonus * mentalFactor).toFixed(1));
+    if (!existing) {
+      return this.recordConceptMastery(agent.id, conceptId, Math.min(45, 18 + gain), day, null, agent.clanId, false);
+    }
+    return this.recordConceptMastery(agent.id, conceptId, gain, day, existing.learnedFromId, agent.clanId, true);
+  }
+
+  public archiveConceptInInstitution(clanId: string, conceptId: string): boolean {
+    if (!LIVING_KNOWLEDGE_GRAPH[conceptId]) return false;
+    let archived = this.archivedConceptsByClan.get(clanId);
+    if (!archived) {
+      archived = new Set();
+      this.archivedConceptsByClan.set(clanId, archived);
+    }
+    if (archived.has(conceptId)) return false;
+    archived.add(conceptId);
+    let cset = this.clanConcepts.get(clanId);
+    if (!cset) {
+      cset = new Set();
+      this.clanConcepts.set(clanId, cset);
+    }
+    cset.add(conceptId);
+    return true;
+  }
+
+  public isConceptArchived(clanId: string | null, conceptId: string): boolean {
+    if (!clanId) return false;
+    return this.archivedConceptsByClan.get(clanId)?.has(conceptId) ?? false;
+  }
+
+  /**
+   * Direct Concept Teaching Session:
+   * Teachers with 'practical' or 'able_to_teach' mastery can instruct learners.
+   * Teaching also reinforces the teacher's own mastery toward 'able_to_teach'.
+   */
+  public conductConceptTeachingSession(params: {
+    teacher: Inhabitant;
+    learner: Inhabitant;
+    conceptId: string;
+    day: number;
+  }): { success: boolean; learnerRecord: ConceptMasteryRecord | null; reason: string } {
+    const { teacher, learner, conceptId, day } = params;
+    const node = LIVING_KNOWLEDGE_GRAPH[conceptId];
+    if (!node) return { success: false, learnerRecord: null, reason: 'Unknown concept' };
+
+    const tRec = this.getConceptMastery(teacher.id, conceptId);
+    if (!tRec || masteryRank(tRec.level) < masteryRank('practical')) {
+      return {
+        success: false,
+        learnerRecord: null,
+        reason: `${teacher.name} needs practical mastery before teaching ${node.name}.`,
+      };
+    }
+
+    const teacherBoost = tRec.level === 'able_to_teach' ? 32 : 22;
+    const learnerMental = 0.8 + (learner.mentalDevelopment?.reasoning ?? 0.6) * 0.4;
+    const gain = Math.round(teacherBoost * learnerMental);
+    const prevLearner = this.getConceptMastery(learner.id, conceptId);
+    const targetScore = prevLearner ? Math.min(92, prevLearner.score + gain) : Math.min(68, 22 + gain);
+
+    const learnerRecord = this.recordConceptMastery(
+      learner.id,
+      conceptId,
+      targetScore,
+      day,
+      teacher.id,
+      learner.clanId,
+      false
+    );
+
+    tRec.timesTaught += 1;
+    tRec.lastPracticedDay = day;
+    tRec.score = Number(Math.min(100, tRec.score + 4).toFixed(1));
+    tRec.level = masteryLevelFromScore(tRec.score);
+    this.conceptTeachingSessionsCount += 1;
+    this.teachCountByAgent.set(teacher.id, (this.teachCountByAgent.get(teacher.id) ?? 0) + 1);
+
+    return {
+      success: true,
+      learnerRecord,
+      reason: `${teacher.name} taught ${node.name} to ${learner.name} (now ${learnerRecord?.level ?? 'familiarity'}).`,
+    };
+  }
+
+  /**
+   * Returns living knowledge graph concepts whose prerequisites are met for an inhabitant.
+   */
+  public getEligibleGraphConceptsForAgent(agent: Inhabitant): KnowledgeConceptNode[] {
+    const eligible: KnowledgeConceptNode[] = [];
+    for (const node of Object.values(LIVING_KNOWLEDGE_GRAPH)) {
+      const existing = this.getConceptMastery(agent.id, node.id);
+      if (existing && masteryRank(existing.level) >= masteryRank('able_to_teach')) continue;
+      const prereqsMet = node.prerequisites.every((pid) => {
+        const pRec = this.getConceptMastery(agent.id, pid);
+        return (pRec && masteryRank(pRec.level) >= masteryRank('theoretical')) || this.clanHasConcept(agent.clanId, pid);
+      });
+      if (prereqsMet) eligible.push(node);
+    }
+    return eligible;
+  }
+
+  /**
+   * Realistic Knowledge Forgetting / Decay + Autonomous Practice:
+   * - Unpracticed concepts that are NOT archived in a clan institution gradually decay over long spans (> 60 days idle).
+   * - If score drops below 12, the agent forgets that concept cleanly and clan mastery is re-checked.
+   * - Archived concepts (libraries/record-keeping institutions) never decay out of clan memory.
+   */
+  public stepConceptDecayAndTransmission(params: {
+    currentDay: number;
+    dtDays: number;
+    inhabitants: Inhabitant[];
+  }): { decayedCount: number; forgottenCount: number } {
+    const { currentDay, dtDays, inhabitants } = params;
+    if (dtDays <= 0) return { decayedCount: 0, forgottenCount: 0 };
+    let decayedCount = 0;
+    let forgottenCount = 0;
+
+    const livingById = new Map<string, Inhabitant>();
+    for (const a of inhabitants) {
+      if (a.alive) livingById.set(a.id, a);
+    }
+
+    for (const [agentId, conceptMap] of this.conceptMastery.entries()) {
+      const agent = livingById.get(agentId);
+      if (!agent) continue;
+
+      for (const [conceptId, rec] of Array.from(conceptMap.entries())) {
+        const idleDays = currentDay - rec.lastPracticedDay;
+        if (idleDays < 60) continue;
+        const node = LIVING_KNOWLEDGE_GRAPH[conceptId];
+        if (!node) continue;
+        const archived = this.isConceptArchived(agent.clanId, conceptId);
+        // Archived institutional concepts retain reference manuals (much slower personal fade, never erased from clan)
+        const baseRatePerDay = archived ? 0.04 : 0.22 * (1.25 - node.retentionFactor);
+        const decayAmount = baseRatePerDay * dtDays;
+        if (decayAmount <= 0.01) continue;
+
+        rec.score = Number(Math.max(0, rec.score - decayAmount).toFixed(2));
+        rec.level = masteryLevelFromScore(rec.score);
+        decayedCount++;
+
+        if (!archived && rec.score < 12) {
+          conceptMap.delete(conceptId);
+          forgottenCount++;
+          this.conceptDecayEventsCount++;
+          // Check if clan still has another living practical carrier; if not, drop from active clan concepts
+          if (agent.clanId) {
+            const anyOtherCarrier = inhabitants.some((other) => {
+              if (!other.alive || other.id === agent.id || other.clanId !== agent.clanId) return false;
+              const oRec = this.getConceptMastery(other.id, conceptId);
+              return Boolean(oRec && masteryRank(oRec.level) >= masteryRank('practical'));
+            });
+            if (!anyOtherCarrier) {
+              this.clanConcepts.get(agent.clanId)?.delete(conceptId);
+            }
+          }
+        }
+      }
+    }
+
+    return { decayedCount, forgottenCount };
+  }
+
+  public getLivingKnowledgeGraphSummary(clans: Clan[]) {
+    const byDiscipline: Record<string, number> = {};
+    for (const node of Object.values(LIVING_KNOWLEDGE_GRAPH)) {
+      byDiscipline[node.discipline] = (byDiscipline[node.discipline] ?? 0) + 1;
+    }
+    const masteryCounts: Record<MasteryLevel, number> = {
+      familiarity: 0,
+      theoretical: 0,
+      practical: 0,
+      able_to_teach: 0,
+    };
+    const uniqueKnown = new Set<string>();
+    for (const m of this.conceptMastery.values()) {
+      for (const [cid, rec] of m.entries()) {
+        uniqueKnown.add(cid);
+        masteryCounts[rec.level]++;
+      }
+    }
+    let totalArchived = 0;
+    for (const s of this.archivedConceptsByClan.values()) totalArchived += s.size;
+
+    return {
+      totalGraphConcepts: ALL_CONCEPT_IDS.length,
+      disciplineCount: Object.keys(byDiscipline).length,
+      byDiscipline,
+      uniqueConceptsLearned: uniqueKnown.size,
+      masteryCounts,
+      totalArchivedConcepts: totalArchived,
+      teachingSessionsCount: this.conceptTeachingSessionsCount,
+      decayForgottenCount: this.conceptDecayEventsCount,
+      clanConceptCounts: clans.map((c) => ({
+        clanId: c.id,
+        clanName: c.name,
+        conceptsKnown: this.clanConcepts.get(c.id)?.size ?? 0,
+        archivedCount: this.archivedConceptsByClan.get(c.id)?.size ?? 0,
+      })),
+    };
   }
 
   public getEligibleExperiments(agent: Inhabitant): KnowledgeDef[] {
@@ -1508,6 +1833,16 @@ export class KnowledgeSystem {
       insightObj[aid] = {};
       for (const [kid, val] of im.entries()) insightObj[aid][kid] = val;
     }
+    const conceptMasteryObj: Record<string, Record<string, ConceptMasteryRecord>> = {};
+    for (const [aid, cmap] of this.conceptMastery.entries()) {
+      conceptMasteryObj[aid] = {};
+      for (const [cid, rec] of cmap.entries()) conceptMasteryObj[aid][cid] = { ...rec };
+    }
+    const strSetMapToObj = (m: Map<string, Set<string>>) => {
+      const out: Record<string, string[]> = {};
+      for (const [k, v] of m.entries()) out[k] = Array.from(v);
+      return out;
+    };
     return {
       individual: mapToObj(this.individual),
       household: mapToObj(this.household),
@@ -1523,6 +1858,11 @@ export class KnowledgeSystem {
       scientificExperiments: JSON.parse(JSON.stringify(this.scientificExperiments)),
       teachCountByAgent: Object.fromEntries(this.teachCountByAgent.entries()),
       discoveryCountByAgent: Object.fromEntries(this.discoveryCountByAgent.entries()),
+      conceptMastery: conceptMasteryObj,
+      clanConcepts: strSetMapToObj(this.clanConcepts),
+      archivedConceptsByClan: strSetMapToObj(this.archivedConceptsByClan),
+      conceptTeachingSessionsCount: this.conceptTeachingSessionsCount,
+      conceptDecayEventsCount: this.conceptDecayEventsCount,
       nextExpSeq: this.nextExpSeq,
       nextProtoSeq: this.nextProtoSeq,
       rngState: this.rngState,
@@ -1538,6 +1878,11 @@ export class KnowledgeSystem {
     this.insightProgress.clear();
     this.teachCountByAgent.clear();
     this.discoveryCountByAgent.clear();
+    this.conceptMastery.clear();
+    this.clanConcepts.clear();
+    this.archivedConceptsByClan.clear();
+    this.conceptTeachingSessionsCount = 0;
+    this.conceptDecayEventsCount = 0;
 
     if (!data) {
       this.experiments = [];
@@ -1578,6 +1923,43 @@ export class KnowledgeSystem {
       : [];
     for (const [k, v] of Object.entries(data.teachCountByAgent ?? {})) this.teachCountByAgent.set(k, Number(v));
     for (const [k, v] of Object.entries(data.discoveryCountByAgent ?? {})) this.discoveryCountByAgent.set(k, Number(v));
+
+    // Load Living Knowledge Graph state or backfill cleanly from legacy individual/clan knowledge
+    if (data.conceptMastery && Object.keys(data.conceptMastery).length > 0) {
+      for (const [aid, cmap] of Object.entries(data.conceptMastery)) {
+        const m = new Map<string, ConceptMasteryRecord>();
+        for (const [cid, rec] of Object.entries(cmap)) {
+          if (rec && LIVING_KNOWLEDGE_GRAPH[cid]) m.set(cid, { ...rec });
+        }
+        this.conceptMastery.set(aid, m);
+      }
+    } else {
+      for (const [aid, kset] of this.individual.entries()) {
+        for (const kid of kset) {
+          if (LIVING_KNOWLEDGE_GRAPH[kid]) {
+            this.recordConceptMastery(aid, kid, 68, 1, null, null, false);
+          }
+        }
+      }
+    }
+    for (const [cid, arr] of Object.entries(data.clanConcepts ?? {})) {
+      if (Array.isArray(arr)) this.clanConcepts.set(cid, new Set(arr));
+    }
+    for (const [cid, arr] of Object.entries(data.archivedConceptsByClan ?? {})) {
+      if (Array.isArray(arr)) this.archivedConceptsByClan.set(cid, new Set(arr));
+    }
+    // Backfill clanConcepts from legacy clan/community maps if empty
+    for (const [cid, kset] of this.clan.entries()) {
+      let cset = this.clanConcepts.get(cid);
+      if (!cset) {
+        cset = new Set();
+        this.clanConcepts.set(cid, cset);
+      }
+      for (const kid of kset) if (LIVING_KNOWLEDGE_GRAPH[kid]) cset.add(kid);
+    }
+    this.conceptTeachingSessionsCount = Number(data.conceptTeachingSessionsCount ?? 0);
+    this.conceptDecayEventsCount = Number(data.conceptDecayEventsCount ?? 0);
+
     this.nextExpSeq = Number(data.nextExpSeq ?? 1);
     this.nextProtoSeq = Number(data.nextProtoSeq ?? this.prototypes.length + 1);
     this.rngState = Number(data.rngState ?? this.rngState);

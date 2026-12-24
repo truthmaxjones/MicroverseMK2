@@ -954,11 +954,21 @@ export default function App() {
               MICROVERSE MK2
             </span>
             <span className="text-white/20" aria-hidden="true">|</span>
-            <div className="flex items-center gap-1.5 text-slate-200 font-mono-num whitespace-nowrap">
+            <div
+              className="flex items-center gap-1.5 text-slate-200 font-mono-num whitespace-nowrap"
+              title={(() => {
+                const g = eng.getGregorianDate();
+                return `Year ${g.year} — ${g.monthName} ${g.dayOfMonth} (${g.weekdayName}) — Day ${g.dayOfYear}/${g.daysInYear}${g.isLeapYear ? ' (Leap Year)' : ''} · ${eng.getSeason()}`;
+              })()}
+            >
               <span className="font-semibold text-white">Yr {eng.getYear()}</span>
               <span aria-hidden="true" className="text-slate-500">·</span>
-              <span title={`Month ${eng.getMonth()} of 12 (${eng.getMonthName()})`}>
+              <span>
                 {eng.getMonthName().slice(0, 3)} {eng.getDayOfMonth()}
+              </span>
+              <span aria-hidden="true" className="hidden lg:inline text-slate-500">·</span>
+              <span className="hidden lg:inline font-sans text-slate-300">
+                {eng.getGregorianDate().weekdayName.slice(0, 3)}
               </span>
               <span aria-hidden="true" className="hidden sm:inline text-slate-500">·</span>
               <span className="hidden sm:inline font-sans text-emerald-300">{eng.getSeason()}</span>
@@ -1025,10 +1035,16 @@ export default function App() {
                 );
               })}
               <span
-                className="hidden lg:inline pl-1.5 text-[11px] font-mono-num text-slate-400 whitespace-nowrap"
-                title={`Target ${activeSpeedYph} sim years/real hour (achieved ${diag.achievedSpeed}×)`}
+                className={`hidden lg:inline pl-1.5 text-[11px] font-mono-num whitespace-nowrap ${
+                  !paused && diag.clockDiagnostics?.fallingBehind ? 'text-amber-300' : 'text-slate-400'
+                }`}
+                title={`Target ${activeSpeedYph} sim yr/hr · Measured ${diag.clockDiagnostics?.measuredYearsPerHour.toFixed(2) ?? activeSpeedYph} yr/hr (${diag.clockDiagnostics?.rateAchievementPct ?? 100}%)`}
               >
-                {paused ? '0 yr/h' : `${activeSpeedYph} yr/h`}
+                {paused
+                  ? '0 yr/h'
+                  : diag.clockDiagnostics?.fallingBehind
+                  ? `${diag.clockDiagnostics.measuredYearsPerHour.toFixed(1)}/${activeSpeedYph} yr/h`
+                  : `${activeSpeedYph} yr/h`}
               </span>
             </div>
 

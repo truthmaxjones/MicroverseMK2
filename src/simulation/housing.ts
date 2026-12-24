@@ -19,6 +19,11 @@ import {
 import { Inhabitant } from './inhabitants';
 import { Household, SocietySystem } from './society';
 import { HistoryLog } from './history';
+import {
+  evaluateSizePhysicalCompatibility,
+  getPhysicalDimensionsForSize,
+} from './biologicalDevelopment';
+import type { ModularConstructionSystem } from './modularConstruction';
 
 export type RoomType =
   | 'parent_bedroom'
@@ -100,6 +105,57 @@ export interface Property {
   doorOpen?: boolean;
   /** Active bed assignments mapping agentId -> roomId */
   bedOccupants?: Record<string, string>;
+  /** Biological stature scale factor this structure is built to accommodate (1.0..5.0) */
+  scaleFactor?: number;
+  /** Number of usable vertical stories (1..3) */
+  stories?: number;
+  /** Physical doorway threshold coordinate */
+  doorPos?: { x: number; y: number; z: number };
+  /** Physical doorway dimensions in meters (size-validated for 1x-5x residents) */
+  doorWidthM?: number;
+  doorHeightM?: number;
+  /** Interior ceiling clearance in meters */
+  ceilingHeightM?: number;
+  /** Physical interior/exterior staircase endpoints when stories >= 2 */
+  stairPos?: {
+    bottom: { x: number; y: number; z: number };
+    top: { x: number; y: number; z: number };
+    clearanceHeightM: number;
+  };
+  /** Physical climbable access ladder endpoints (loft/roof maintenance) */
+  ladderPos?: {
+    bottom: { x: number; y: number; z: number };
+    top: { x: number; y: number; z: number };
+  };
+  /** Real usable interior furniture items (beds, tables, workbenches, chests) */
+  furnitureItems?: PropertyFurnitureItem[];
+}
+
+export type PropertyFurnitureKind = 'bed' | 'table' | 'workbench' | 'storage_chest' | 'hearth_bench';
+
+export interface PropertyFurnitureItem {
+  id: string;
+  kind: PropertyFurnitureKind;
+  roomId: string;
+  x: number;
+  y: number;
+  z: number;
+  scaleFactor: number;
+  widthM: number;
+  lengthM: number;
+  heightM: number;
+  occupantId: string | null;
+}
+
+export interface HousingInteractionTelemetry {
+  doorsOpened: number;
+  doorsClosed: number;
+  bedsUsed: number;
+  stairsTraversed: number;
+  laddersClimbed: number;
+  furnitureUsed: number;
+  sizeRejections: number;
+  scaleExpansions: number;
 }
 
 export interface PropertyTransaction {
@@ -118,6 +174,7 @@ export interface SerializedHousingState {
   transactions: PropertyTransaction[];
   nextPropSeq: number;
   nextTxSeq: number;
+  interactionTelemetry?: HousingInteractionTelemetry;
 }
 
 export function selectArchitectureStyleForBiome(biome?: string): ArchitectureStyle {
@@ -287,9 +344,127 @@ function createRoomsForType(type: PropertyType): RoomSpec[] {
 export class HousingSystem {
   public properties: Property[] = [];
   public transactions: PropertyTransaction[] = [];
+  public interactionTelemetry: HousingInteractionTelemetry = {
+    doorsOpened: 0,
+    doorsClosed: 0,
+    bedsUsed: 0,
+    stairsTraversed: 0,
+    laddersClimbed: 0,
+    furnitureUsed: 0,
+    sizeRejections: 0,
+    scaleExpansions: 0,
+  };
 
   private nextPropSeq = 1;
   private nextTxSeq = 1;
+
+  /**
+   * Ensures a property has complete, physically coherent door, ceiling, stair, ladder,
+   * and interior furniture geometry proportional to its `scaleFactor`.
+   */
+  public ensurePhysicalLayout(prop: Property): void {
+    const scale = Math.max(1.0, Math.min(5.0, prop.scaleFactor ?? 1.0));
+    prop.scaleFactor = Number(scale.toFixed(2));
+    const stories = prop.stories ?? (prop.type === 'family_home' ? 2 : 1);
+    prop.stories = stories;
+
+    const doorX = prop.origin.x + Math.floor(prop.width / 2);
+    const doorZ = prop.origin.z + prop.depth - 1;
+    if (!prop.doorPos) {
+      prop.doorPos = { x: doorX, y: prop.origin.y, z: doorZ };
+    }
+    if (!prop.doorWidthM) prop.doorWidthM = Number((1.05 * scale).toFixed(2));
+    if (!prop.doorHeightM) prop.doorHeightM = Number((2.15 * scale).toFixed(2));
+    if (!prop.ceilingHeightM) prop.ceilingHeightM = Number((2.45 * scale).toFixed(2));
+    if (prop.doorOpen === undefined) prop.doorOpen = false;
+    if (!prop.bedOccupants) prop.bedOccupants = {};
+
+    if (prop.type !== 'market_stall') {
+      const upperY = prop.origin.y + Math.max(2, Math.round(2.4 * scale));
+      if (stories >= 2 && !prop.stairPos) {
+        prop.stairPos = {
+          bottom: { x: prop.origin.x + 1, y: prop.origin.y, z: prop.origin.z + 1 },
+          top: { x: prop.origin.x + 2, y: upperY, z: prop.origin.z + 1 },
+          clearanceHeightM: Number((2.35 * scale).toFixed(2)),
+        };
+      }
+      if (!prop.ladderPos) {
+        prop.ladderPos = {
+          bottom: { x: prop.origin.x + Math.max(1, prop.width - 2), y: prop.origin.y, z: prop.origin.z + 1 },
+          top: { x: prop.origin.x + Math.max(1, prop.width - 2), y: prop.origin.y + prop.height, z: prop.origin.z + 1 },
+        };
+      }
+      if (!Array.isArray(prop.furnitureItems) || prop.furnitureItems.length === 0) {
+        const items: PropertyFurnitureItem[] = [];
+        let bedCount = 0;
+        const totalBeds = Math.max(1, this.getPropertyCapacity(prop));
+        for (const room of prop.rooms) {
+          const cap = Math.max(0, room.capacity);
+          for (let b = 0; b < cap && bedCount < Math.min(8, totalBeds); b++) {
+            const onUpper = stories >= 2 && bedCount >= 2;
+            items.push({
+              id: `${prop.id}_bed_${bedCount + 1}`,
+              kind: 'bed',
+              roomId: room.id,
+              x: prop.origin.x + 1 + (bedCount % Math.max(1, prop.width - 2)),
+              y: onUpper ? upperY : prop.origin.y,
+              z: prop.origin.z + 1 + (Math.floor(bedCount / Math.max(1, prop.width - 2)) % Math.max(1, prop.depth - 2)),
+              scaleFactor: scale,
+              widthM: Number((1.05 * scale).toFixed(2)),
+              lengthM: Number((2.05 * scale).toFixed(2)),
+              heightM: Number((0.62 * scale).toFixed(2)),
+              occupantId: null,
+            });
+            bedCount++;
+          }
+        }
+        items.push(
+          {
+            id: `${prop.id}_table_1`,
+            kind: 'table',
+            roomId: prop.rooms[0]?.id ?? 'r_living',
+            x: prop.origin.x + Math.floor(prop.width / 2),
+            y: prop.origin.y,
+            z: prop.origin.z + Math.floor(prop.depth / 2),
+            scaleFactor: scale,
+            widthM: Number((1.15 * scale).toFixed(2)),
+            lengthM: Number((1.55 * scale).toFixed(2)),
+            heightM: Number((0.82 * scale).toFixed(2)),
+            occupantId: null,
+          },
+          {
+            id: `${prop.id}_chest_1`,
+            kind: 'storage_chest',
+            roomId: prop.rooms[prop.rooms.length - 1]?.id ?? 'r_kitchen',
+            x: prop.origin.x + 1,
+            y: prop.origin.y,
+            z: prop.origin.z + Math.max(1, prop.depth - 2),
+            scaleFactor: scale,
+            widthM: Number((0.95 * scale).toFixed(2)),
+            lengthM: Number((0.8 * scale).toFixed(2)),
+            heightM: Number((0.78 * scale).toFixed(2)),
+            occupantId: null,
+          }
+        );
+        if (prop.type === 'family_home' || prop.type === 'cottage') {
+          items.push({
+            id: `${prop.id}_bench_1`,
+            kind: 'workbench',
+            roomId: prop.rooms.find((r) => r.type === 'workshop')?.id ?? prop.rooms[0]?.id ?? 'r_living',
+            x: prop.origin.x + Math.max(1, prop.width - 2),
+            y: prop.origin.y,
+            z: prop.origin.z + Math.max(1, prop.depth - 2),
+            scaleFactor: scale,
+            widthM: Number((1.2 * scale).toFixed(2)),
+            lengthM: Number((1.4 * scale).toFixed(2)),
+            heightM: Number((0.88 * scale).toFixed(2)),
+            occupantId: null,
+          });
+        }
+        prop.furnitureItems = items;
+      }
+    }
+  }
 
   /**
    * Registers the Genesis starter shelter as a communal property so both Genesis
@@ -327,6 +502,7 @@ export class HousingSystem {
       commissionedDay: 1,
       completedDay: null,
     };
+    this.ensurePhysicalLayout(prop);
     this.properties.push(prop);
     return prop;
   }
@@ -553,8 +729,11 @@ export class HousingSystem {
       constructionStage: 'site_prep',
       deliveredMaterials: {},
       maintenanceLastDay: day,
+      scaleFactor: 1.0,
+      stories: type === 'family_home' ? 2 : 1,
     };
 
+    this.ensurePhysicalLayout(prop);
     this.properties.push(prop);
 
     if (ownerHousehold) {
@@ -631,6 +810,7 @@ export class HousingSystem {
       prop.completedDay = day;
       prop.constructionStage = 'complete';
       for (const room of prop.rooms) room.enclosed = true;
+      this.ensurePhysicalLayout(prop);
 
       history.record({
         tick,
@@ -1317,7 +1497,359 @@ export class HousingSystem {
     const prop = this.properties.find((p) => p.id === propertyId);
     if (!prop) return false;
     prop.doorOpen = open;
+    if (open) this.interactionTelemetry.doorsOpened++;
+    else this.interactionTelemetry.doorsClosed++;
     return true;
+  }
+
+  /**
+   * End-to-end physical doorway opening check with 1x-5x biological stature validation.
+   * Rejects oversized inhabitants cleanly with diagnostic reason so housing can be expanded/adapted.
+   */
+  public tryOpenDoorForAgent(
+    propertyId: string,
+    agent: Inhabitant
+  ): { ok: boolean; sizeIncompatible: boolean; efficiencyModifier: number; reason: string } {
+    const prop = this.properties.find((p) => p.id === propertyId);
+    if (!prop) {
+      return { ok: false, sizeIncompatible: false, efficiencyModifier: 0, reason: 'Property not found.' };
+    }
+    this.ensurePhysicalLayout(prop);
+    const sizeMult = agent.biologicalDevelopment?.sizeMultiplier ?? 1.0;
+    const baseHeight = agent.genetics?.staturePotentialM ?? 1.7;
+    const doorClearanceM = Math.min(prop.doorHeightM ?? 2.15, (prop.doorWidthM ?? 1.05) * 2.0);
+    const compat = evaluateSizePhysicalCompatibility({
+      sizeMultiplier: sizeMult,
+      baseHeightM: baseHeight,
+      targetKind: 'door',
+      targetClearanceM: doorClearanceM,
+    });
+    if (!compat.compatible) {
+      this.interactionTelemetry.sizeRejections++;
+      return {
+        ok: false,
+        sizeIncompatible: true,
+        efficiencyModifier: 0,
+        reason: compat.reason,
+      };
+    }
+    prop.doorOpen = true;
+    agent.insidePropertyId = prop.id;
+    this.interactionTelemetry.doorsOpened++;
+    return {
+      ok: true,
+      sizeIncompatible: false,
+      efficiencyModifier: compat.efficiencyModifier,
+      reason: compat.reason,
+    };
+  }
+
+  public closeDoorAfterAgent(propertyId: string, agent?: Inhabitant): boolean {
+    const prop = this.properties.find((p) => p.id === propertyId);
+    if (!prop) return false;
+    prop.doorOpen = false;
+    if (agent && agent.insidePropertyId === propertyId) {
+      agent.insidePropertyId = null;
+    }
+    this.interactionTelemetry.doorsClosed++;
+    return true;
+  }
+
+  /**
+   * Assigns an inhabitant to a physically compatible bed inside a completed property.
+   */
+  public useBedForAgent(
+    propertyId: string,
+    agent: Inhabitant
+  ): {
+    ok: boolean;
+    sizeIncompatible: boolean;
+    bed?: PropertyFurnitureItem;
+    recoveryBonus: number;
+    reason: string;
+  } {
+    const prop = this.properties.find((p) => p.id === propertyId);
+    if (!prop || !prop.completed) {
+      return { ok: false, sizeIncompatible: false, recoveryBonus: 1.0, reason: 'Property not ready for occupancy.' };
+    }
+    this.ensurePhysicalLayout(prop);
+    const sizeMult = agent.biologicalDevelopment?.sizeMultiplier ?? 1.0;
+    const baseHeight = agent.genetics?.staturePotentialM ?? 1.7;
+    const beds = (prop.furnitureItems ?? []).filter((f) => f.kind === 'bed');
+    const available = beds.filter((b) => !b.occupantId || b.occupantId === agent.id);
+    if (available.length === 0) {
+      return { ok: false, sizeIncompatible: false, recoveryBonus: 1.0, reason: 'All beds currently occupied.' };
+    }
+
+    let bestBed: PropertyFurnitureItem | null = null;
+    let bestCompat = evaluateSizePhysicalCompatibility({
+      sizeMultiplier: sizeMult,
+      baseHeightM: baseHeight,
+      targetKind: 'furniture',
+      targetClearanceM: available[0].lengthM,
+    });
+    for (const bed of available) {
+      const compat = evaluateSizePhysicalCompatibility({
+        sizeMultiplier: sizeMult,
+        baseHeightM: baseHeight,
+        targetKind: 'furniture',
+        targetClearanceM: bed.lengthM,
+      });
+      if (compat.compatible) {
+        bestBed = bed;
+        bestCompat = compat;
+        break;
+      }
+    }
+
+    if (!bestBed) {
+      this.interactionTelemetry.sizeRejections++;
+      return {
+        ok: false,
+        sizeIncompatible: true,
+        recoveryBonus: 1.0,
+        reason: bestCompat.reason,
+      };
+    }
+
+    bestBed.occupantId = agent.id;
+    if (!prop.bedOccupants) prop.bedOccupants = {};
+    prop.bedOccupants[agent.id] = bestBed.roomId;
+    agent.usingComponentId = bestBed.id;
+    agent.insidePropertyId = prop.id;
+    this.interactionTelemetry.bedsUsed++;
+    this.interactionTelemetry.furnitureUsed++;
+
+    return {
+      ok: true,
+      sizeIncompatible: false,
+      bed: bestBed,
+      recoveryBonus: Number((1.35 + bestCompat.efficiencyModifier * 0.25).toFixed(2)),
+      reason: `Resting in ${bestBed.id} (${bestBed.lengthM}m bed).`,
+    };
+  }
+
+  /**
+   * Physically uses a table, workbench, or storage chest inside a property with size checks.
+   */
+  public useFurnitureForAgent(
+    propertyId: string,
+    agent: Inhabitant,
+    kind: PropertyFurnitureKind
+  ): { ok: boolean; item?: PropertyFurnitureItem; efficiencyModifier: number; reason: string } {
+    const prop = this.properties.find((p) => p.id === propertyId);
+    if (!prop || !prop.completed) {
+      return { ok: false, efficiencyModifier: 1.0, reason: 'Property not completed.' };
+    }
+    this.ensurePhysicalLayout(prop);
+    const items = (prop.furnitureItems ?? []).filter((f) => f.kind === kind && (!f.occupantId || f.occupantId === agent.id));
+    if (items.length === 0) {
+      return { ok: false, efficiencyModifier: 1.0, reason: `No available ${kind} in ${prop.name}.` };
+    }
+    const sizeMult = agent.biologicalDevelopment?.sizeMultiplier ?? 1.0;
+    const item = items[0];
+    const compat = evaluateSizePhysicalCompatibility({
+      sizeMultiplier: sizeMult,
+      baseHeightM: agent.genetics?.staturePotentialM ?? 1.7,
+      targetKind: 'furniture',
+      targetClearanceM: Math.max(item.lengthM, item.widthM * 1.4),
+    });
+    if (!compat.compatible) {
+      this.interactionTelemetry.sizeRejections++;
+      return { ok: false, efficiencyModifier: 0.5, reason: compat.reason };
+    }
+    item.occupantId = agent.id;
+    agent.usingComponentId = item.id;
+    this.interactionTelemetry.furnitureUsed++;
+    return {
+      ok: true,
+      item,
+      efficiencyModifier: compat.efficiencyModifier,
+      reason: `Using ${kind} (${item.id}).`,
+    };
+  }
+
+  public releaseBedAndFurniture(propertyId: string, agent: Inhabitant): void {
+    const prop = this.properties.find((p) => p.id === propertyId);
+    if (!prop) return;
+    if (prop.bedOccupants && prop.bedOccupants[agent.id]) {
+      delete prop.bedOccupants[agent.id];
+    }
+    if (prop.furnitureItems) {
+      for (const item of prop.furnitureItems) {
+        if (item.occupantId === agent.id) {
+          item.occupantId = null;
+        }
+      }
+    }
+    agent.usingComponentId = null;
+  }
+
+  /**
+   * Moves an inhabitant smoothly up or down a property's physical staircase (with headroom check).
+   */
+  public traverseStairForAgent(
+    propertyId: string,
+    agent: Inhabitant,
+    direction: 'up' | 'down'
+  ): { ok: boolean; destination?: { x: number; y: number; z: number }; sizeIncompatible: boolean; reason: string } {
+    const prop = this.properties.find((p) => p.id === propertyId);
+    if (!prop) return { ok: false, sizeIncompatible: false, reason: 'Property not found.' };
+    this.ensurePhysicalLayout(prop);
+    if (!prop.stairPos) {
+      return { ok: false, sizeIncompatible: false, reason: 'Property has no staircase.' };
+    }
+    const sizeMult = agent.biologicalDevelopment?.sizeMultiplier ?? 1.0;
+    const compat = evaluateSizePhysicalCompatibility({
+      sizeMultiplier: sizeMult,
+      baseHeightM: agent.genetics?.staturePotentialM ?? 1.7,
+      targetKind: 'stair',
+      targetClearanceM: prop.stairPos.clearanceHeightM,
+    });
+    if (!compat.compatible) {
+      this.interactionTelemetry.sizeRejections++;
+      return { ok: false, sizeIncompatible: true, reason: compat.reason };
+    }
+    const dest = direction === 'up' ? prop.stairPos.top : prop.stairPos.bottom;
+    agent.x = dest.x + 0.5;
+    agent.y = dest.y;
+    agent.z = dest.z + 0.5;
+    agent.grounded = true;
+    this.interactionTelemetry.stairsTraversed++;
+    return { ok: true, destination: { ...dest }, sizeIncompatible: false, reason: `Traversed staircase ${direction}.` };
+  }
+
+  /**
+   * Moves an inhabitant up or down a property's climbable access ladder.
+   */
+  public climbLadderForAgent(
+    propertyId: string,
+    agent: Inhabitant,
+    direction: 'up' | 'down'
+  ): { ok: boolean; destination?: { x: number; y: number; z: number }; reason: string } {
+    const prop = this.properties.find((p) => p.id === propertyId);
+    if (!prop) return { ok: false, reason: 'Property not found.' };
+    this.ensurePhysicalLayout(prop);
+    if (!prop.ladderPos) {
+      return { ok: false, reason: 'Property has no ladder.' };
+    }
+    const dest = direction === 'up' ? prop.ladderPos.top : prop.ladderPos.bottom;
+    agent.x = dest.x + 0.5;
+    agent.y = dest.y;
+    agent.z = dest.z + 0.5;
+    agent.grounded = true;
+    this.interactionTelemetry.laddersClimbed++;
+    return { ok: true, destination: { ...dest }, reason: `Climbed ladder ${direction}.` };
+  }
+
+  /**
+   * Proactively adapts and scales a property's doorways, ceiling clearance, stories, staircase,
+   * and interior furniture to accommodate growing families and 2x-5x biologically developed residents.
+   */
+  public adaptPropertyScaleForResidents(params: {
+    prop: Property;
+    targetSizeMultiplier: number;
+    residentCount: number;
+    day: number;
+    tick: number;
+    history?: HistoryLog;
+    modular?: ModularConstructionSystem;
+  }): { adapted: boolean; newScaleFactor: number; newStories: number; reason: string } {
+    const { prop, targetSizeMultiplier, residentCount, day, tick, history, modular } = params;
+    this.ensurePhysicalLayout(prop);
+    const reqScale = Number(Math.max(1.0, Math.min(5.0, Math.max(prop.scaleFactor ?? 1.0, targetSizeMultiplier * 1.05))).toFixed(2));
+    const reqStories = residentCount >= 4 || reqScale >= 2.0 ? Math.max(2, prop.stories ?? 1) : (prop.stories ?? 1);
+    const curScale = prop.scaleFactor ?? 1.0;
+    const curStories = prop.stories ?? 1;
+    const curBeds = (prop.furnitureItems ?? []).filter((f) => f.kind === 'bed').length;
+
+    if (reqScale <= curScale + 0.05 && reqStories <= curStories && curBeds >= Math.min(8, residentCount)) {
+      return { adapted: false, newScaleFactor: curScale, newStories: curStories, reason: 'Structure already sized for residents.' };
+    }
+
+    const dims = getPhysicalDimensionsForSize(reqScale);
+    prop.scaleFactor = reqScale;
+    prop.stories = reqStories;
+    prop.doorHeightM = Number(Math.max(dims.doorMinHeightM * 1.08, 2.15 * reqScale).toFixed(2));
+    prop.doorWidthM = Number(Math.max(dims.doorMinWidthM * 1.1, 1.05 * reqScale).toFixed(2));
+    prop.ceilingHeightM = Number(Math.max(dims.clearanceHeightM * 1.12, 2.45 * reqScale).toFixed(2));
+    prop.height = Math.max(prop.height, Math.ceil(prop.ceilingHeightM * reqStories));
+
+    const upperY = prop.origin.y + Math.max(2, Math.round(prop.ceilingHeightM));
+    if (reqStories >= 2) {
+      prop.stairPos = {
+        bottom: { x: prop.origin.x + 1, y: prop.origin.y, z: prop.origin.z + 1 },
+        top: { x: prop.origin.x + 2, y: upperY, z: prop.origin.z + 1 },
+        clearanceHeightM: Number(Math.max(dims.clearanceHeightM * 1.05, 2.35 * reqScale).toFixed(2)),
+      };
+    }
+
+    // Scale all existing furniture & add beds if household grew
+    if (!prop.furnitureItems) prop.furnitureItems = [];
+    for (const item of prop.furnitureItems) {
+      item.scaleFactor = reqScale;
+      if (item.kind === 'bed') {
+        item.lengthM = Number(Math.max(dims.bedMinLengthM, 2.05 * reqScale).toFixed(2));
+        item.widthM = Number((1.05 * reqScale).toFixed(2));
+        item.heightM = Number((0.62 * reqScale).toFixed(2));
+      } else {
+        item.lengthM = Number((1.45 * reqScale).toFixed(2));
+        item.widthM = Number((1.1 * reqScale).toFixed(2));
+        item.heightM = Number((0.85 * reqScale).toFixed(2));
+      }
+    }
+    let bedCount = prop.furnitureItems.filter((f) => f.kind === 'bed').length;
+    while (bedCount < Math.min(8, residentCount)) {
+      bedCount++;
+      prop.furnitureItems.push({
+        id: `${prop.id}_bed_${bedCount}`,
+        kind: 'bed',
+        roomId: prop.rooms[0]?.id ?? 'r_parent',
+        x: prop.origin.x + 1 + (bedCount % Math.max(1, prop.width - 2)),
+        y: reqStories >= 2 && bedCount > 2 ? upperY : prop.origin.y,
+        z: prop.origin.z + 1,
+        scaleFactor: reqScale,
+        widthM: Number((1.05 * reqScale).toFixed(2)),
+        lengthM: Number(Math.max(dims.bedMinLengthM, 2.05 * reqScale).toFixed(2)),
+        heightM: Number((0.62 * reqScale).toFixed(2)),
+        occupantId: null,
+      });
+    }
+
+    // Sync ModularConstructionSystem components if attached
+    if (modular) {
+      const comps = modular.getPropertyComponents(prop.id);
+      for (const c of comps) {
+        if (c.kind === 'door_hinged') {
+          c.heightM = prop.doorHeightM;
+          c.widthM = prop.doorWidthM;
+        } else if (c.kind === 'furniture_bed') {
+          c.lengthM = Number(Math.max(dims.bedMinLengthM, 2.05 * reqScale).toFixed(2));
+          c.widthM = Number((1.05 * reqScale).toFixed(2));
+        } else if (c.kind === 'staircase' && prop.stairPos) {
+          c.heightM = prop.stairPos.clearanceHeightM;
+          c.widthM = Number((1.2 * reqScale).toFixed(2));
+        }
+      }
+    }
+
+    this.interactionTelemetry.scaleExpansions++;
+    history?.record({
+      tick,
+      day,
+      category: 'housing',
+      title: `Home Scaled: ${prop.name} (${reqScale.toFixed(2)}×)`,
+      description: `${prop.name} was structurally adapted to ${reqScale.toFixed(2)}× scale (${prop.doorHeightM}m doorway, ${reqStories} story, ${bedCount} scaled beds) for its residents.`,
+      householdId: prop.ownerHouseholdId ?? undefined,
+      location: { ...prop.origin },
+    });
+
+    return {
+      adapted: true,
+      newScaleFactor: reqScale,
+      newStories: reqStories,
+      reason: `Adapted ${prop.name} to ${reqScale.toFixed(2)}× scale and ${reqStories} stories.`,
+    };
   }
 
   public assignBed(propertyId: string, agentId: string): { ok: boolean; roomId?: string } {
@@ -1363,6 +1895,7 @@ export class HousingSystem {
       transactions: JSON.parse(JSON.stringify(this.transactions)),
       nextPropSeq: this.nextPropSeq,
       nextTxSeq: this.nextTxSeq,
+      interactionTelemetry: { ...this.interactionTelemetry },
     };
   }
 
@@ -1379,9 +1912,24 @@ export class HousingSystem {
       return;
     }
     this.properties = JSON.parse(JSON.stringify(data.properties ?? []));
+    for (const p of this.properties) {
+      this.ensurePhysicalLayout(p);
+    }
     this.transactions = JSON.parse(JSON.stringify(data.transactions ?? []));
     this.nextPropSeq = Number(data.nextPropSeq ?? this.properties.length + 1);
     this.nextTxSeq = Number(data.nextTxSeq ?? this.transactions.length + 1);
+    if (data.interactionTelemetry) {
+      this.interactionTelemetry = {
+        doorsOpened: Number(data.interactionTelemetry.doorsOpened ?? 0),
+        doorsClosed: Number(data.interactionTelemetry.doorsClosed ?? 0),
+        bedsUsed: Number(data.interactionTelemetry.bedsUsed ?? 0),
+        stairsTraversed: Number(data.interactionTelemetry.stairsTraversed ?? 0),
+        laddersClimbed: Number(data.interactionTelemetry.laddersClimbed ?? 0),
+        furnitureUsed: Number(data.interactionTelemetry.furnitureUsed ?? 0),
+        sizeRejections: Number(data.interactionTelemetry.sizeRejections ?? 0),
+        scaleExpansions: Number(data.interactionTelemetry.scaleExpansions ?? 0),
+      };
+    }
     if (starterShelter) {
       this.adoptStarterShelter(starterShelter);
     }

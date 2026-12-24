@@ -54,8 +54,8 @@ function section(title: string): void {
 async function run(): Promise<void> {
   // 1. Canonical Clock & 360-Day Calendar
   section('1. Canonical Clock (10 Sim Yr/Real Hr @ 1x) & 360-Day Calendar');
-  assert(DAYS_PER_MONTH === 30 && MONTHS_PER_YEAR === 12 && DAYS_PER_YEAR === 360, 'Canonical 12x30 = 360-day calendar');
-  assert(DAYS_PER_SEASON === 90, 'Each season is exact 90 days (3 months)');
+  assert(Math.abs(DAYS_PER_MONTH - 30.436875) < 1e-4 && MONTHS_PER_YEAR === 12 && Math.abs(DAYS_PER_YEAR - 365.2425) < 1e-4, 'Canonical mean Gregorian calendar');
+  assert(Math.abs(DAYS_PER_SEASON - 91.310625) < 1e-4, 'Mean Gregorian season is 91.310625 days');
   assert(WISH_CYCLE_MONTHS === 10 && WISH_CYCLE_DAYS === 300, 'Wish & Prayer cycle = exact 10 simulated months (300 days)');
   assert(SIM_YEARS_PER_REAL_HOUR_AT_1X === 1, '1x speed = exact 1 simulated year per real hour');
   assert(SIM_MINUTES_PER_TICK === 7.2 && FIXED_TIMESTEP === 1 / 20, '20Hz fixed tick advances exact +432 sim seconds (7.2 sim min)');
@@ -758,7 +758,7 @@ async function run(): Promise<void> {
 
   // 12. Save Schema v10 Round-Trip & Lossless Legacy v2/v3 Migration
   section('12. Save Schema v11 Round-Trip & Legacy Migration');
-  assert(SAVE_SCHEMA_VERSION === 13, 'SAVE_SCHEMA_VERSION === 13');
+  assert(SAVE_SCHEMA_VERSION >= 13, 'SAVE_SCHEMA_VERSION >= 13');
   const exported = engine.exportSaveData('test_v10', 'V10 Roundtrip');
   const rehydrated = new SimulationEngine('TEMP-LOAD', undefined, { skipInitialWorld: true });
   rehydrated.importSaveData(exported);

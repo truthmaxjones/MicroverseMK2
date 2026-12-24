@@ -2567,6 +2567,7 @@ export class MicroverseSceneManager {
 
       const now = performance.now();
       const frameDeltaMs = Math.max(0.5, now - this.lastFrameMs);
+      const wallDt = Math.min(30, frameDeltaMs / 1000);
       const realDt = Math.min(0.1, frameDeltaMs / 1000);
       this.lastFrameMs = now;
 
@@ -2576,8 +2577,8 @@ export class MicroverseSceneManager {
       }
 
       try {
-        // 1. Advance fixed-timestep simulation (CPU-budgeted, preserves time debt, all 6 clans simulate even from Orbit/Moon!)
-        this.engine.advanceFrame(realDt);
+        // 1. Advance fixed-timestep simulation using truthful wall-clock delta (bounded catch-up preserves time)
+        this.engine.advanceFrame(wallDt);
         // 1b. Smoothly step active live Grand Civilization Games broadcast & non-strobing UFO arrival cinematics
         this.engine.stepSpectatorVisuals(realDt);
 

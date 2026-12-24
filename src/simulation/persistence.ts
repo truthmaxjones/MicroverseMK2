@@ -35,8 +35,11 @@ import type { SerializedProjectSystemState } from './projects';
 import type { WishManagementMode } from './wishes';
 import type { SerializedCivilizationGamesState } from './civilizationGames';
 import type { SerializedUfoLandingState } from './ufoLanding';
+import type { SerializedMaterialDiscoveryState } from './materialFramework';
+import type { SerializedInventionEngineState } from './inventionEngine';
+import type { CalendarHemisphere } from './history';
 
-export const SAVE_SCHEMA_VERSION = 13;
+export const SAVE_SCHEMA_VERSION = 14;
 export type WorldFormat = 'legacy_single_valley' | 'six_clans_12' | 'planetary_earth_moon';
 const DB_NAME = 'MicroverseMK2_Genesis_DB';
 const DB_VERSION = 1;
@@ -175,6 +178,10 @@ export interface WorldSaveData {
   /** v13 Master Milestone: annual Grand Civilization Games & Legendary UFO Landing rewards */
   games?: SerializedCivilizationGamesState;
   ufo?: SerializedUfoLandingState;
+  /** v14 Open-Ended Civilization Evolution: calendar hemisphere, 250+ material discovery & 500+ invention engine */
+  hemisphere?: CalendarHemisphere;
+  materialDiscovery?: SerializedMaterialDiscoveryState;
+  inventionEngine?: SerializedInventionEngineState;
 }
 
 export interface SaveSlotSummary {
@@ -265,7 +272,7 @@ export function migrateSaveData(raw: any): WorldSaveData | null {
       : Math.max(0, Math.round(derivedElapsedHours * 60));
   const derivedCanonicalSimSeconds =
     typeof raw.canonicalSimSeconds === 'number' && Number.isFinite(raw.canonicalSimSeconds)
-      ? Math.max(0, Math.round(raw.canonicalSimSeconds))
+      ? Math.max(0, Number(raw.canonicalSimSeconds.toFixed(3)))
       : derivedCanonicalSimMinutes * 60;
   const derivedCompletedWishCycles =
     typeof raw.completedWishCycles === 'number' && Number.isFinite(raw.completedWishCycles)
@@ -352,6 +359,9 @@ export function migrateSaveData(raw: any): WorldSaveData | null {
     projects: raw.projects ?? undefined,
     games: raw.games ?? undefined,
     ufo: raw.ufo ?? undefined,
+    hemisphere: raw.hemisphere === 'south' ? 'south' : 'north',
+    materialDiscovery: raw.materialDiscovery ?? undefined,
+    inventionEngine: raw.inventionEngine ?? undefined,
   };
   return migrated;
 }

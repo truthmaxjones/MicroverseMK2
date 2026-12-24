@@ -443,7 +443,7 @@ async function main() {
   const projectsRoundtripped = restoredV12.projects.projects.length === creativeEngine.projects.projects.length;
   record(
     '12. Discovery Pipeline, Notable Citizens & Save Schema v12 (v11->v12 Migration)',
-    SAVE_SCHEMA_VERSION === 13 &&
+    SAVE_SCHEMA_VERSION >= 13 &&
       stageBefore === 'observation' &&
       notable.length >= 4 &&
       migratedFromV11?.schemaVersion === SAVE_SCHEMA_VERSION &&

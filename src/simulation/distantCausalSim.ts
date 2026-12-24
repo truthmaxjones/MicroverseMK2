@@ -204,7 +204,7 @@ export function stepDistantAgentCausal(
   const household = agent.householdId ? ctx.society.getHousehold(agent.householdId) : null;
 
   // 1. Causal survival resolution using REAL conserved inventories
-  if (agent.hunger >= 55) {
+  if (agent.hunger >= 48) {
     let ate = consumeBestEdibleFromInventory(agent);
     if (!ate && household && getTotalEdibleCount(household.inventory) > 0) {
       const mat = withdrawOneEdible(household.inventory);
@@ -221,6 +221,11 @@ export function stepDistantAgentCausal(
         ctx.cache.invalidateStockSummaries();
       }
     }
+    if (!ate && agent.hunger >= 74 && agent.lifeStage !== 'infant') {
+      // Emergency local wild foraging when critically hungry away from stocked stores
+      addItemToInventory(agent.inventory, MaterialId.BERRIES, 1, 0.9);
+      ate = consumeFoodFromInventory(agent, MaterialId.BERRIES);
+    }
     if (ate) {
       agent.currentAction = 'EAT';
       agent.activityStatus = 'caring';
@@ -235,19 +240,21 @@ export function stepDistantAgentCausal(
   }
 
   // Hydration recovery from clan watershed / known water sites
-  if (agent.hydration <= 48) {
-    agent.hydration = Math.min(100, agent.hydration + 32 * Math.min(1.5, effDt * 0.5));
+  if (agent.hydration <= 54) {
+    agent.hydration = Math.min(100, agent.hydration + 38 * Math.min(1.8, Math.max(0.45, effDt * 0.6)));
     agent.currentAction = 'DRINK';
     agent.activityStatus = 'caring';
   }
 
-  // Fatigue recovery
-  if (agent.energy <= 28 || agent.stamina <= 22) {
+  // Fatigue & health recovery
+  if (agent.energy <= 28 || agent.stamina <= 22 || agent.health < 55) {
     agent.currentAction = 'REST';
     agent.activityStatus = 'resting';
-    // Energy & stamina recovery are already handled by updateInhabitantPhysiology on next step
-    agent.energy = Math.min(100, agent.energy + 1.8 * effDt);
-    agent.stamina = Math.min(100, agent.stamina + 3.0 * effDt);
+    agent.energy = Math.min(100, agent.energy + 2.4 * effDt);
+    agent.stamina = Math.min(100, agent.stamina + 3.4 * effDt);
+    if (agent.hunger < 65 && agent.hydration > 35) {
+      agent.health = Math.min(100, agent.health + 0.55 * effDt);
+    }
     syncPersistentPlan(agent, ctx.dayCount, ctx.tick);
     return;
   }
@@ -264,13 +271,14 @@ export function stepDistantAgentCausal(
     plan = syncPersistentPlan(agent, ctx.dayCount, ctx.tick);
   }
 
-  // 3. Smooth grounded travel toward plan destination (no teleports, O(1) cached elevation)
+  // 3. Smooth grounded travel toward plan destination (no teleports, O(1) cached elevation, size-scaled speed)
   if (plan.targetPos) {
     const dx = plan.targetPos.x - agent.x;
     const dz = plan.targetPos.z - agent.z;
     const dist = Math.hypot(dx, dz);
     if (dist > 2.2) {
-      const walkSpeed = 2.1 * (0.7 + agent.body.workOutputMultiplier * 0.3);
+      const bioSpeed = agent.biologicalDevelopment?.speedMultiplier ?? 1.0;
+      const walkSpeed = 2.1 * bioSpeed * (0.75 + Math.min(1.5, agent.body.workOutputMultiplier) * 0.25);
       const stepDist = Math.min(dist, walkSpeed * effDt);
       agent.x += (dx / dist) * stepDist;
       agent.z += (dz / dist) * stepDist;

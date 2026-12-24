@@ -38,10 +38,53 @@ export interface BiologicalDevelopmentConfig {
 }
 
 export const DEFAULT_BIOLOGICAL_CONFIG: BiologicalDevelopmentConfig = {
-  adultSizeGrowthPolicy: 'childhood_adolescence_only',
+  adultSizeGrowthPolicy: 'allow_adult_growth',
   maxSizeMultiplier: 5.0,
-  minAbundanceDaysForStage: 24,
+  minAbundanceDaysForStage: 20,
 };
+
+export interface BiologicalGrowthSnapshot {
+  day: number;
+  ageYears: number;
+  sizeMultiplier: number;
+  heightM: number;
+}
+
+export interface PhysicalSizeDimensions {
+  heightM: number;
+  radiusM: number;
+  stepHeightM: number;
+  reachM: number;
+  clearanceHeightM: number;
+  doorMinHeightM: number;
+  doorMinWidthM: number;
+  bedMinLengthM: number;
+}
+
+export function getPhysicalDimensionsForSize(
+  sizeMultiplier: number,
+  baseHeightM = 1.7
+): PhysicalSizeDimensions {
+  const s = Math.max(0.3, Math.min(5.0, sizeMultiplier));
+  const heightM = Number((baseHeightM * s).toFixed(3));
+  const radiusM = Number((0.32 * Math.pow(s, 0.92)).toFixed(3));
+  const stepHeightM = Number(Math.max(0.45, Math.min(2.6, 0.55 * s)).toFixed(3));
+  const reachM = Number(Math.max(0.8, 1.55 * Math.pow(s, 0.95)).toFixed(3));
+  const clearanceHeightM = Number((heightM * 1.08).toFixed(3));
+  const doorMinHeightM = Number((heightM * 1.05).toFixed(3));
+  const doorMinWidthM = Number((0.85 * Math.pow(s, 0.92)).toFixed(3));
+  const bedMinLengthM = Number((heightM * 1.12).toFixed(3));
+  return {
+    heightM,
+    radiusM,
+    stepHeightM,
+    reachM,
+    clearanceHeightM,
+    doorMinHeightM,
+    doorMinWidthM,
+    bedMinLengthM,
+  };
+}
 
 export interface MentalDevelopmentProfile {
   /** 0.2..2.0 retention & recall (independent of body size) */
@@ -85,6 +128,8 @@ export interface BiologicalDevelopmentState {
   speedMultiplier: number;
   enduranceMultiplier: number;
   workCapacityMultiplier: number;
+  /** Body mass multiplier derived from biological size (1.0..~37.4 at 5x) */
+  bodyMassMultiplier?: number;
   /** Physical tradeoffs: higher metabolic food/water demand & joint loading at large size */
   calorieDemandMultiplier: number;
   jointLoadFactor: number;
@@ -92,6 +137,8 @@ export interface BiologicalDevelopmentState {
   planetaryScaleMm: number;
   /** Plain-language causal explanation of current progress or limiting factor */
   developmentLimitReason: string;
+  /** Historical growth milestones (day, age, sizeMultiplier, heightM) */
+  growthHistory?: BiologicalGrowthSnapshot[];
 }
 
 export interface PhysicalCompatibilityResult {
@@ -151,6 +198,7 @@ export function computeScaledPhysicalMultipliers(
   speedMultiplier: number;
   enduranceMultiplier: number;
   workCapacityMultiplier: number;
+  bodyMassMultiplier: number;
   calorieDemandMultiplier: number;
   jointLoadFactor: number;
   planetaryScaleMm: number;
@@ -159,13 +207,14 @@ export function computeScaledPhysicalMultipliers(
   const cond = Math.max(0, Math.min(1, conditioningScore));
   const condBonus = 0.88 + cond * 0.28; // 0.88..1.16 (adults can raise this without growing taller)
 
-  // Smooth sub-linear structural curve calibrated to hit ~2.0x at s=2.0
+  // Smooth sub-linear structural curve calibrated to hit ~2.0x at s=2.0 and ~4.6x at s=5.0
   const strengthRaw = Math.pow(s, 0.96) * condBonus;
   const carryRaw = Math.pow(s, 0.98) * (0.9 + cond * 0.22);
-  // Stride length grows faster than cadence drops, calibrated near ~1.9x at 2.0x and capped safely near ~3.6x at 5.0x
-  const speedRaw = (1 + (s - 1) * 1.01 / (1 + (s - 1) * 0.12)) * (0.92 + cond * 0.16);
+  // Stride length grows faster than cadence drops, calibrated near ~1.9x at 2.0x and ~3.4x at 5.0x
+  const speedRaw = (1 + (s - 1) * 1.01 / (1 + (s - 1) * 0.14)) * (0.92 + cond * 0.16);
   const enduranceRaw = Math.pow(s, 0.72) * (0.85 + cond * 0.35);
   const workRaw = Math.pow(s, 0.95) * condBonus;
+  const bodyMassRaw = Math.pow(s, 2.25);
 
   // Physical costs & tradeoffs (metabolic energy & skeletal/joint loading)
   const calorieDemand = Math.pow(s, 1.28) * (0.94 + cond * 0.12);
@@ -181,6 +230,7 @@ export function computeScaledPhysicalMultipliers(
     speedMultiplier: Number(Math.min(3.6, speedRaw).toFixed(3)),
     enduranceMultiplier: Number(enduranceRaw.toFixed(3)),
     workCapacityMultiplier: Number(workRaw.toFixed(3)),
+    bodyMassMultiplier: Number(bodyMassRaw.toFixed(3)),
     calorieDemandMultiplier: Number(calorieDemand.toFixed(3)),
     jointLoadFactor: Number(jointLoad.toFixed(3)),
     planetaryScaleMm,
@@ -202,6 +252,7 @@ export function createBaselineBiologicalDevelopment(
     healthStabilityScore: 0.85,
     ...m,
     developmentLimitReason: 'Baseline development; sustained multi-season food security and protein surplus required to advance.',
+    growthHistory: [{ day: 1, ageYears: 18, sizeMultiplier: 1.0, heightM: Number(baseHeightM.toFixed(3)) }],
   };
 }
 
@@ -252,6 +303,7 @@ export function stepBiologicalDevelopment(params: {
   isPhysicallyActive: boolean;
   isLearningOrResearching: boolean;
   dtDays: number;
+  day?: number;
   config?: BiologicalDevelopmentConfig;
 }): void {
   const {
@@ -270,6 +322,7 @@ export function stepBiologicalDevelopment(params: {
     isPhysicallyActive,
     isLearningOrResearching,
     dtDays,
+    day,
   } = params;
   const cfg = params.config ?? DEFAULT_BIOLOGICAL_CONFIG;
   if (dtDays <= 0) return;
@@ -322,6 +375,7 @@ export function stepBiologicalDevelopment(params: {
   }
 
   // 3. Size progression (strictly gated by sustained conditions, genetics, stage difficulty & adult policy)
+  const prevStage = bio.stage;
   const isAdultOrElder = ageYears >= 18 || lifeStage === 'adult' || lifeStage === 'elder';
   const canGrowSize =
     !isAdultOrElder || (cfg.adultSizeGrowthPolicy === 'allow_adult_growth' && lifeStage !== 'elder');
@@ -330,7 +384,7 @@ export function stepBiologicalDevelopment(params: {
   if (!canGrowSize) {
     bio.developmentLimitReason =
       ageYears >= 18
-        ? 'Adult size growth locked under provisional childhood/adolescence policy; adult conditioning & strength remain active.'
+        ? 'Adult size growth paused by current growth policy; adult conditioning & strength remain active.'
         : 'Developmental window closed.';
   } else if (bio.sizeMultiplier >= maxGeneticCeiling - 0.002) {
     bio.developmentLimitReason = `Reached individual genetic development ceiling (${maxGeneticCeiling.toFixed(2)}×); multi-generational nutrition can raise descendant potential.`;
@@ -363,7 +417,7 @@ export function stepBiologicalDevelopment(params: {
       bio.conditioningScore * 0.2 +
       bio.recoveryScore * 0.2 +
       bio.healthStabilityScore * 0.25;
-    // Even under peak conditions, growth is gradual (~0.008..0.015x/day at low tier, ~0.0005x/day near 5x)
+    // Even under peak conditions, growth is gradual; adults grow slower than youth/adolescents
     const adultRateFactor = isAdultOrElder ? 0.35 : 1.0;
     const growthDelta = 0.012 * pillarQuality * stageResistance * adultRateFactor * dtDays;
     bio.sizeMultiplier = Number(
@@ -382,9 +436,30 @@ export function stepBiologicalDevelopment(params: {
   bio.speedMultiplier = scaled.speedMultiplier;
   bio.enduranceMultiplier = scaled.enduranceMultiplier;
   bio.workCapacityMultiplier = scaled.workCapacityMultiplier;
+  bio.bodyMassMultiplier = scaled.bodyMassMultiplier;
   bio.calorieDemandMultiplier = scaled.calorieDemandMultiplier;
   bio.jointLoadFactor = scaled.jointLoadFactor;
   bio.planetaryScaleMm = scaled.planetaryScaleMm;
+
+  if (!Array.isArray(bio.growthHistory)) {
+    bio.growthHistory = [];
+  }
+  const lastSnap = bio.growthHistory[bio.growthHistory.length - 1];
+  if (
+    !lastSnap ||
+    prevStage !== bio.stage ||
+    Math.abs(bio.sizeMultiplier - lastSnap.sizeMultiplier) >= 0.05
+  ) {
+    bio.growthHistory.push({
+      day: day ?? (lastSnap ? lastSnap.day + Math.max(1, Math.round(dtDays)) : 1),
+      ageYears: Number(ageYears.toFixed(2)),
+      sizeMultiplier: Number(bio.sizeMultiplier.toFixed(3)),
+      heightM: Number((baseHeightM * bio.sizeMultiplier).toFixed(3)),
+    });
+    if (bio.growthHistory.length > 32) {
+      bio.growthHistory.shift();
+    }
+  }
 
   // 4. Separate Lifelong Mental Development (NEVER coupled to sizeMultiplier!)
   // Scales gently for 360-day canonical calendar while continuing across adulthood & elderhood.

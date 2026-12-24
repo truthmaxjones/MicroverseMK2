@@ -6,17 +6,27 @@
  */
 
 import {
+  DeathCauseCategory,
   Inhabitant,
   GeneticsProfile,
   Sex,
   computeCarryCapacityKg,
   computeLifeStage,
   computeWorkMultiplier,
+  consumeFoodFromInventory,
   hydratePersistentPlan,
 } from './inhabitants';
 import { MaterialId } from './materials';
-import { Inventory, createInventory, getTotalEdibleCount } from './inventory';
-import { DAYS_PER_YEAR, HistoryLog } from './history';
+import {
+  Inventory,
+  Stockpile,
+  addItemToInventory,
+  createInventory,
+  findFirstEdible,
+  getTotalEdibleCount,
+  removeItemFromInventory,
+} from './inventory';
+import { MEAN_GREGORIAN_YEAR_DAYS, HistoryLog } from './history';
 import { createPRNG, hashSeedString } from './noise';
 import {
   BiologicalDevelopmentConfig,
@@ -471,12 +481,82 @@ export interface InterClanAgreement {
   active: boolean;
 }
 
+export interface DeathRecord {
+  day: number;
+  tick: number;
+  agentId: string;
+  agentName: string;
+  ageYears: number;
+  lifeStage: string;
+  clanId: string | null;
+  householdId: string | null;
+  causeCategory: DeathCauseCategory;
+  causeDetail: string;
+  hungerAtDeath: number;
+  hydrationAtDeath: number;
+  healthAtDeath: number;
+  availableClanFood: number;
+  location: { x: number; y: number; z: number };
+}
+
+export interface PopulationHealthDashboard {
+  totalLiving: number;
+  totalDeceased: number;
+  totalBirths: number;
+  totalDeaths: number;
+  netGrowth: number;
+  activeHouseholds: number;
+  activeClans: number;
+  dependentsCount: number;
+  activePregnancies: number;
+  ageDistribution: {
+    infants: number;
+    children: number;
+    adolescents: number;
+    adults: number;
+    elders: number;
+  };
+  deathCauseBreakdown: Record<DeathCauseCategory, number>;
+  avgHealth: number;
+  avgHydration: number;
+  avgHunger: number;
+  foodSecurityScore: number; // 0..100
+  waterSecurityScore: number; // 0..100
+  shelterSecurityScore: number; // 0..100
+  clanBreakdown: Array<{
+    clanId: string;
+    clanName: string;
+    living: number;
+    births: number;
+    deaths: number;
+    foodStored: number;
+    avgHealth: number;
+    avgSizeMultiplier: number;
+  }>;
+  recentDeaths: DeathRecord[];
+}
+
+export function classifyDeathCauseCategory(cause: string): DeathCauseCategory {
+  const c = cause.toLowerCase();
+  if (c.includes('starv') || c.includes('malnutrit') || c.includes('hunger')) return 'starvation';
+  if (c.includes('dehydrat') || c.includes('thirst')) return 'dehydration';
+  if (c.includes('old age') || c.includes('natural')) return 'old_age';
+  if (c.includes('expos') || c.includes('hypotherm') || c.includes('cold') || c.includes('heat')) return 'exposure';
+  if (c.includes('ill') || c.includes('disease') || c.includes('fever') || c.includes('infect')) return 'illness';
+  if (c.includes('predat') || c.includes('wolf') || c.includes('bear') || c.includes('animal')) return 'predation';
+  if (c.includes('childbirth') || c.includes('labor')) return 'childbirth';
+  if (c.includes('combat') || c.includes('battle')) return 'combat';
+  if (c.includes('injur') || c.includes('fall') || c.includes('exhaust')) return 'injury';
+  return 'other';
+}
+
 export interface SerializedSocietyState {
   households: Household[];
   clans: Clan[];
   sharedTowns?: SharedTown[];
   sharedTownProposals?: SharedTownProposal[];
   interClanAgreements?: InterClanAgreement[];
+  deathRecords?: DeathRecord[];
   nextChildSeq: number;
   nextHouseholdSeq: number;
   nextClanSeq: number;
@@ -556,6 +636,7 @@ export class SocietySystem {
   public sharedTowns: SharedTown[] = [];
   public sharedTownProposals: SharedTownProposal[] = [];
   public interClanAgreements: InterClanAgreement[] = [];
+  public deathRecords: DeathRecord[] = [];
   public totalBirths = 0;
   public totalDeaths = 0;
 
@@ -893,6 +974,8 @@ export class SocietySystem {
     spatialIndex?: { queryNearbyAgents: (x: number, z: number, radius: number, excludeId?: string, maxResults?: number) => Inhabitant[] };
     agentById?: Map<string, Inhabitant>;
     biologicalConfig?: BiologicalDevelopmentConfig;
+    withdrawClanFood?: (clanId: string) => MaterialId | null;
+    getClanFoodCount?: (clanId: string) => number;
   }): void {
     const {
       inhabitants,
@@ -908,6 +991,8 @@ export class SocietySystem {
       onBirthSpawned,
       spatialIndex,
       biologicalConfig,
+      withdrawClanFood,
+      getClanFoodCount,
     } = params;
 
     const activeBioConfig: BiologicalDevelopmentConfig = biologicalConfig ?? DEFAULT_BIOLOGICAL_CONFIG;
@@ -935,16 +1020,46 @@ export class SocietySystem {
       }
     }
 
-    // 1. Aging, developmental growth, pregnancy progress, & natural mortality
+    // 1. Aging, developmental growth, cooperative dependent care, pregnancy progress, & natural mortality
     for (const agent of living) {
       const prevStage = agent.lifeStage;
-      const ageDeltaYears = dtDays / DAYS_PER_YEAR;
+      const ageDeltaYears = dtDays / MEAN_GREGORIAN_YEAR_DAYS;
       agent.ageYears = Number((agent.ageYears + ageDeltaYears).toFixed(3));
       agent.lifeStage = computeLifeStage(agent.ageYears);
 
+      // Cooperative household & clan nourishment for dependents (infants/children) & pregnant mothers
+      // so vulnerable dependents never starve while family or clan stores hold real food.
+      const isDependentOrPregnant =
+        agent.lifeStage === 'infant' ||
+        agent.lifeStage === 'child' ||
+        Boolean(agent.pregnancy);
+      if (isDependentOrPregnant) {
+        if (agent.hunger > 46) {
+          const hh = this.getHousehold(agent.householdId);
+          let fed = false;
+          if (hh && getTotalEdibleCount(hh.inventory) > 0) {
+            const edible = findFirstEdible(hh.inventory);
+            if (edible && removeItemFromInventory(hh.inventory, edible.materialId, 1) > 0) {
+              addItemToInventory(agent.inventory, edible.materialId, 1, 0.95);
+              fed = consumeFoodFromInventory(agent, edible.materialId);
+            }
+          }
+          if (!fed && agent.clanId && withdrawClanFood) {
+            const mat = withdrawClanFood(agent.clanId);
+            if (mat !== null) {
+              addItemToInventory(agent.inventory, mat, 1, 0.95);
+              fed = consumeFoodFromInventory(agent, mat);
+            }
+          }
+        }
+        if (agent.hydration < 58) {
+          agent.hydration = Math.min(100, agent.hydration + 32);
+        }
+      }
+
       // Physical maturation from infant -> child -> adolescent -> adult
       // plus sustained biological development (1.0x..5.0x) and decoupled mental development
-      this.updateDevelopmentalBody(agent, dtDays, activeBioConfig);
+      this.updateDevelopmentalBody(agent, dtDays, activeBioConfig, dayCount);
 
       // Life-stage transition milestones
       if (prevStage !== agent.lifeStage) {
@@ -1003,7 +1118,11 @@ export class SocietySystem {
             inhabitants,
             history,
             onDeathTransferProperties,
-            agentById
+            agentById,
+            {
+              causeCategory: 'old_age',
+              availableClanFood: agent.clanId && getClanFoodCount ? getClanFoodCount(agent.clanId) : 0,
+            }
           );
         }
       }
@@ -1014,11 +1133,12 @@ export class SocietySystem {
       const agent = inhabitants[i];
       if (!agent.alive && agent.deathDay === null) {
         const cause =
-          agent.hydration <= 5
+          agent.deathCause ??
+          (agent.hydration <= 5
             ? 'Dehydration'
             : agent.hunger >= 90
             ? 'Starvation'
-            : 'Injury and exhaustion';
+            : 'Injury and exhaustion');
         this.handleInhabitantDeath(
           agent,
           cause,
@@ -1027,7 +1147,11 @@ export class SocietySystem {
           inhabitants,
           history,
           onDeathTransferProperties,
-          agentById
+          agentById,
+          {
+            causeCategory: agent.deathCauseCategory ?? classifyDeathCauseCategory(cause),
+            availableClanFood: agent.clanId && getClanFoodCount ? getClanFoodCount(agent.clanId) : 0,
+          }
         );
       }
     }
@@ -1101,7 +1225,7 @@ export class SocietySystem {
         const clanLivingCount = a.clanId ? (livingByClan.get(a.clanId)?.length ?? 0) : 0;
         const earlyClanCohesion =
           a.clanId && a.clanId === b.clanId && clanLivingCount <= 10 && clanLivingCount >= 2 ? 1.35 : 1.0;
-        const dtSocialYearEquiv = (effSocialDtDays / DAYS_PER_YEAR) * 28;
+        const dtSocialYearEquiv = (effSocialDtDays / MEAN_GREGORIAN_YEAR_DAYS) * 28;
         const bondGain =
           0.045 *
           compat *
@@ -1142,7 +1266,7 @@ export class SocietySystem {
       HARD_POPULATION_SAFETY_CEILING,
       Math.max(18, Math.round(carryingCapacity ?? POPULATION_SOFT_BUDGET))
     );
-    const dtYearEquiv = (dtDays / DAYS_PER_YEAR) * 28;
+    const dtYearEquiv = (dtDays / MEAN_GREGORIAN_YEAR_DAYS) * 28;
     if (livingCount < effectiveCap && worldFood >= Math.max(4, livingCount * 0.65)) {
       const crowdingFactor = Math.max(0.08, 1 - Math.pow(livingCount / Math.max(12, effectiveCap), 2));
       for (let i = 0; i < livingAdults.length; i++) {
@@ -1377,13 +1501,14 @@ export class SocietySystem {
   private updateDevelopmentalBody(
     agent: Inhabitant,
     dtDays: number,
-    bioConfig: BiologicalDevelopmentConfig = DEFAULT_BIOLOGICAL_CONFIG
+    bioConfig: BiologicalDevelopmentConfig = DEFAULT_BIOLOGICAL_CONFIG,
+    dayCount = 1
   ): void {
     const g = agent.genetics;
     if (!agent.biologicalDevelopment) {
       agent.biologicalDevelopment = createBaselineBiologicalDevelopment(
         g.staturePotentialM,
-        g.sizeDevelopmentPotential ?? 1.0
+        0.45
       );
     }
     if (!agent.mentalDevelopment) {
@@ -1421,6 +1546,7 @@ export class SocietySystem {
         agent.currentGoal === 'TEACH' ||
         agent.currentGoal === 'SHARE_KNOWLEDGE',
       dtDays,
+      day: dayCount,
       config: bioConfig,
     });
 
@@ -1845,15 +1971,18 @@ export class SocietySystem {
     inhabitants: Inhabitant[],
     history: HistoryLog,
     onDeathTransferProperties: (deceased: Inhabitant, heirHouseholdId: string | null) => void,
-    agentById?: Map<string, Inhabitant>
+    agentById?: Map<string, Inhabitant>,
+    options?: { causeCategory?: DeathCauseCategory; availableClanFood?: number }
   ): void {
     if (deceased.deathDay !== null) return;
     const lookup = (id: string | null | undefined): Inhabitant | undefined =>
       !id ? undefined : agentById ? agentById.get(id) : inhabitants.find((a) => a.id === id);
 
+    const causeCategory = options?.causeCategory ?? deceased.deathCauseCategory ?? classifyDeathCauseCategory(cause);
     deceased.alive = false;
     deceased.deathDay = day;
     deceased.deathCause = cause;
+    deceased.deathCauseCategory = causeCategory;
     deceased.pregnancy = null;
     deceased.currentAction = 'IDLE';
     deceased.goalReason = `Deceased (${cause})`;
@@ -1862,6 +1991,27 @@ export class SocietySystem {
       deceased.activePlan.invalidationReason = `Deceased (${cause})`;
     }
     this.totalDeaths += 1;
+
+    this.deathRecords.push({
+      day,
+      tick,
+      agentId: deceased.id,
+      agentName: deceased.name,
+      ageYears: Number(deceased.ageYears.toFixed(2)),
+      lifeStage: deceased.lifeStage,
+      clanId: deceased.clanId,
+      householdId: deceased.householdId,
+      causeCategory,
+      causeDetail: cause,
+      hungerAtDeath: Number(deceased.hunger.toFixed(1)),
+      hydrationAtDeath: Number(deceased.hydration.toFixed(1)),
+      healthAtDeath: Number(deceased.health.toFixed(1)),
+      availableClanFood: options?.availableClanFood ?? 0,
+      location: { x: Math.round(deceased.x), y: Math.round(deceased.y), z: Math.round(deceased.z) },
+    });
+    if (this.deathRecords.length > 500) {
+      this.deathRecords.shift();
+    }
 
     // Clear active partner link into formerPartnerIds while preserving historical link
     if (deceased.partnerId) {
@@ -3302,6 +3452,138 @@ export class SocietySystem {
     }
   }
 
+  public getPopulationHealthDashboard(
+    inhabitants: Inhabitant[],
+    stockpiles: Stockpile[],
+    properties: Array<{ completed: boolean; ownerHouseholdId: string | null; capacity: number }>
+  ): PopulationHealthDashboard {
+    const living: Inhabitant[] = [];
+    const deceased: Inhabitant[] = [];
+    const ageDistribution = { infants: 0, children: 0, adolescents: 0, adults: 0, elders: 0 };
+    let activePregnancies = 0;
+    let sumHealth = 0;
+    let sumHydration = 0;
+    let sumHunger = 0;
+
+    for (let i = 0; i < inhabitants.length; i++) {
+      const a = inhabitants[i];
+      if (!a.alive) {
+        deceased.push(a);
+        continue;
+      }
+      living.push(a);
+      sumHealth += a.health;
+      sumHydration += a.hydration;
+      sumHunger += a.hunger;
+      if (a.pregnancy) activePregnancies++;
+      if (a.lifeStage === 'infant') ageDistribution.infants++;
+      else if (a.lifeStage === 'child') ageDistribution.children++;
+      else if (a.lifeStage === 'adolescent') ageDistribution.adolescents++;
+      else if (a.lifeStage === 'elder') ageDistribution.elders++;
+      else ageDistribution.adults++;
+    }
+
+    const n = Math.max(1, living.length);
+    const avgHealth = Number((sumHealth / n).toFixed(1));
+    const avgHydration = Number((sumHydration / n).toFixed(1));
+    const avgHunger = Number((sumHunger / n).toFixed(1));
+
+    const deathCauseBreakdown: Record<DeathCauseCategory, number> = {
+      starvation: 0,
+      dehydration: 0,
+      exposure: 0,
+      illness: 0,
+      injury: 0,
+      predation: 0,
+      childbirth: 0,
+      old_age: 0,
+      combat: 0,
+      other: 0,
+    };
+    for (let i = 0; i < this.deathRecords.length; i++) {
+      const cat = this.deathRecords[i].causeCategory;
+      deathCauseBreakdown[cat] = (deathCauseBreakdown[cat] ?? 0) + 1;
+    }
+
+    let totalFood = 0;
+    const foodByClan = new Map<string, number>();
+    for (let i = 0; i < stockpiles.length; i++) {
+      const sp = stockpiles[i];
+      const f = getTotalEdibleCount(sp.inventory);
+      totalFood += f;
+      if (sp.clanId) foodByClan.set(sp.clanId, (foodByClan.get(sp.clanId) ?? 0) + f);
+    }
+    for (let i = 0; i < this.households.length; i++) {
+      const hh = this.households[i];
+      const f = getTotalEdibleCount(hh.inventory);
+      totalFood += f;
+      if (hh.clanId) foodByClan.set(hh.clanId, (foodByClan.get(hh.clanId) ?? 0) + f);
+    }
+    for (let i = 0; i < living.length; i++) {
+      totalFood += getTotalEdibleCount(living[i].inventory);
+    }
+
+    const totalBeds = properties.reduce((acc, p) => acc + (p.completed ? p.capacity : 0), 0);
+    const foodSecurityScore = Math.round(clamp((totalFood / Math.max(1, living.length * 3)) * 100, 0, 100));
+    const waterSecurityScore = Math.round(clamp(avgHydration, 0, 100));
+    const shelterSecurityScore = Math.round(clamp((totalBeds / Math.max(1, living.length)) * 100, 0, 100));
+
+    const clanBreakdown = this.clans.map((clan) => {
+      const clanLiving = living.filter((a) => a.clanId === clan.id);
+      const clanDeceased = deceased.filter((a) => a.clanId === clan.id);
+      const births = inhabitants.filter((a) => a.clanId === clan.id && a.generation > 1).length;
+      const clanAvgHealth =
+        clanLiving.length > 0
+          ? Number((clanLiving.reduce((s, a) => s + a.health, 0) / clanLiving.length).toFixed(1))
+          : 0;
+      const avgSize =
+        clanLiving.length > 0
+          ? Number(
+              (
+                clanLiving.reduce((s, a) => s + (a.biologicalDevelopment?.sizeMultiplier ?? 1), 0) /
+                clanLiving.length
+              ).toFixed(2)
+            )
+          : 1;
+      return {
+        clanId: clan.id,
+        clanName: clan.name,
+        living: clanLiving.length,
+        births,
+        deaths: clanDeceased.length,
+        foodStored: foodByClan.get(clan.id) ?? 0,
+        avgHealth: clanAvgHealth,
+        avgSizeMultiplier: avgSize,
+      };
+    });
+
+    const activeHouseholds = this.households.filter((hh) =>
+      hh.memberIds.some((id) => living.some((a) => a.id === id))
+    ).length;
+
+    return {
+      totalLiving: living.length,
+      totalDeceased: deceased.length,
+      totalBirths: this.totalBirths,
+      totalDeaths: this.totalDeaths,
+      netGrowth: this.totalBirths - this.totalDeaths,
+      activeHouseholds,
+      activeClans: clanBreakdown.filter((c) => c.living > 0).length,
+      dependentsCount: ageDistribution.infants + ageDistribution.children,
+      activePregnancies,
+      ageDistribution,
+      deathCauseBreakdown,
+      avgHealth,
+      avgHydration,
+      avgHunger,
+      foodSecurityScore,
+      waterSecurityScore,
+      shelterSecurityScore,
+      clanBreakdown,
+      recentDeaths: this.deathRecords.slice(-20).reverse(),
+    };
+  }
+
   public exportState(): SerializedSocietyState {
     return {
       households: JSON.parse(JSON.stringify(this.households)),
@@ -3309,6 +3591,7 @@ export class SocietySystem {
       sharedTowns: JSON.parse(JSON.stringify(this.sharedTowns)),
       sharedTownProposals: JSON.parse(JSON.stringify(this.sharedTownProposals)),
       interClanAgreements: JSON.parse(JSON.stringify(this.interClanAgreements)),
+      deathRecords: JSON.parse(JSON.stringify(this.deathRecords)),
       nextChildSeq: this.nextChildSeq,
       nextHouseholdSeq: this.nextHouseholdSeq,
       nextClanSeq: this.nextClanSeq,
@@ -3328,6 +3611,7 @@ export class SocietySystem {
       this.sharedTowns = [];
       this.sharedTownProposals = [];
       this.interClanAgreements = [];
+      this.deathRecords = [];
       this.totalBirths = 0;
       this.totalDeaths = 0;
       this.initializeForFounders(inhabitants, day, history);
@@ -3343,6 +3627,7 @@ export class SocietySystem {
     this.sharedTowns = JSON.parse(JSON.stringify(data.sharedTowns ?? []));
     this.sharedTownProposals = JSON.parse(JSON.stringify(data.sharedTownProposals ?? []));
     this.interClanAgreements = JSON.parse(JSON.stringify(data.interClanAgreements ?? []));
+    this.deathRecords = JSON.parse(JSON.stringify(data.deathRecords ?? []));
     this.nextChildSeq = Number(data.nextChildSeq ?? 1);
     this.nextHouseholdSeq = Number(data.nextHouseholdSeq ?? this.households.length + 1);
     this.nextClanSeq = Number(data.nextClanSeq ?? this.clans.length + 1);

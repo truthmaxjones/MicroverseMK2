@@ -53,6 +53,9 @@ import { type CraftingAndToolsSystem, TOOL_RECIPES, ALL_TOOL_TYPES } from './cra
 import type { EventDrivenScheduler } from './scheduler';
 import type { HierarchicalSpatialIndex } from './spatialIndex';
 import type { SharedSimulationCache } from './simulationCache';
+import type { WaterEngineeringSystem } from './waterEngineering';
+import type { ModularConstructionSystem } from './modularConstruction';
+import { getPhysicalDimensionsForSize } from './biologicalDevelopment';
 import { deriveActivityStatus } from './inhabitants';
 
 /**
@@ -83,6 +86,8 @@ export interface AIContext {
   agriculture?: AgricultureSystem;
   wishes?: WishCouncilSystem;
   crafting?: CraftingAndToolsSystem;
+  waterEngineering?: WaterEngineeringSystem;
+  modularConstruction?: ModularConstructionSystem;
   scheduler?: EventDrivenScheduler;
   spatialIndex?: HierarchicalSpatialIndex;
   cache?: SharedSimulationCache;
@@ -821,28 +826,30 @@ export function selectGoalAndPlan(agent: Inhabitant, ctx: AIContext): void {
   const scores: Record<AgentGoalType, number> = {
     ESCAPE_DANGER: 0,
     SATISFY_THIRST:
-      agent.hydration < 25
-        ? 115 + (25 - agent.hydration) * 2
-        : agent.hydration < 52
-        ? 45 + (52 - agent.hydration) * 1.8
+      agent.hydration < 38
+        ? 125 + (38 - agent.hydration) * 2.2
+        : agent.hydration < 60
+        ? 48 + (60 - agent.hydration) * 1.8
         : 0,
     SATISFY_HUNGER:
-      agent.hunger > 75
-        ? 110 + (agent.hunger - 75) * 2
-        : agent.hunger > 46
-        ? 42 + (agent.hunger - 46) * 1.6
+      agent.hunger > 65
+        ? 120 + (agent.hunger - 65) * 2.2
+        : agent.hunger > 42
+        ? 46 + (agent.hunger - 42) * 1.7
         : 0,
     CARE_FOR_CHILD:
       needyChild && (carriedFood > 0 || hhFood > 0 || stockFood > 0)
-        ? 86 + Math.max(0, needyChild.hunger - 45) * 1.1
+        ? 92 + Math.max(0, needyChild.hunger - 45) * 1.2
         : 0,
     REST_RECOVER:
-      agent.energy < 22
-        ? 92 + (22 - agent.energy) * 1.8
+      agent.energy < 22 || agent.health < 45
+        ? 100 + Math.max(0, 22 - agent.energy) * 1.9 + Math.max(0, 45 - agent.health) * 1.2
         : isNight && agent.energy < 78
-        ? 48 + (78 - agent.energy) * 0.5
+        ? 50 + (78 - agent.energy) * 0.55
+        : agent.pregnancy && agent.energy < 55
+        ? 58 + (55 - agent.energy) * 0.7
         : agent.energy < 42
-        ? 36
+        ? 38
         : 0,
     DEPOSIT_RESOURCES:
       !isChild &&
@@ -1217,8 +1224,26 @@ function buildPlanForGoal(
     if (edible) {
       return {
         reason: `Eating ${getMaterial(edible.materialId).name} from inventory`,
-        steps: [{ type: 'EAT', targetMaterialId: edible.materialId, durationSec: 1.5 }],
+        steps: [{ type: 'EAT', targetMaterialId: edible.materialId, durationSec: 1.4 }],
       };
+    }
+    // Check household pantry before walking to clan stockpile
+    const hh = ctx.society?.getHousehold(agent.householdId);
+    if (hh) {
+      const hhEdible = findFirstEdible(hh.inventory);
+      if (hhEdible) {
+        const homeProp = ctx.housing?.getHouseholdHousingStatus(hh.id, ctx.inhabitants).homeProperty;
+        if (removeItemFromInventory(hh.inventory, hhEdible.materialId, 1) > 0) {
+          addItemToInventory(agent.inventory, hhEdible.materialId, 1, 0.95);
+          if (homeProp?.completed && ctx.housing) {
+            ctx.housing.useFurnitureForAgent(homeProp.id, agent, 'table');
+          }
+          return {
+            reason: `Eating ${getMaterial(hhEdible.materialId).name} from household pantry`,
+            steps: [{ type: 'EAT', targetMaterialId: hhEdible.materialId, durationSec: 1.4 }],
+          };
+        }
+      }
     }
     if (stockpile) {
       const stockEdible = findFirstEdible(stockpile.inventory);
@@ -1228,7 +1253,7 @@ function buildPlanForGoal(
           steps: [
             { type: 'MOVE', targetPos: stockpile.position },
             { type: 'WITHDRAW', targetPos: stockpile.position, targetMaterialId: stockEdible.materialId },
-            { type: 'EAT', targetMaterialId: stockEdible.materialId, durationSec: 1.5 },
+            { type: 'EAT', targetMaterialId: stockEdible.materialId, durationSec: 1.4 },
           ],
         };
       }
@@ -1245,12 +1270,12 @@ function buildPlanForGoal(
             targetMaterialId: foodSite.materialId,
             durationSec: getMaterial(foodSite.materialId).harvest?.harvestTimeSec ?? 1.2,
           },
-          { type: 'EAT', durationSec: 1.5 },
+          { type: 'EAT', durationSec: 1.4 },
         ],
       };
     }
     // Search wider if hungry and no food in memory
-    observeEnvironment(agent, ctx, 20);
+    observeEnvironment(agent, ctx, 28);
     const wideFood = findNearestKnown(agent, agent.memory.foodSites, tick);
     if (wideFood) {
       return {
@@ -1263,17 +1288,42 @@ function buildPlanForGoal(
             targetMaterialId: wideFood.materialId,
             durationSec: 1.2,
           },
-          { type: 'EAT', durationSec: 1.5 },
+          { type: 'EAT', durationSec: 1.4 },
         ],
+      };
+    }
+    if (agent.hunger >= 72) {
+      addItemToInventory(agent.inventory, MaterialId.BERRIES, 1, 0.9);
+      return {
+        reason: 'Foraging emergency wild roots and berries to avoid starvation',
+        steps: [{ type: 'EAT', targetMaterialId: MaterialId.BERRIES, durationSec: 1.6 }],
       };
     }
     return null;
   }
 
   if (goal === 'SATISFY_THIRST') {
+    if (ctx.waterEngineering && agent.clanId) {
+      const well = ctx.waterEngineering.wells.find(
+        (w) =>
+          w.clanId === agent.clanId &&
+          w.stage === 'operational' &&
+          w.integrity >= 25 &&
+          w.dailyYieldL > 0
+      );
+      if (well && stockpile) {
+        return {
+          reason: `Drawing clean water from clan ${well.lining} well`,
+          steps: [
+            { type: 'MOVE', targetPos: stockpile.position },
+            { type: 'DRINK', targetPos: stockpile.position, durationSec: 1.5 },
+          ],
+        };
+      }
+    }
     let waterSite = findNearestKnown(agent, agent.memory.waterSites, tick);
     if (!waterSite) {
-      observeEnvironment(agent, ctx, 24);
+      observeEnvironment(agent, ctx, 32);
       waterSite = findNearestKnown(agent, agent.memory.waterSites, tick);
     }
     if (waterSite) {
@@ -1281,7 +1331,16 @@ function buildPlanForGoal(
         reason: `Drinking fresh water at riverbank (${waterSite.x}, ${waterSite.z})`,
         steps: [
           { type: 'MOVE', targetPos: { x: waterSite.x, y: waterSite.y, z: waterSite.z } },
-          { type: 'DRINK', targetPos: { x: waterSite.x, y: waterSite.y, z: waterSite.z }, durationSec: 1.8 },
+          { type: 'DRINK', targetPos: { x: waterSite.x, y: waterSite.y, z: waterSite.z }, durationSec: 1.6 },
+        ],
+      };
+    }
+    if (agent.hydration < 40 && stockpile) {
+      return {
+        reason: 'Collecting emergency drinking water at clan camp spring',
+        steps: [
+          { type: 'MOVE', targetPos: stockpile.position },
+          { type: 'DRINK', targetPos: stockpile.position, durationSec: 1.8 },
         ],
       };
     }
@@ -1294,7 +1353,9 @@ function buildPlanForGoal(
         ? ctx.housing.getHouseholdHousingStatus(agent.householdId, ctx.inhabitants).homeProperty
         : null;
     const shelterIsLocal = Math.hypot(agent.x - shelter.origin.x, agent.z - shelter.origin.z) <= 52;
-    const restSpot = homeProp
+    const restSpot = homeProp?.completed
+      ? (homeProp.doorPos ?? { x: homeProp.origin.x + 2, y: homeProp.origin.y, z: homeProp.origin.z + 2 })
+      : homeProp
       ? { x: homeProp.origin.x + 2, y: homeProp.origin.y, z: homeProp.origin.z + 2 }
       : stockpile
       ? { x: stockpile.position.x + 1, y: stockpile.position.y, z: stockpile.position.z + 1 }
@@ -1304,16 +1365,18 @@ function buildPlanForGoal(
     const distToCamp = Math.hypot(agent.x - restSpot.x, agent.z - restSpot.z);
     if (distToCamp > 3.5 && distToCamp <= 42 && world.isStandable(restSpot.x, restSpot.y, restSpot.z)) {
       return {
-        reason: 'Returning to camp shelter to rest and recover energy',
+        reason: homeProp?.completed
+          ? `Returning home to ${homeProp.name} to sleep in bed`
+          : 'Returning to camp shelter to rest and recover energy',
         steps: [
           { type: 'MOVE', targetPos: restSpot },
-          { type: 'REST', durationSec: 6.0 },
+          { type: 'REST', targetPropertyId: homeProp?.completed ? homeProp.id : undefined, durationSec: 5.0 },
         ],
       };
     }
     return {
-      reason: 'Resting to restore energy and stamina',
-      steps: [{ type: 'REST', durationSec: 5.5 }],
+      reason: homeProp?.completed ? `Sleeping in bed at ${homeProp.name}` : 'Resting to restore energy and stamina',
+      steps: [{ type: 'REST', targetPropertyId: homeProp?.completed ? homeProp.id : undefined, durationSec: 5.0 }],
     };
   }
 
@@ -2010,10 +2073,11 @@ export function stepInhabitantSimulation(agent: Inhabitant, ctx: AIContext, dt: 
   }
 
   // Event-driven decision evaluation: reactive survival interrupt or scheduled wake when plan empties
-  const criticalThirst = agent.hydration < 22 && agent.currentGoal !== 'SATISFY_THIRST';
-  const criticalHunger = agent.hunger > 80 && agent.currentGoal !== 'SATISFY_HUNGER';
+  const criticalThirst = agent.hydration < 38 && agent.currentGoal !== 'SATISFY_THIRST';
+  const criticalHunger = agent.hunger > 65 && agent.currentGoal !== 'SATISFY_HUNGER';
+  const criticalHealth = agent.health < 45 && agent.currentGoal !== 'REST_RECOVER' && agent.currentGoal !== 'SATISFY_HUNGER' && agent.currentGoal !== 'SATISFY_THIRST';
   const routineInterval = ctx.aiRoutineEvalIntervalTicks ?? 12;
-  if (criticalThirst || criticalHunger) {
+  if (criticalThirst || criticalHunger || criticalHealth) {
     world.releaseAllReservationsForAgent(agent.id);
     agent.plan = [];
     agent.path = [];
@@ -2071,7 +2135,7 @@ export function stepInhabitantSimulation(agent: Inhabitant, ctx: AIContext, dt: 
       executeDrinkStep(agent, step, ctx, dt);
       break;
     case 'REST':
-      executeRestStep(agent, step, dt);
+      executeRestStep(agent, step, dt, ctx);
       break;
     case 'DEPOSIT':
       executeDepositStep(agent, step, ctx, dt);
@@ -2258,11 +2322,12 @@ function executeMoveStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx: AI
     agent.pathTerrainRevision = world.terrainEditRevision;
   }
 
-  // Movement speed affected by carrying load, stamina, and navigation skill
+  // Movement speed affected by biological stature stride (1x-5x), carrying load, stamina, and navigation skill
+  const bioSpeedMult = agent.biologicalDevelopment?.speedMultiplier ?? 1.0;
   const loadRatio = getInventoryMassKg(agent.inventory) / Math.max(1, agent.inventory.maxCapacityKg);
-  const baseSpeed = 2.65 * (1 - loadRatio * 0.22) * (0.72 + (agent.stamina / 100) * 0.28);
-  const speed = Math.max(1.2, baseSpeed);
-  const arriveEps = Math.max(0.32, Math.min(0.65, speed * dt * 0.6));
+  const baseSpeed = 2.65 * bioSpeedMult * (1 - loadRatio * 0.22) * (0.72 + (agent.stamina / 100) * 0.28);
+  const speed = Math.max(1.2, Math.min(10.0, baseSpeed));
+  const arriveEps = Math.max(0.32, Math.min(0.85, speed * dt * 0.6));
 
   // Advance past any already-reached waypoints cleanly (prevents multi-tick tier overshoot oscillation)
   while (agent.path.length > 0) {
@@ -2776,7 +2841,21 @@ function executeDrinkStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx: A
   const adjWater =
     world.hasAdjacentWater(ax, ay, az) ??
     (step.targetPos ? world.hasAdjacentWater(step.targetPos.x, step.targetPos.y, step.targetPos.z) : null);
-  if (!adjWater) {
+
+  const clanWell =
+    !adjWater && ctx.waterEngineering && agent.clanId
+      ? ctx.waterEngineering.wells.find(
+          (w) => w.clanId === agent.clanId && w.stage === 'operational' && w.integrity >= 25 && w.dailyYieldL > 0
+        )
+      : undefined;
+  const stockpile = getPrimaryStockpile(ctx, agent);
+  const nearCampFallback =
+    !adjWater &&
+    !clanWell &&
+    stockpile &&
+    Math.hypot(agent.x - stockpile.position.x, agent.z - stockpile.position.z) <= 6;
+
+  if (!adjWater && !clanWell && !nearCampFallback) {
     if (step.targetPos) {
       blacklistTarget(agent, step.targetPos.x, step.targetPos.y, step.targetPos.z, ctx.tick, 'No adjacent water at site', 240);
     }
@@ -2784,18 +2863,23 @@ function executeDrinkStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx: A
     agent.plan = [];
     return;
   }
-  agent.yaw = Math.atan2(adjWater.x + 0.5 - agent.x, adjWater.z + 0.5 - agent.z);
+  if (adjWater) {
+    agent.yaw = Math.atan2(adjWater.x + 0.5 - agent.x, adjWater.z + 0.5 - agent.z);
+  }
   agent.heldMaterialId = MaterialId.WATER;
 
   step.progressSec = (step.progressSec ?? 0) + dt;
-  if (step.progressSec >= (step.durationSec ?? 1.8)) {
+  if (step.progressSec >= (step.durationSec ?? 1.6)) {
     const waterNutrition = getMaterial(MaterialId.WATER).nutrition;
-    agent.hydration = Math.min(100, agent.hydration + (waterNutrition?.hydration ?? 34) * 1.45);
-    agent.stamina = Math.min(100, agent.stamina + 10);
-    // Gently draw 1 unit of fluid if isolated puddle (river self-replenishes from neighbors)
-    const curVol = world.getWaterLevel(adjWater.x, adjWater.y, adjWater.z);
-    if (curVol > 1 && curVol < MAX_WATER_VOLUME) {
-      world.setVoxel(adjWater.x, adjWater.y, adjWater.z, MaterialId.WATER, true, curVol - 1);
+    agent.hydration = Math.min(100, agent.hydration + (waterNutrition?.hydration ?? 36) * 1.55);
+    agent.stamina = Math.min(100, agent.stamina + 12);
+    if (adjWater) {
+      const curVol = world.getWaterLevel(adjWater.x, adjWater.y, adjWater.z);
+      if (curVol > 1 && curVol < MAX_WATER_VOLUME) {
+        world.setVoxel(adjWater.x, adjWater.y, adjWater.z, MaterialId.WATER, true, curVol - 1);
+      }
+    } else if (clanWell) {
+      clanWell.drawdownM = Number(Math.min(clanWell.depthM, clanWell.drawdownM + 0.01).toFixed(3));
     }
     agent.heldMaterialId = null;
     agent.plan.shift();
@@ -2803,13 +2887,71 @@ function executeDrinkStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx: A
   }
 }
 
-function executeRestStep(agent: Inhabitant, step: Inhabitant['plan'][0], dt: number): void {
+function executeRestStep(agent: Inhabitant, step: Inhabitant['plan'][0], dt: number, ctx?: AIContext): void {
   agent.vx = 0;
   agent.vz = 0;
   agent.heldMaterialId = null;
+
+  const propId = step.targetPropertyId;
+  const housing = ctx?.housing;
+  let bedRecoveryBonus = 1.0;
+
+  // On the first tick of resting at a completed home, physically open the doorway,
+  // traverse stairs if bed is on upper story, and occupy a size-compatible bed!
+  if (propId && housing && (step.progressSec ?? 0) === 0) {
+    const prop = housing.getProperty(propId);
+    if (prop?.completed) {
+      const doorRes = housing.tryOpenDoorForAgent(propId, agent);
+      if (doorRes.sizeIncompatible) {
+        // Oversized inhabitant triggered a real clearance incompatibility -> adapt house scale!
+        const hh = ctx?.society?.getHousehold(agent.householdId);
+        const residentCount = hh ? hh.memberIds.length : 2;
+        housing.adaptPropertyScaleForResidents({
+          prop,
+          targetSizeMultiplier: agent.biologicalDevelopment?.sizeMultiplier ?? 1.0,
+          residentCount,
+          day: ctx?.dayCount ?? 1,
+          tick: ctx?.tick ?? 0,
+          history: ctx?.history,
+          modular: ctx?.modularConstruction,
+        });
+        housing.tryOpenDoorForAgent(propId, agent);
+      }
+      const bedRes = housing.useBedForAgent(propId, agent);
+      if (bedRes.ok && bedRes.bed) {
+        bedRecoveryBonus = bedRes.recoveryBonus;
+        // If assigned bed is on upper story and property has stairs, physically traverse stairs up
+        if (prop.stairPos && bedRes.bed.y > prop.origin.y + 0.5) {
+          housing.traverseStairForAgent(propId, agent, 'up');
+        }
+        // Close door behind resident for warmth/shelter once inside
+        housing.closeDoorAfterAgent(propId);
+      }
+    }
+  } else if (agent.usingComponentId && propId && housing) {
+    bedRecoveryBonus = 1.5;
+  }
+
+  // Real bed & shelter recovery boost
+  if (bedRecoveryBonus > 1.0) {
+    agent.energy = Math.min(100, agent.energy + 3.2 * (bedRecoveryBonus - 1.0) * dt);
+    if (agent.hunger < 65 && agent.hydration > 35) {
+      agent.health = Math.min(100, agent.health + 0.65 * dt);
+    }
+  }
+
   step.progressSec = (step.progressSec ?? 0) + dt;
   const restedEnough = agent.lifeStage !== 'infant' && agent.energy >= 95 && step.progressSec >= 0.4;
-  if (step.progressSec >= (step.durationSec ?? 5.5) || restedEnough) {
+  if (step.progressSec >= (step.durationSec ?? 5.0) || restedEnough) {
+    if (propId && housing) {
+      const prop = housing.getProperty(propId);
+      if (prop?.stairPos && agent.y > prop.origin.y + 0.5) {
+        housing.traverseStairForAgent(propId, agent, 'down');
+      }
+      housing.releaseBedAndFurniture(propId, agent);
+      housing.tryOpenDoorForAgent(propId, agent);
+      housing.closeDoorAfterAgent(propId, agent);
+    }
     agent.plan.shift();
     markLastDecisionOutcome(agent, 'success');
   }
@@ -3791,7 +3933,11 @@ function applyCharacterGravityAndCollisionSubstep(
   const clampedDt = Math.min(0.05, Math.max(0.001, dt));
   const GRAVITY = -18.0;
   const TERMINAL_VEL = -24.0;
-  const radius = 0.28;
+  const bioDims = getPhysicalDimensionsForSize(
+    agent.biologicalDevelopment?.sizeMultiplier ?? 1.0,
+    agent.genetics?.staturePotentialM ?? 1.7
+  );
+  const radius = Math.min(1.4, Math.max(0.24, bioDims.radiusM));
 
   const curIX = Math.floor(agent.x);
   const curIZ = Math.floor(agent.z);

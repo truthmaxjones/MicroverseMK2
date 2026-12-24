@@ -494,7 +494,7 @@ export const CivilizationAtlas: React.FC<Props> = ({
                 </div>
               </div>
 
-              {/* Founding Lineage Survival & Resilience (24 Original Founders — 4 per Clan) */}
+              {/* Founding Lineage Survival & Resilience (36 Original Founders — 6 per Clan) */}
               {data.lineageResilience && data.lineageResilience.length > 0 && (
                 <div className="p-3.5 rounded bg-white/[0.025] border border-white/8 space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -503,8 +503,8 @@ export const CivilizationAtlas: React.FC<Props> = ({
                       Adult Size Growth Policy:{' '}
                       <span className="font-mono-num text-amber-200">
                         {data.biologicalConfig?.adultSizeGrowthPolicy === 'allow_adult_growth'
-                          ? 'Adults + Youth (configurable)'
-                          : 'Childhood/Adolescence Only (pending confirmation)'}
+                          ? 'Adults + Youth (1×–5× enabled)'
+                          : 'Childhood/Adolescence Only'}
                       </span>
                     </span>
                   </div>
@@ -559,6 +559,68 @@ export const CivilizationAtlas: React.FC<Props> = ({
                       </tbody>
                     </table>
                   </div>
+                </div>
+              )}
+
+              {/* Population Health Dashboard & Mortality Breakdown */}
+              {data.populationHealthDashboard && (
+                <div className="p-3.5 rounded bg-white/[0.025] border border-white/8 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="font-semibold text-white">Population Health &amp; Mortality Breakdown</h3>
+                    <span className="text-[11px] font-mono-num text-slate-300">
+                      Net Growth {data.populationHealthDashboard.netGrowth >= 0 ? '+' : ''}
+                      {data.populationHealthDashboard.netGrowth} · Births {data.populationHealthDashboard.totalBirths} · Deaths {data.populationHealthDashboard.totalDeaths}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs font-mono-num">
+                    <div className="p-2.5 rounded bg-white/[0.03] border border-white/8">
+                      <div className="text-[10px] font-sans text-slate-400">Food Security</div>
+                      <div className="text-base font-semibold text-emerald-300 mt-0.5">
+                        {data.populationHealthDashboard.foodSecurityScore}%
+                      </div>
+                    </div>
+                    <div className="p-2.5 rounded bg-white/[0.03] border border-white/8">
+                      <div className="text-[10px] font-sans text-slate-400">Water Security</div>
+                      <div className="text-base font-semibold text-sky-300 mt-0.5">
+                        {data.populationHealthDashboard.waterSecurityScore}%
+                      </div>
+                    </div>
+                    <div className="p-2.5 rounded bg-white/[0.03] border border-white/8">
+                      <div className="text-[10px] font-sans text-slate-400">Shelter Security</div>
+                      <div className="text-base font-semibold text-amber-200 mt-0.5">
+                        {data.populationHealthDashboard.shelterSecurityScore}%
+                      </div>
+                    </div>
+                    <div className="p-2.5 rounded bg-white/[0.03] border border-white/8">
+                      <div className="text-[10px] font-sans text-slate-400">Avg Health / Dependents</div>
+                      <div className="text-base font-semibold text-white mt-0.5">
+                        {data.populationHealthDashboard.avgHealth} · {data.populationHealthDashboard.dependentsCount} dep
+                      </div>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[11px] font-mono-num text-slate-300">
+                    {Object.entries(data.populationHealthDashboard.deathCauseBreakdown).map(([cause, count]) => (
+                      <div key={cause} className="flex justify-between px-2 py-1 rounded bg-white/[0.02] border border-white/6">
+                        <span className="font-sans capitalize text-slate-400">{cause.replace(/_/g, ' ')}</span>
+                        <span className={count > 0 && cause !== 'old_age' ? 'text-rose-300' : 'text-slate-200'}>
+                          {count}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                  {data.populationHealthDashboard.recentDeaths.length > 0 && (
+                    <div className="space-y-1 text-[11px]">
+                      <div className="text-[10px] uppercase tracking-wider text-slate-400">Recent Mortality Log</div>
+                      {data.populationHealthDashboard.recentDeaths.slice(0, 5).map((d) => (
+                        <div key={`${d.agentId}_${d.day}`} className="flex flex-wrap justify-between gap-2 px-2 py-1 rounded bg-white/[0.02] border border-white/6">
+                          <span className="text-slate-200">
+                            {d.agentName} <span className="text-slate-400">(Age {d.ageYears.toFixed(1)}, Day {d.day})</span>
+                          </span>
+                          <span className="text-rose-300">{d.causeDetail}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -1393,6 +1455,130 @@ export const CivilizationAtlas: React.FC<Props> = ({
                           })}
                         </tbody>
                       </table>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Open-Ended Problem-Driven Invention & Efficiency Engine */}
+              {data.inventionEngine && (
+                <div className="p-3.5 rounded bg-white/[0.025] border border-white/8 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="font-semibold text-white">Open-Ended Invention &amp; Efficiency Engine</h3>
+                      <p className="text-[11px] text-slate-400">
+                        Procedural outcome space: {data.inventionEngine.validProceduralOutcomes.toLocaleString()} valid designs ({data.inventionEngine.theoreticalCombinations.toLocaleString()} combinatorial pairs) · Avg gain +{data.inventionEngine.avgMeasuredGainPct}%
+                      </p>
+                    </div>
+                    <span className="text-[11px] font-mono-num text-emerald-300">
+                      {data.inventionEngine.adoptedInventionsCount} adopted · {data.inventionEngine.failedTrialsCount} failed trials · {data.inventionEngine.totalRevisionsCount} revisions
+                    </span>
+                  </div>
+                  {data.inventionEngine.adoptedDossiers.length > 0 && (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                      {data.inventionEngine.adoptedDossiers.slice(0, 6).map((inv) => (
+                        <div key={inv.id} className="p-2.5 rounded bg-white/[0.03] border border-white/8 space-y-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-medium text-white truncate">{inv.title}</span>
+                            <span className="font-mono-num text-[11px] text-emerald-300 shrink-0">
+                              +{inv.measuredEfficiencyGainPct}%
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-slate-400">
+                            {inv.primaryMaterialName} · {inv.baselineValue} → {inv.afterValue} {inv.unit} · {inv.trialsCount} trial(s)
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {data.inventionEngine.inProgressProjects.length > 0 && (
+                    <div className="space-y-1 text-[11px]">
+                      <div className="text-[10px] uppercase tracking-wider text-slate-400">Active Prototypes &amp; Revisions</div>
+                      {data.inventionEngine.inProgressProjects.slice(0, 4).map((p) => (
+                        <div key={p.id} className="flex flex-wrap justify-between gap-2 px-2 py-1 rounded bg-white/[0.02] border border-white/6">
+                          <span className="text-slate-200">{p.title}</span>
+                          <span className="font-mono-num text-amber-300">
+                            {p.status.replace(/_/g, ' ')} · rev {p.revisionCount}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Living Knowledge Graph (120+ Concepts · 12 Disciplines) */}
+              {data.livingKnowledgeGraph && (
+                <div className="p-3.5 rounded bg-white/[0.025] border border-white/8 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="font-semibold text-white">Living Knowledge Graph</h3>
+                      <p className="text-[11px] text-slate-400">
+                        {data.livingKnowledgeGraph.totalGraphConcepts} interconnected concepts across {data.livingKnowledgeGraph.disciplineCount} disciplines · 4-level mastery &amp; institutional preservation
+                      </p>
+                    </div>
+                    <span className="text-[11px] font-mono-num text-sky-300">
+                      {data.livingKnowledgeGraph.uniqueConceptsLearned}/{data.livingKnowledgeGraph.totalGraphConcepts} learned · {data.livingKnowledgeGraph.totalArchivedConcepts} archived
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs font-mono-num">
+                    <div className="p-2 rounded bg-white/[0.03] border border-white/8">
+                      <div className="text-[10px] font-sans text-slate-400">Familiarity</div>
+                      <div className="text-slate-200 font-semibold">{data.livingKnowledgeGraph.masteryCounts.familiarity}</div>
+                    </div>
+                    <div className="p-2 rounded bg-white/[0.03] border border-white/8">
+                      <div className="text-[10px] font-sans text-slate-400">Theoretical</div>
+                      <div className="text-sky-300 font-semibold">{data.livingKnowledgeGraph.masteryCounts.theoretical}</div>
+                    </div>
+                    <div className="p-2 rounded bg-white/[0.03] border border-white/8">
+                      <div className="text-[10px] font-sans text-slate-400">Practical</div>
+                      <div className="text-emerald-300 font-semibold">{data.livingKnowledgeGraph.masteryCounts.practical}</div>
+                    </div>
+                    <div className="p-2 rounded bg-white/[0.03] border border-white/8">
+                      <div className="text-[10px] font-sans text-slate-400">Able to Teach</div>
+                      <div className="text-amber-200 font-semibold">{data.livingKnowledgeGraph.masteryCounts.able_to_teach}</div>
+                    </div>
+                  </div>
+                  <div className="text-[11px] font-mono-num text-slate-400">
+                    Teaching sessions: {data.livingKnowledgeGraph.teachingSessionsCount} · Unarchived concepts decayed/forgotten: {data.livingKnowledgeGraph.decayForgottenCount}
+                  </div>
+                </div>
+              )}
+
+              {/* Property-Based Composable Materials Catalog */}
+              {data.materialDiscovery && (
+                <div className="p-3.5 rounded bg-white/[0.025] border border-white/8 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="font-semibold text-white">Property-Based Composable Materials</h3>
+                      <p className="text-[11px] text-slate-400">
+                        {data.materialDiscovery.totalCatalogMaterials} physics-defined materials ({data.materialDiscovery.emergentMaterialsCount} emergent) · {data.materialDiscovery.totalUniqueDiscovered} discovered by clans
+                      </p>
+                    </div>
+                    <span className="text-[11px] font-mono-num text-slate-300">
+                      {data.materialDiscovery.successfulExperiments} succeeded / {data.materialDiscovery.failedExperiments} failed
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5 text-[11px] font-mono-num">
+                    {Object.entries(data.materialDiscovery.byFamily).map(([fam, count]) => (
+                      <div key={fam} className="flex justify-between px-2 py-1 rounded bg-white/[0.02] border border-white/6">
+                        <span className="font-sans capitalize text-slate-400">{fam.replace(/_/g, ' ')}</span>
+                        <span className="text-slate-200">{count}</span>
+                      </div>
+                    ))}
+                  </div>
+                  {data.materialDiscovery.recentExperiments.length > 0 && (
+                    <div className="space-y-1 text-[11px]">
+                      {data.materialDiscovery.recentExperiments.slice(0, 4).map((exp) => (
+                        <div key={exp.id} className="flex flex-wrap justify-between gap-2 px-2 py-1 rounded bg-white/[0.02] border border-white/6">
+                          <span className="text-slate-200">
+                            {exp.processKind}: {exp.inputKeys.join(' + ')} ({exp.furnaceTempC}°C)
+                          </span>
+                          <span className={exp.success ? 'text-emerald-300' : 'text-rose-300'}>
+                            {exp.success ? exp.resultMaterialName : exp.failureCategory?.replace(/_/g, ' ') ?? 'failed'}
+                          </span>
+                        </div>
+                      ))}
                     </div>
                   )}
                 </div>

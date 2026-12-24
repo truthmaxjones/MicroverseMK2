@@ -235,6 +235,101 @@ export const DiagnosticsPanel: React.FC<Props> = ({
           </div>
         </div>
 
+        {/* Authoritative Real-Time Clock Calibration */}
+        {diagnostics.clockDiagnostics && (
+          <div className="pt-3 border-t border-white/10 space-y-1.5">
+            <div className="flex items-center justify-between">
+              <h3 className="text-slate-400 font-medium">Real-Time Clock Calibration</h3>
+              <span
+                className={`font-mono-num text-[10px] ${
+                  diagnostics.clockDiagnostics.fallingBehind ? 'text-amber-300' : 'text-emerald-300'
+                }`}
+              >
+                {diagnostics.clockDiagnostics.paused
+                  ? 'Paused'
+                  : diagnostics.clockDiagnostics.fallingBehind
+                  ? `Behind (${diagnostics.clockDiagnostics.rateAchievementPct}%)`
+                  : `On Target (${diagnostics.clockDiagnostics.rateAchievementPct}%)`}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-x-4 gap-y-1 font-mono-num text-[11px]">
+              <div className="flex justify-between col-span-2">
+                <span className="text-slate-400 font-sans">Target / Measured Rate</span>
+                <span className="text-slate-200">
+                  {diagnostics.clockDiagnostics.requestedYearsPerHour} /{' '}
+                  {diagnostics.clockDiagnostics.measuredYearsPerHour.toFixed(2)} yr/hr
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-400 font-sans">Fixed Step</span>
+                <span>{diagnostics.clockDiagnostics.fixedStepHz} Hz</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-400 font-sans">Debt (Real)</span>
+                <span
+                  className={
+                    diagnostics.clockDiagnostics.pendingTimeDebtRealSec > 0.5
+                      ? 'text-amber-300'
+                      : 'text-emerald-300'
+                  }
+                >
+                  {diagnostics.clockDiagnostics.pendingTimeDebtRealSec.toFixed(2)}s
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-400 font-sans">Real Elapsed</span>
+                <span>{diagnostics.clockDiagnostics.realElapsedSec.toFixed(1)}s</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-400 font-sans">Sim Elapsed</span>
+                <span>{(diagnostics.clockDiagnostics.simElapsedSec / 86400).toFixed(1)}d</span>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Physical Housing & Furniture Interactions */}
+        {diagnostics.housingTelemetry && (
+          <div className="pt-3 border-t border-white/10 space-y-1.5">
+            <div className="flex items-center justify-between">
+              <h3 className="text-slate-400 font-medium">Physical Housing Interactions</h3>
+              <span className="font-mono-num text-[10px] text-slate-400">
+                {diagnostics.housingTelemetry.scaleExpansions} scale upgrades
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-x-4 gap-y-1 font-mono-num text-[11px]">
+              <div className="flex justify-between">
+                <span className="text-slate-400 font-sans">Doors Open / Shut</span>
+                <span>
+                  {diagnostics.housingTelemetry.doorsOpened} / {diagnostics.housingTelemetry.doorsClosed}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-400 font-sans">Beds / Furniture</span>
+                <span>
+                  {diagnostics.housingTelemetry.bedsUsed} / {diagnostics.housingTelemetry.furnitureUsed}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-400 font-sans">Stairs / Ladders</span>
+                <span>
+                  {diagnostics.housingTelemetry.stairsTraversed} / {diagnostics.housingTelemetry.laddersClimbed}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-400 font-sans">Size Rejections</span>
+                <span
+                  className={
+                    diagnostics.housingTelemetry.sizeRejections > 0 ? 'text-amber-300' : 'text-slate-300'
+                  }
+                >
+                  {diagnostics.housingTelemetry.sizeRejections}
+                </span>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Planetary Earth–Moon (1:1000) & Cube-Sphere LOD */}
         <div className="pt-3 border-t border-white/10 space-y-2">
           <div className="flex items-center justify-between">

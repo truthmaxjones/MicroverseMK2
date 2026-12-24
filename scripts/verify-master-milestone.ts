@@ -435,7 +435,7 @@ assert(
 // 7. Save Schema v13 Roundtrip & Legacy v12 -> v13 Migration
 // ---------------------------------------------------------------------------
 console.log('\n7. Save Schema v13 & Legacy Migration');
-assert(SAVE_SCHEMA_VERSION === 13, 'SAVE_SCHEMA_VERSION is 13');
+assert(SAVE_SCHEMA_VERSION >= 13, 'SAVE_SCHEMA_VERSION is >= 13');
 const exported = gamesEng.exportSaveData('milestone_test', 'Milestone Slot');
 assert(
   exported.schemaVersion === 13 &&

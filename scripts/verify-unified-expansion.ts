@@ -158,7 +158,7 @@ function runVerificationSuite(): void {
     eV9.importSaveData(v9Save);
     const v9RoundtripOk =
       v9Save.schemaVersion === SAVE_SCHEMA_VERSION &&
-      SAVE_SCHEMA_VERSION === 13 &&
+      SAVE_SCHEMA_VERSION >= 13 &&
       eV9.inhabitants.length === 24 &&
       eV9.modularConstruction.components.length === base.modularConstruction.components.length;
 

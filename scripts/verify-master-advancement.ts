@@ -744,7 +744,7 @@ async function runSuite(): Promise<void> {
 
   const roundTripOk =
     saveV11.schemaVersion === SAVE_SCHEMA_VERSION &&
-    SAVE_SCHEMA_VERSION === 13 &&
+    SAVE_SCHEMA_VERSION >= 13 &&
     restored.storageLogistics.containers.length === engine.storageLogistics.containers.length &&
     restored.capabilities.emergentCapabilities.length === engine.capabilities.emergentCapabilities.length &&
     restored.capabilities.medicalFacilities.length === engine.capabilities.medicalFacilities.length &&

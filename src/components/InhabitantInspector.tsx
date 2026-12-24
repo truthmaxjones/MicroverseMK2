@@ -290,7 +290,7 @@ export const InhabitantInspector: React.FC<Props> = ({
                     <div className="flex justify-between">
                       <span className="text-slate-400 font-sans">Size Stage</span>
                       <span className="text-emerald-300">
-                        {inhabitant.biologicalDevelopment.sizeMultiplier.toFixed(2)}× ({inhabitant.biologicalDevelopment.stage.replace('_', ' ')})
+                        {inhabitant.biologicalDevelopment.sizeMultiplier.toFixed(2)}× ({inhabitant.biologicalDevelopment.stage.replace(/_/g, ' ')})
                       </span>
                     </div>
                     <div className="flex justify-between">
@@ -305,11 +305,45 @@ export const InhabitantInspector: React.FC<Props> = ({
                       <span className="text-slate-400 font-sans">Abundance Days</span>
                       <span>{inhabitant.biologicalDevelopment.sustainedAbundanceDays.toFixed(1)}d</span>
                     </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-400 font-sans">Strength / Carry</span>
+                      <span>
+                        {inhabitant.biologicalDevelopment.strengthMultiplier.toFixed(2)}× / {inhabitant.biologicalDevelopment.carryCapacityMultiplier.toFixed(2)}×
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-400 font-sans">Speed / Intake</span>
+                      <span>
+                        {inhabitant.biologicalDevelopment.speedMultiplier.toFixed(2)}× / {inhabitant.biologicalDevelopment.calorieDemandMultiplier.toFixed(2)}×
+                      </span>
+                    </div>
+                    {(inhabitant.insidePropertyId || inhabitant.usingComponentId) && (
+                      <div className="flex justify-between col-span-2 text-sky-300">
+                        <span className="text-slate-400 font-sans">Indoor Use</span>
+                        <span className="truncate max-w-[180px]">
+                          {inhabitant.usingComponentId ?? inhabitant.insidePropertyId}
+                        </span>
+                      </div>
+                    )}
                     {inhabitant.biologicalDevelopment.developmentLimitReason && (
                       <div className="col-span-2 text-[10px] font-sans text-slate-400 bg-white/[0.03] rounded px-2 py-1 border border-white/8">
                         {inhabitant.biologicalDevelopment.developmentLimitReason}
                       </div>
                     )}
+                    {inhabitant.biologicalDevelopment.growthHistory &&
+                      inhabitant.biologicalDevelopment.growthHistory.length > 0 && (
+                        <div className="col-span-2 pt-1 space-y-0.5 text-[10px]">
+                          <div className="text-slate-400 font-sans">Recent Growth Milestones</div>
+                          {inhabitant.biologicalDevelopment.growthHistory.slice(-3).reverse().map((g, idx) => (
+                            <div key={`${g.day}_${idx}`} className="flex justify-between text-slate-300">
+                              <span>Day {g.day} (Age {g.ageYears.toFixed(1)})</span>
+                              <span className="text-emerald-300">
+                                {g.sizeMultiplier.toFixed(2)}× · {g.heightM.toFixed(2)}m
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                   </>
                 )}
               </div>
