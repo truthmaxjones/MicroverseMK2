@@ -15,6 +15,7 @@
     "test:scale": "tsx scripts/verify-population-scale.ts",
     "test:perf": "tsx scripts/perf-laboratory.ts",
     "test:auto-quality": "tsx scripts/verify-auto-visual-quality.ts",
+    "test:structural-loads": "tsx scripts/verify-structural-loads.ts",
     "test:unified": "tsx scripts/verify-unified-expansion.ts",
     "test:expansion": "tsx scripts/verify-next-major-expansion.ts",
     "test:advancement": "tsx scripts/verify-master-advancement.ts",
