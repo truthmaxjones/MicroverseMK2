@@ -1028,7 +1028,7 @@ export class ModularConstructionSystem {
       this.totalDismantles = 0;
       return;
     }
-    this.components = JSON.parse(JSON.stringify(data.components ?? []));\n    this.connections = JSON.parse(JSON.stringify(data.connections ?? []));\n    this.nextConnectionSeq = this.connections.length + 1;
+    this.components = JSON.parse(JSON.stringify(data.components ?? []));\n    this.connections = JSON.parse(JSON.stringify(data.connections ?? []));\n    this.nextConnectionSeq = this.connections.reduce((max, joint) => Math.max(max, Number(joint.id.split('_').pop()) || 0), 0) + 1;
     this.blueprints = JSON.parse(JSON.stringify(data.blueprints ?? []));
     this.nextComponentSeq = Number(data.nextComponentSeq ?? this.components.length + 1);
     this.nextBlueprintSeq = Number(data.nextBlueprintSeq ?? this.blueprints.length + 1);
