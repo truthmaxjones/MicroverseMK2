@@ -16,6 +16,7 @@ import {
   ClanWish,
   WeeklyWishCouncil,
   WishCategory,
+  WishHistoryEntry,
   WishIntervention,
   WishStatus,
   WishUrgency,
@@ -26,6 +27,8 @@ interface WishCouncilModalProps {
   isOpen: boolean;
   onClose: () => void;
   councils: WeeklyWishCouncil[];
+  wishHistory?: WishHistoryEntry[];
+  wishRevision?: number;
   interventions?: WishIntervention[];
   clans?: Clan[];
   clanTrustScores?: Record<string, number>;
@@ -78,6 +81,9 @@ export const WishCouncilModal: React.FC<WishCouncilModalProps> = ({
   isOpen,
   onClose,
   councils,
+  wishHistory = [],
+  wishRevision = 0,
+  clans = [],
   clanTrustScores = {},
   currentWeek,
   nextCouncilCountdownSec,
@@ -87,7 +93,7 @@ export const WishCouncilModal: React.FC<WishCouncilModalProps> = ({
   onFocusPoint,
 }) => {
   const [selectedWeek, setSelectedWeek] = useState<number | 'latest'>('latest');
-  const [entryView, setEntryView] = useState<'all' | 'wishes' | 'prayers'>('all');
+  const [entryView, setEntryView] = useState<'all' | 'wishes' | 'history'>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'resolved'>('all');
   const [categoryFilter, setCategoryFilter] = useState<WishCategory | 'all'>('all');
   const [urgencyFilter, setUrgencyFilter] = useState<WishUrgency | 'all'>('all');
@@ -106,33 +112,33 @@ export const WishCouncilModal: React.FC<WishCouncilModalProps> = ({
     if (councils.length === 0) return null;
     if (selectedWeek === 'latest') return councils[councils.length - 1];
     return councils.find((c) => c.week === selectedWeek) ?? councils[councils.length - 1];
-  }, [councils, selectedWeek]);
+  }, [councils, selectedWeek, wishRevision]);
 
   const allEntriesInActive = useMemo(() => {
     if (!activeCouncil) return [];
-    return [...activeCouncil.wishes, ...(activeCouncil.prayers ?? [])];
-  }, [activeCouncil]);
+    return [...(activeCouncil.wishes ?? []), ...(activeCouncil.prayers ?? [])];
+  }, [activeCouncil, wishRevision]);
 
   const totalPending = useMemo(
     () =>
       councils.reduce(
         (sum, c) =>
           sum +
-          c.wishes.filter((w) => w.status === 'pending').length +
+          (c.wishes ?? []).filter((w) => w.status === 'pending').length +
           (c.prayers ?? []).filter((p) => p.status === 'pending' && p.actionable !== false).length,
         0
       ),
-    [councils]
+    [councils, wishRevision]
   );
 
   const activeActionablePending = useMemo(
     () => allEntriesInActive.filter((w) => w.status === 'pending' && w.actionable !== false),
-    [allEntriesInActive]
+    [allEntriesInActive, wishRevision]
   );
 
   const activeReflectivePendingCount = useMemo(
     () => allEntriesInActive.filter((w) => w.status === 'pending' && w.actionable === false).length,
-    [allEntriesInActive]
+    [allEntriesInActive, wishRevision]
   );
 
   const filteredWishes = useMemo(() => {
@@ -140,7 +146,6 @@ export const WishCouncilModal: React.FC<WishCouncilModalProps> = ({
     const q = searchQuery.trim().toLowerCase();
     return allEntriesInActive.filter((w) => {
       if (entryView === 'wishes' && w.requestType === 'prayer') return false;
-      if (entryView === 'prayers' && w.requestType !== 'prayer' && w.actionable !== false && !w.id.startsWith('indiv_')) return false;
       if (statusFilter === 'pending' && w.status !== 'pending') return false;
       if (statusFilter === 'resolved' && w.status === 'pending') return false;
       if (categoryFilter !== 'all' && w.category !== categoryFilter) return false;
@@ -151,7 +156,7 @@ export const WishCouncilModal: React.FC<WishCouncilModalProps> = ({
       }
       return true;
     });
-  }, [activeCouncil, allEntriesInActive, entryView, statusFilter, categoryFilter, urgencyFilter, searchQuery]);
+  }, [activeCouncil, allEntriesInActive, entryView, statusFilter, categoryFilter, urgencyFilter, searchQuery, wishRevision]);
 
   const totalPages = Math.max(1, Math.ceil(filteredWishes.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
@@ -199,24 +204,19 @@ export const WishCouncilModal: React.FC<WishCouncilModalProps> = ({
             <div>
               <div className="flex items-center gap-2.5 flex-wrap">
                 <h2 className="text-base font-semibold tracking-tight text-slate-100">
-                  Wishes & Prayers Council
+                  Six-Clan Wish Council
                 </h2>
                 <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
-                  Cycle {activeCouncil?.week ?? currentWeek} · 10 Sim Months
+                  Cycle {activeCouncil?.week ?? currentWeek} · 6 Clans = 6 Leader Wishes
                 </span>
-                {activeCouncil?.eligibleOriginatorsCount != null && (
-                  <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-slate-800/80 text-slate-300 border border-slate-700/70">
-                    {activeCouncil.eligibleOriginatorsCount.toLocaleString()} Eligible Residents
-                  </span>
-                )}
                 {totalPending > 0 && (
                   <span className="text-[11px] font-medium px-2 py-0.5 rounded bg-amber-500/20 text-amber-200 border border-amber-400/35">
-                    {totalPending} Actionable Pending
+                    {totalPending} Pending
                   </span>
                 )}
               </div>
               <p className="text-xs text-slate-400 mt-0.5">
-                Every 10 simulated months (5 real min at 1×, 1 min at 5×), eligible living residents submit grounded individual wishes and heartfelt prayers.
+                Every 10 simulated months, each clan&apos;s recognized natural leader submits one grounded wish for their people. Transactions are validated and logged atomically.
               </p>
             </div>
           </div>
@@ -288,7 +288,7 @@ export const WishCouncilModal: React.FC<WishCouncilModalProps> = ({
             )}
 
             <div className="flex items-center gap-1 bg-slate-900/80 border border-slate-800 rounded p-0.5">
-              {(['all', 'wishes', 'prayers'] as const).map((v) => (
+              {(['all', 'wishes', 'history'] as const).map((v) => (
                 <button
                   key={v}
                   onClick={() => {
@@ -299,7 +299,7 @@ export const WishCouncilModal: React.FC<WishCouncilModalProps> = ({
                     entryView === v ? 'bg-amber-500/20 text-amber-200 font-medium' : 'text-slate-400 hover:text-slate-200'
                   }`}
                 >
-                  {v === 'prayers' ? 'Individual & Prayers' : v}
+                  {v === 'history' ? `History (${wishHistory.length})` : v === 'all' ? 'Current Cycle' : 'Leader Wishes'}
                 </button>
               ))}
             </div>
@@ -454,36 +454,93 @@ export const WishCouncilModal: React.FC<WishCouncilModalProps> = ({
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-5 space-y-5">
-          {!activeCouncil ? (
+          {entryView === 'history' ? (
+            <div className="space-y-2">
+              <div className="text-xs font-medium text-slate-300">
+                Persistent Wish Transaction History ({wishHistory.length} recorded)
+              </div>
+              {wishHistory.length === 0 ? (
+                <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-6 text-center text-xs text-slate-400">
+                  No wish transactions recorded yet. Once a 10-month council arrives, every pending, accepted, declined, fulfilled, and failed wish is logged here.
+                </div>
+              ) : (
+                <div className="divide-y divide-slate-800/80 border border-slate-800 rounded-xl overflow-hidden bg-slate-900/40">
+                  {wishHistory.map((h) => {
+                    const cls =
+                      h.status === 'fulfilled'
+                        ? 'bg-emerald-950/70 text-emerald-200 border-emerald-500/40'
+                        : h.status === 'accepted'
+                        ? 'bg-sky-950/70 text-sky-200 border-sky-500/40'
+                        : h.status === 'failed'
+                        ? 'bg-rose-950/70 text-rose-200 border-rose-500/45'
+                        : h.status === 'declined'
+                        ? 'bg-rose-950/45 text-rose-300 border-rose-500/30'
+                        : 'bg-amber-950/60 text-amber-200 border-amber-500/35';
+                    return (
+                      <div key={h.transactionId} className="px-4 py-2.5 flex items-start justify-between gap-3 text-xs">
+                        <div className="space-y-0.5 min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-semibold text-slate-100">{h.clanName}</span>
+                            <span className="text-[11px] text-amber-200/85">Leader: {h.leaderName}</span>
+                            <span className="text-[10px] font-mono text-slate-400">Cycle {h.cycle} · Day {h.timestampDay}</span>
+                            {h.resultingProjectId && (
+                              <span className="text-[10px] font-mono text-sky-300">Project: {h.resultingProjectId}</span>
+                            )}
+                          </div>
+                          <div className="text-slate-200">{h.title}</div>
+                          <div className="text-[11px] text-slate-400">Reward: {h.rewardSummary}</div>
+                          {h.diagnostics && (
+                            <div className="text-[11px] text-slate-300">{h.diagnostics}</div>
+                          )}
+                        </div>
+                        <span className={`px-2 py-0.5 rounded border text-[10px] font-semibold uppercase shrink-0 ${cls}`}>
+                          {h.status}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          ) : !activeCouncil ? (
             <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-8 text-center space-y-2">
               <Sparkles className="w-7 h-7 text-amber-300/80 mx-auto" />
               <div className="text-sm font-medium text-slate-200">No 10-Month Cycle Issued Yet</div>
               <p className="text-xs text-slate-400 max-w-md mx-auto">
-                The 24 founders across 6 biomes are establishing their initial camps, stockpiles, and shelters. Every 10 simulated months (300 sim days · 5 real min at 1×, 1 min at 5×), eligible living residents submit grounded wishes and prayers.
+                The 24 founders across 6 clans are establishing their settlements and natural leadership. Every 10 simulated months, each clan leader submits one grounded wish.
               </p>
             </div>
           ) : groupedByClan.length === 0 ? (
             <div className="text-center text-xs text-slate-400 py-8">
-              No wishes or prayers match the selected filters in Cycle {activeCouncil.week}.
+              No wishes match the selected filters in Cycle {activeCouncil.week}.
             </div>
           ) : (
             groupedByClan.map((group) => {
               const trust = clanTrustScores[group.clanId] ?? 0;
+              const clanObj = clans.find((c) => c.id === group.clanId);
               return (
                 <div
                   key={group.clanId}
                   className="rounded-xl border border-slate-800/90 bg-slate-900/45 overflow-hidden"
                 >
                   <div className="flex items-center justify-between px-4 py-2.5 border-b border-slate-800/80 bg-slate-900/80">
-                    <div className="flex items-center gap-2.5">
+                    <div className="flex items-center gap-2.5 flex-wrap">
                       <span
                         className="w-3 h-3 rounded-sm border border-white/25"
                         style={{ backgroundColor: group.colorHex }}
                       />
                       <span className="text-sm font-semibold text-slate-100">{group.clanName}</span>
-                      <span className="text-[11px] text-slate-400">
-                        ({group.wishes.length} item{group.wishes.length === 1 ? '' : 's'} shown)
-                      </span>
+                      {clanObj?.leaderName && (
+                        <span className="text-[11px] text-amber-200/90">
+                          Leader: {clanObj.leaderName}
+                          {clanObj.leadershipScore ? ` (Standing ${Math.round(clanObj.leadershipScore)})` : ''}
+                        </span>
+                      )}
+                      {clanObj?.personality?.dominantTendency && (
+                        <span className="text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded bg-slate-800 text-sky-300 border border-slate-700">
+                          {clanObj.personality.dominantTendency}
+                        </span>
+                      )}
                     </div>
                     <div className="text-[11px] font-mono text-slate-400">
                       Benefactor Trust:{' '}
@@ -493,10 +550,16 @@ export const WishCouncilModal: React.FC<WishCouncilModalProps> = ({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3 p-3.5">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 p-3.5">
                     {group.wishes.map((w) => {
                       const badge = STATUS_BADGE[w.status] ?? STATUS_BADGE.pending;
                       const isReflective = w.actionable === false;
+                      const urgencyCls = URGENCY_COLOR[w.urgency] ?? 'text-slate-300';
+                      const hasValidLoc =
+                        w.location &&
+                        Number.isFinite(w.location.x) &&
+                        Number.isFinite(w.location.y) &&
+                        Number.isFinite(w.location.z);
                       return (
                         <div
                           key={w.id}
@@ -504,7 +567,7 @@ export const WishCouncilModal: React.FC<WishCouncilModalProps> = ({
                         >
                           <div className="space-y-1.5">
                             <div className="flex items-center justify-between gap-2">
-                              <span className={`text-[10px] uppercase tracking-wider font-semibold ${URGENCY_COLOR[w.urgency]}`}>
+                              <span className={`text-[10px] uppercase tracking-wider font-semibold ${urgencyCls}`}>
                                 {isReflective ? 'Reflective Prayer' : (w.requestType ?? w.category).replace('_', ' ')} · {w.urgency}
                                 {w.extraordinary ? ' · Extraordinary' : ''}
                               </span>
@@ -515,7 +578,7 @@ export const WishCouncilModal: React.FC<WishCouncilModalProps> = ({
 
                             {w.originatorName && (
                               <div className="text-[10px] text-amber-200/85 font-medium">
-                                From {w.originatorName}
+                                Presented by Clan Leader {w.originatorName}
                                 {w.originatorAge != null ? ` (age ${w.originatorAge}` : ''}
                                 {w.originatorLifeStage ? `, ${w.originatorLifeStage})` : w.originatorAge != null ? ')' : ''}
                               </div>
@@ -578,7 +641,7 @@ export const WishCouncilModal: React.FC<WishCouncilModalProps> = ({
                             ) : (
                               <div className="flex items-center justify-between text-[10px] text-slate-400">
                                 <span>Status updated Day {w.respondedDay ?? activeCouncil.issuedDay}</span>
-                                {onFocusPoint && (
+                                {onFocusPoint && hasValidLoc && (
                                   <button
                                     onClick={() => {
                                       onFocusPoint(w.location.x, w.location.y, w.location.z);

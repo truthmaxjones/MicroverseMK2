@@ -89,6 +89,11 @@ export const InhabitantInspector: React.FC<Props> = ({
               style={{ backgroundColor: inhabitant.appearance.tunicHex }}
             />
             <h2 className="text-sm font-semibold text-white truncate">{inhabitant.name}</h2>
+            {clan?.leaderId === inhabitant.id && (
+              <span className="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 text-[10px] font-medium text-amber-200 shrink-0">
+                Clan Leader
+              </span>
+            )}
           </div>
           <div className="mt-0.5 text-xs text-slate-400 flex flex-wrap items-center gap-1.5">
             <span className="capitalize">{inhabitant.sex}</span>
@@ -110,6 +115,10 @@ export const InhabitantInspector: React.FC<Props> = ({
             <span aria-hidden="true">·</span>
             <span className="font-mono-num text-amber-300">
               {Math.round(inhabitant.wallet)} {CURRENCY_SYMBOL}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span className="font-mono-num text-sky-300">
+              Rep {Math.round(inhabitant.reputation ?? 15)}
             </span>
             {household && (
               <>
@@ -564,6 +573,63 @@ export const InhabitantInspector: React.FC<Props> = ({
 
         {tab === 'mind' && (
           <>
+            {/* Personal Ambition & Achievements (Phase 3 & 7) */}
+            {inhabitant.personalAmbition && (
+              <div className="p-2.5 rounded bg-amber-950/20 border border-amber-500/25 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold text-amber-200">
+                    Ambition: {inhabitant.personalAmbition.title}
+                  </span>
+                  <span className="font-mono-num text-[11px] text-emerald-300">
+                    {Math.round(inhabitant.personalAmbition.progress)}%
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-300 leading-snug">
+                  {inhabitant.personalAmbition.motivation}
+                </p>
+                <div className="h-1.5 w-full bg-white/10 rounded-sm overflow-hidden">
+                  <div
+                    className="h-full bg-amber-400 transition-all duration-300"
+                    style={{ width: `${Math.max(4, Math.min(100, Math.round(inhabitant.personalAmbition.progress)))}%` }}
+                  />
+                </div>
+                <div className="flex items-center justify-between text-[10px] text-slate-400 font-mono-num">
+                  <span>Milestones: {inhabitant.personalAmbition.milestonesCompleted}</span>
+                  <span>Reputation: {Math.round(inhabitant.reputation ?? 15)}</span>
+                </div>
+              </div>
+            )}
+
+            {inhabitant.achievements && inhabitant.achievements.length > 0 && (
+              <div className="pt-2 border-t border-white/10">
+                <h3 className="text-slate-400 font-medium mb-1.5">
+                  Personal Achievements ({inhabitant.achievements.length})
+                </h3>
+                <div className="space-y-1">
+                  {inhabitant.achievements.slice(-5).reverse().map((ach, idx) => (
+                    <div key={`${ach.day}_${idx}`} className="flex items-center justify-between text-[11px] text-amber-200/90">
+                      <span className="truncate">{ach.title}</span>
+                      <span className="font-mono-num text-slate-400 shrink-0">Day {ach.day}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {inhabitant.personalHistory && inhabitant.personalHistory.length > 0 && (
+              <div className="pt-2 border-t border-white/10">
+                <h3 className="text-slate-400 font-medium mb-1.5">Personal Life Timeline</h3>
+                <div className="space-y-1">
+                  {inhabitant.personalHistory.slice(-5).reverse().map((ev, idx) => (
+                    <div key={`${ev.day}_hist_${idx}`} className="text-[11px] text-slate-300">
+                      <span className="font-mono-num text-slate-500 mr-1.5">D{ev.day}</span>
+                      {ev.summary}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div>
               <h3 className="text-slate-400 font-medium mb-1.5">Spatial Memory</h3>
               <div className="grid grid-cols-2 gap-x-4 gap-y-1 font-mono-num">

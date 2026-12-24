@@ -31,8 +31,9 @@ import type { SerializedEnergyIndustryState } from './energyIndustry';
 import type { SerializedWaterEngineeringState } from './waterEngineering';
 import type { SerializedStorageLogisticsState } from './storageLogistics';
 import type { SerializedCivilizationCapabilityState } from './civilizationCapabilities';
+import type { SerializedProjectSystemState } from './projects';
 
-export const SAVE_SCHEMA_VERSION = 11;
+export const SAVE_SCHEMA_VERSION = 12;
 export type WorldFormat = 'legacy_single_valley' | 'six_clans_12' | 'planetary_earth_moon';
 const DB_NAME = 'MicroverseMK2_Genesis_DB';
 const DB_VERSION = 1;
@@ -151,6 +152,8 @@ export interface WorldSaveData {
   /** v11 Master Civilization Advancement: expandable physical storage, wish reward escrow, capability levels & prosperity */
   storageLogistics?: SerializedStorageLogisticsState;
   capabilities?: SerializedCivilizationCapabilityState;
+  /** v12 Civilization Evolution: shared multi-stage construction projects, functional buildings & creative solutions */
+  projects?: SerializedProjectSystemState;
 }
 
 export interface SaveSlotSummary {
@@ -310,6 +313,7 @@ export function migrateSaveData(raw: any): WorldSaveData | null {
     waterEngineering: raw.waterEngineering ?? undefined,
     storageLogistics: raw.storageLogistics ?? undefined,
     capabilities: raw.capabilities ?? undefined,
+    projects: raw.projects ?? undefined,
   };
   return migrated;
 }

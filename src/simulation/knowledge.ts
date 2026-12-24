@@ -68,6 +68,15 @@ export type KnowledgeDomain =
   | 'craft'
   | 'society';
 
+export type DiscoveryStage =
+  | 'observation'
+  | 'experimentation'
+  | 'discovery'
+  | 'understanding'
+  | 'teaching'
+  | 'application'
+  | 'innovation';
+
 export interface KnowledgeDef {
   id: KnowledgeId;
   name: string;
@@ -744,6 +753,34 @@ export class KnowledgeSystem {
     return this.getAgentKnowledge(agentId);
   }
 
+  /**
+   * Resolves the explicit 7-stage Discovery Pipeline state for a knowledge topic in a clan:
+   * Observation -> Experimentation -> Discovery -> Understanding -> Teaching -> Application -> Innovation.
+   */
+  public getDiscoveryStage(clanId: string | null, id: KnowledgeId): DiscoveryStage {
+    const adoptedProto = this.prototypes.some(
+      (p) =>
+        (!clanId || p.clanId === clanId) &&
+        p.status === 'adopted' &&
+        (p.unlocksKnowledgeId === id || p.componentKnowledgeIds.includes(id))
+    );
+    if (adoptedProto) return 'innovation';
+
+    if (clanId && (this.clan.get(clanId)?.has(id) ?? false)) {
+      const dossier = this.dossiers.find((d) => d.knowledgeId === id);
+      if (dossier && dossier.learnerIds.length >= 3) return 'application';
+      if (dossier && dossier.learnerIds.length >= 2) return 'teaching';
+      return 'understanding';
+    }
+    if (clanId && (this.community.get(clanId)?.has(id) ?? false)) return 'discovery';
+
+    const hasExperiment = this.experiments.some(
+      (e) => (!clanId || e.clanId === clanId) && e.targetKnowledgeId === id
+    );
+    if (hasExperiment) return 'experimentation';
+    return 'observation';
+  }
+
   public pickExperimentTopic(agentId: string, clanId?: string | null): KnowledgeDef | null {
     const known = this.individual.get(agentId) ?? new Set<KnowledgeId>();
     const candidates: KnowledgeDef[] = [];
@@ -997,8 +1034,9 @@ export class KnowledgeSystem {
     day: number;
     tick: number;
     history?: HistoryLog;
+    researchBonus?: number;
   }): ExperimentRecord {
-    const { agent, targetId, availableMaterials, day, tick, history } = params;
+    const { agent, targetId, availableMaterials, day, tick, history, researchBonus = 0 } = params;
     const def = KNOWLEDGE_CATALOG[targetId];
     const hasMats =
       def.requiredMaterials.length === 0 ||
@@ -1021,6 +1059,7 @@ export class KnowledgeSystem {
           inventiveness * 0.12 +
           currentInsight * 0.55 +
           skillFactor * 0.2 +
+          Math.max(0, Math.min(0.25, researchBonus)) +
           (hasMats ? 0.14 : -0.18) -
           def.difficulty * 0.35
       )

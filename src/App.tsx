@@ -155,6 +155,12 @@ export default function App() {
   const [atlasTab, setAtlasTab] = useState<AtlasTab>('population');
   const [wishCouncilOpen, setWishCouncilOpen] = useState(false);
   const [dockCollapsed, setDockCollapsed] = useState(false);
+  const [newsFeedOpen, setNewsFeedOpen] = useState(false);
+  const [autoFocusLandmarks, setAutoFocusLandmarks] = useState(false);
+  const autoFocusLandmarksRef = useRef(false);
+  useEffect(() => {
+    autoFocusLandmarksRef.current = autoFocusLandmarks;
+  }, [autoFocusLandmarks]);
 
   // Main menu & saves
   const [menuOpen, setMenuOpen] = useState(false);
@@ -321,6 +327,23 @@ export default function App() {
                     window.setTimeout(() => {
                       setEventNotices((prev) => prev.filter((p) => p.id !== item.id));
                     }, 7000);
+                  }
+                  if (autoFocusLandmarksRef.current && sceneRef.current && !sceneRef.current.followSelected) {
+                    const landmarkEv = noteworthy.find(
+                      (ev) =>
+                        ev.landmark &&
+                        ev.location &&
+                        Number.isFinite(ev.location.x) &&
+                        Number.isFinite(ev.location.y) &&
+                        Number.isFinite(ev.location.z)
+                    );
+                    if (landmarkEv?.location) {
+                      sceneRef.current.focusOnWorldPoint(
+                        landmarkEv.location.x,
+                        landmarkEv.location.y + 1,
+                        landmarkEv.location.z
+                      );
+                    }
                   }
                 }
               }
@@ -571,10 +594,17 @@ export default function App() {
   const handleRespondToWish = (wishId: string, decision: 'accepted' | 'declined' | 'ignored') => {
     const eng = engineRef.current;
     if (!eng) return;
-    const res = eng.respondToWish(wishId, decision);
-    if (res.ok) {
+    try {
+      const res = eng.respondToWish(wishId, decision);
       setHudTick((n) => n + 1);
-      showToast(res.message);
+      if (res?.message) {
+        showToast(res.message);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unexpected wish transaction error.';
+      console.error('[MICROVERSE MK2] Wish response error:', err);
+      setHudTick((n) => n + 1);
+      showToast(`Wish safely rolled back: ${msg}`);
     }
   };
 
@@ -586,10 +616,18 @@ export default function App() {
   ) => {
     const eng = engineRef.current;
     if (!eng) return;
-    const res = eng.respondToAllPendingWishes(decision, includeExtraordinary, weekFilter, snapshotWishIds);
-    setHudTick((n) => n + 1);
-    showToast(res.summary);
-    return res;
+    try {
+      const res = eng.respondToAllPendingWishes(decision, includeExtraordinary, weekFilter, snapshotWishIds);
+      setHudTick((n) => n + 1);
+      showToast(res.summary);
+      return res;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unexpected batch wish error.';
+      console.error('[MICROVERSE MK2] Batch wish error:', err);
+      setHudTick((n) => n + 1);
+      showToast(`Batch wish failed safely: ${msg}`);
+      return undefined;
+    }
   };
 
   const handleQuickSave = async () => {
@@ -1351,6 +1389,18 @@ export default function App() {
                   <span className="hidden xl:inline">Back</span>
                 </button>
                 <button
+                  onClick={() => setNewsFeedOpen((v) => !v)}
+                  title="Civilization News Feed"
+                  className={`px-2.5 py-1.5 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                    newsFeedOpen
+                      ? 'bg-amber-600/30 text-amber-200 border border-amber-400/40'
+                      : 'bg-white/6 hover:bg-white/12 text-slate-200'
+                  }`}
+                >
+                  <ScrollText className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">News</span>
+                </button>
+                <button
                   onClick={() => setShowViewpoints((v) => !v)}
                   title="Saved viewpoints"
                   className={`px-2.5 py-1.5 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap ${
@@ -1477,14 +1527,62 @@ export default function App() {
         />
       )}
 
-      {/* Six-Clan Weekly Wish Council Modal (non-blocking — world continues unless paused) */}
+      {/* Collapsible Event-Driven Civilization News Feed (Phase 7) */}
+      {eng && newsFeedOpen && (
+        <div className="fixed left-3 top-16 z-30 w-80 max-w-[calc(100vw-24px)] max-h-[58vh] flex flex-col rounded-lg bg-[#11161be8] border border-white/12 shadow-2xl text-slate-100 overflow-hidden">
+          <div className="px-3.5 py-2.5 border-b border-white/10 flex items-center justify-between gap-2">
+            <div className="text-xs font-semibold text-white">Civilization News Feed</div>
+            <div className="flex items-center gap-2">
+              <label className="flex items-center gap-1 text-[10px] text-slate-300 cursor-pointer" title="Optional: automatically focus camera on major landmark events when not following a resident">
+                <input
+                  type="checkbox"
+                  checked={autoFocusLandmarks}
+                  onChange={(e) => setAutoFocusLandmarks(e.target.checked)}
+                  className="rounded border-white/20 bg-slate-900"
+                />
+                Auto-Focus
+              </label>
+              <button
+                onClick={() => setNewsFeedOpen(false)}
+                className="text-slate-400 hover:text-white text-xs px-1 cursor-pointer"
+                aria-label="Close news feed"
+              >
+                ×
+              </button>
+            </div>
+          </div>
+          <div className="overflow-y-auto divide-y divide-white/8 text-xs">
+            {eng.history.events.slice(-18).reverse().map((ev) => (
+              <div key={ev.id} className="px-3.5 py-2 space-y-0.5 hover:bg-white/[0.04]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-medium text-slate-100 truncate">{ev.title}</span>
+                  <span className="font-mono-num text-[10px] text-slate-400 shrink-0">D{ev.day}</span>
+                </div>
+                <p className="text-[11px] text-slate-400 leading-snug line-clamp-2">{ev.description}</p>
+                {ev.location && Number.isFinite(ev.location.x) && (
+                  <button
+                    onClick={() => handleFocusPoint(ev.location!.x, ev.location!.y + 1, ev.location!.z)}
+                    className="text-[10px] text-sky-300 hover:text-sky-200 underline cursor-pointer"
+                  >
+                    Focus Location
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Six-Clan Wish Council Modal (non-blocking — world continues unless paused) */}
       {eng && (
         <WishCouncilModal
           isOpen={wishCouncilOpen}
-          councils={eng.wishes.councils}
-          interventions={eng.wishes.interventions}
+          councils={[...eng.wishes.councils]}
+          wishHistory={[...eng.wishes.wishHistory]}
+          wishRevision={eng.wishes.revision}
+          interventions={[...eng.wishes.interventions]}
           clans={eng.society.clans}
-          clanTrustScores={eng.wishes.clanTrustScores}
+          clanTrustScores={{ ...eng.wishes.clanTrustScores }}
           currentWeek={eng.getWeekNumber()}
           nextCouncilCountdownSec={eng.getRealSecondsUntilNextWeek()}
           paused={paused}

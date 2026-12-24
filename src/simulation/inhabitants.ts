@@ -154,6 +154,40 @@ export type BlockerCategory =
   | 'survival_override'
   | null;
 
+export type PersonalAmbitionKind =
+  | 'master_builder'
+  | 'famous_inventor'
+  | 'explorer'
+  | 'merchant_founder'
+  | 'respected_leader'
+  | 'material_discoverer'
+  | 'master_farmer'
+  | 'great_teacher'
+  | 'large_family'
+  | 'wealthy_merchant';
+
+export interface PersonalAmbition {
+  kind: PersonalAmbitionKind;
+  title: string;
+  motivation: string;
+  /** 0..100 progress toward fulfilling or evolving this life ambition */
+  progress: number;
+  milestonesCompleted: number;
+  evolvedCount: number;
+  adoptedDay: number;
+}
+
+export interface PersonalAchievement {
+  day: number;
+  title: string;
+  category: 'building' | 'invention' | 'exploration' | 'leadership' | 'trade' | 'teaching' | 'family' | 'farming';
+}
+
+export interface PersonalLifeEvent {
+  day: number;
+  summary: string;
+}
+
 export interface ReadableActivityProfile {
   status: ActivityStatusCategory;
   statusLabel: string;
@@ -411,6 +445,14 @@ export interface Inhabitant {
   maxStuckDurationSec?: number;
   /** Structured persistent multi-step plan surviving ticks, tier transitions, and save/load */
   activePlan?: PersistentPlan;
+  /** Persistent personal life ambition shaping autonomous choices and evolving over time */
+  personalAmbition?: PersonalAmbition;
+  /** Earned social standing / reputation (0..1000) from real contributions & discoveries */
+  reputation?: number;
+  /** Earned notable achievements */
+  achievements?: PersonalAchievement[];
+  /** Compact personal life chronicle (bounded to recent 24 milestones) */
+  personalHistory?: PersonalLifeEvent[];
 
   memory: AgentMemory;
   relationships: Record<string, { affinity: number; sharedDiscoveries: number }>;
@@ -1335,6 +1377,10 @@ export function createSixClanFounders(
         1,
         0
       ),
+      personalAmbition: deriveInitialAmbition(tpl.personality, tpl.economicRole, 1),
+      reputation: Number((12 + tpl.personality.sociability * 10 + tpl.personality.diligence * 8).toFixed(1)),
+      achievements: [],
+      personalHistory: [{ day: 1, summary: `Arrived as a founding member of ${region.name}.` }],
       memory: {
         foodSites: [],
         waterSites: [],
@@ -1505,7 +1551,106 @@ export function hydrateInhabitantOp2(raw: any, currentDay = 1): Inhabitant {
       goalProgressPct: typeof raw.goalProgressPct === 'number' ? raw.goalProgressPct : 0,
       longTermGoal: raw.longTermGoal ?? (ageYears >= 16 ? 'ESTABLISH_FOUNDING_HOME' : 'RAISE_FAMILY'),
     }, currentDay, 0),
+    personalAmbition: raw.personalAmbition ?? deriveInitialAmbition(personality, raw.economicRole ?? 'forager', currentDay),
+    reputation: typeof raw.reputation === 'number' && Number.isFinite(raw.reputation)
+      ? raw.reputation
+      : Number((10 + personality.sociability * 10 + personality.diligence * 8).toFixed(1)),
+    achievements: Array.isArray(raw.achievements) ? raw.achievements : [],
+    personalHistory: Array.isArray(raw.personalHistory) ? raw.personalHistory : [],
   };
+}
+
+const AMBITION_SPECS: Record<PersonalAmbitionKind, { title: string; motivation: string }> = {
+  master_builder: { title: 'Become a Master Builder', motivation: 'Raise durable homes, bridges, and landmarks for future generations.' },
+  famous_inventor: { title: 'Become a Famous Inventor', motivation: 'Experiment with materials and uncover breakthroughs that transform daily life.' },
+  explorer: { title: 'Explore Unfamiliar Territory', motivation: 'Chart distant valleys, discover resources, and make contact beyond the horizon.' },
+  merchant_founder: { title: 'Establish a Thriving Enterprise', motivation: 'Organize workshops, markets, and reliable supply chains for the settlement.' },
+  respected_leader: { title: 'Become a Respected Clan Leader', motivation: 'Guide the community through hardship with wisdom, trust, and fairness.' },
+  material_discoverer: { title: 'Discover New Materials', motivation: 'Survey stone, ore, clay, and timber to unlock stronger building techniques.' },
+  master_farmer: { title: 'Advance Sustainable Agriculture', motivation: 'Cultivate abundant crops, orchards, and fertile soil to banish hunger.' },
+  great_teacher: { title: 'Teach Future Generations', motivation: 'Preserve hard-won knowledge and mentor youths across the settlement.' },
+  large_family: { title: 'Build a Flourishing Family', motivation: 'Nurture a warm, secure household and watch children thrive into adulthood.' },
+  wealthy_merchant: { title: 'Build Lasting Prosperity', motivation: 'Connect clans through fair trade and accumulate generational household wealth.' },
+};
+
+export function deriveInitialAmbition(
+  personality: AgentPersonality,
+  role: EconomicRole,
+  day = 1
+): PersonalAmbition {
+  const scores: Array<{ kind: PersonalAmbitionKind; score: number }> = [
+    { kind: 'master_builder', score: personality.diligence * 0.7 + (role === 'builder' ? 0.55 : 0.1) },
+    { kind: 'famous_inventor', score: personality.curiosity * 0.8 + (personality.inventiveness ?? 0.5) * 0.4 },
+    { kind: 'explorer', score: personality.boldness * 0.75 + personality.curiosity * 0.35 + (role === 'forager' ? 0.15 : 0) },
+    { kind: 'respected_leader', score: personality.sociability * 0.55 + (personality.ambition ?? 0.5) * 0.55 },
+    { kind: 'master_farmer', score: (personality.patience ?? 0.5) * 0.5 + (role === 'forager' || role === 'forester' ? 0.45 : 0.1) },
+    { kind: 'material_discoverer', score: personality.curiosity * 0.5 + (role === 'miner' ? 0.6 : 0.1) },
+    { kind: 'great_teacher', score: (personality.generosity ?? 0.5) * 0.55 + personality.sociability * 0.45 },
+    { kind: 'large_family', score: personality.sociability * 0.5 + personality.caution * 0.4 },
+    { kind: 'wealthy_merchant', score: (personality.ambition ?? 0.5) * 0.6 + (role === 'merchant' ? 0.65 : 0.05) },
+    { kind: 'merchant_founder', score: personality.diligence * 0.45 + (personality.ambition ?? 0.5) * 0.45 + (role === 'merchant' ? 0.4 : 0) },
+  ];
+  scores.sort((a, b) => b.score - a.score);
+  const chosen = scores[0].kind;
+  const spec = AMBITION_SPECS[chosen];
+  return {
+    kind: chosen,
+    title: spec.title,
+    motivation: spec.motivation,
+    progress: 0,
+    milestonesCompleted: 0,
+    evolvedCount: 0,
+    adoptedDay: day,
+  };
+}
+
+export function recordPersonalLifeEvent(agent: Inhabitant, day: number, summary: string): void {
+  if (!agent.personalHistory) agent.personalHistory = [];
+  const last = agent.personalHistory[agent.personalHistory.length - 1];
+  if (last && last.day === day && last.summary === summary) return;
+  agent.personalHistory.push({ day, summary });
+  if (agent.personalHistory.length > 24) {
+    agent.personalHistory.splice(0, agent.personalHistory.length - 24);
+  }
+}
+
+export function advancePersonalAmbition(
+  agent: Inhabitant,
+  deltaProgress: number,
+  day: number,
+  milestoneNote?: string
+): void {
+  if (!agent.personalAmbition) {
+    agent.personalAmbition = deriveInitialAmbition(agent.personality, agent.economicRole, day);
+  }
+  const amb = agent.personalAmbition;
+  amb.progress = Number(Math.min(100, Math.max(0, amb.progress + deltaProgress)).toFixed(1));
+  agent.reputation = Number(Math.min(1000, (agent.reputation ?? 15) + deltaProgress * 0.45).toFixed(1));
+
+  if (amb.progress >= 100) {
+    amb.milestonesCompleted += 1;
+    amb.progress = 15;
+    amb.evolvedCount += 1;
+    if (!agent.achievements) agent.achievements = [];
+    const catMap: Record<PersonalAmbitionKind, PersonalAchievement['category']> = {
+      master_builder: 'building',
+      famous_inventor: 'invention',
+      explorer: 'exploration',
+      merchant_founder: 'trade',
+      respected_leader: 'leadership',
+      material_discoverer: 'invention',
+      master_farmer: 'farming',
+      great_teacher: 'teaching',
+      large_family: 'family',
+      wealthy_merchant: 'trade',
+    };
+    const title = `Achieved: ${amb.title} (Rank ${amb.milestonesCompleted})`;
+    if (!agent.achievements.some((a) => a.title === title)) {
+      agent.achievements.push({ day, title, category: catMap[amb.kind] });
+    }
+    agent.reputation = Number(Math.min(1000, (agent.reputation ?? 15) + 35).toFixed(1));
+    recordPersonalLifeEvent(agent, day, milestoneNote ?? `Fulfilled life ambition: ${amb.title}.`);
+  }
 }
 
 export function derivePlanStepsForGoal(goal: AgentGoalType): {
@@ -1912,6 +2057,7 @@ const ACTION_LABELS: Record<AgentActionType, string> = {
   STUDY_EXPERIMENT: 'Testing Hypothesis',
   TEACH_PEER: 'Teaching Technique',
   PICKUP: 'Picking Up Item',
+  BUILD_ROAD: 'Building Road or Bridge',
 };
 
 export function deriveActivityStatus(agent: Inhabitant): ActivityStatusCategory {

@@ -14,6 +14,7 @@ import {
   Inhabitant,
   AgentGoalType,
   KnownLocation,
+  advancePersonalAmbition,
   consumeFoodFromInventory,
   logAgentDecision,
   markLastDecisionOutcome,
@@ -1074,6 +1075,71 @@ export function selectGoalAndPlan(agent: Inhabitant, ctx: AIContext): void {
     }
   }
 
+  // Apply persistent Personal Ambition bias (Phase 3 creative problem-solving & individuality)
+  const ambKind = agent.personalAmbition?.kind;
+  if (ambKind) {
+    const boost = (goal: AgentGoalType, delta: number) => {
+      if (scores[goal] > 0) scores[goal] += delta;
+    };
+    if (ambKind === 'master_builder') {
+      boost('BUILD_SHELTER', 14);
+      boost('BUILD_HOME', 14);
+      boost('BUILD_ROAD', 12);
+      boost('GATHER_WOOD', 6);
+      boost('GATHER_STONE', 6);
+    } else if (ambKind === 'famous_inventor') {
+      boost('EXPERIMENT', 18);
+      boost('CRAFT_TOOL', 12);
+    } else if (ambKind === 'explorer') {
+      boost('EXPLORE_TERRAIN', 16);
+      boost('BUILD_ROAD', 8);
+    } else if (ambKind === 'merchant_founder' || ambKind === 'wealthy_merchant') {
+      boost('TRADE_GOODS', 16);
+      boost('BUILD_MARKET', 12);
+      boost('CRAFT_TOOL', 8);
+    } else if (ambKind === 'respected_leader') {
+      boost('SHARE_KNOWLEDGE', 12);
+      boost('TEACH', 10);
+      boost('BUILD_SHELTER', 8);
+    } else if (ambKind === 'material_discoverer') {
+      boost('GATHER_STONE', 14);
+      boost('EXPERIMENT', 12);
+      boost('EXPLORE_TERRAIN', 8);
+    } else if (ambKind === 'master_farmer') {
+      boost('TEND_FARM', 18);
+      boost('TEND_ANIMALS', 10);
+    } else if (ambKind === 'great_teacher') {
+      boost('TEACH', 18);
+      boost('SHARE_KNOWLEDGE', 12);
+      boost('EXPERIMENT', 8);
+    } else if (ambKind === 'large_family') {
+      boost('CARE_FOR_CHILD', 14);
+      boost('BUILD_HOME', 12);
+      boost('COOK_FOOD', 8);
+    }
+  }
+
+  // Apply evolving Clan Personality tendencies (Phase 2: soft tendencies, never rigid locks)
+  const clan = agent.clanId ? ctx.society?.getClan(agent.clanId) : undefined;
+  const cp = clan?.personality;
+  if (cp) {
+    const addTendency = (goal: AgentGoalType, weight: number) => {
+      if (scores[goal] > 0 && weight > 0.35) {
+        scores[goal] += (weight - 0.35) * 16;
+      }
+    };
+    addTendency('EXPLORE_TERRAIN', cp.exploration);
+    addTendency('BUILD_SHELTER', cp.construction);
+    addTendency('BUILD_HOME', cp.construction);
+    addTendency('BUILD_ROAD', cp.construction);
+    addTendency('EXPERIMENT', cp.science);
+    addTendency('TEND_FARM', cp.agriculture);
+    addTendency('TRADE_GOODS', cp.trade);
+    addTendency('CRAFT_TOOL', cp.defense * 0.7 + cp.construction * 0.3);
+    addTendency('TEACH', cp.culture);
+    addTendency('SHARE_KNOWLEDGE', cp.diplomacy);
+  }
+
   // Optional future reasoning advisor bias
   if (ctx.advisor?.suggestGoalBias) {
     const bias = ctx.advisor.suggestGoalBias(agent, ctx);
@@ -2124,7 +2190,13 @@ function executeMoveStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx: AI
     agent.path = [];
     agent.plan.shift();
     agent.skills.navigation = Number(Math.min(5, agent.skills.navigation + 0.005).toFixed(3));
-    if (agent.plan.length === 0) markLastDecisionOutcome(agent, 'success');
+    if (agent.plan.length === 0) {
+      markLastDecisionOutcome(agent, 'success');
+      if (agent.currentGoal === 'EXPLORE_TERRAIN') {
+        const match = agent.personalAmbition?.kind === 'explorer' || agent.personalAmbition?.kind === 'material_discoverer';
+        advancePersonalAmbition(agent, match ? 7 : 3, ctx.dayCount ?? 1);
+      }
+    }
     return;
   }
 
@@ -3218,7 +3290,11 @@ function executeFarmWorkStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx
       tick: ctx.tick,
       history: ctx.history,
     });
-    if (planted) ctx.crafting?.applyToolWear(agent, 1);
+    if (planted) {
+      ctx.crafting?.applyToolWear(agent, 1);
+      const match = agent.personalAmbition?.kind === 'master_farmer' || agent.personalAmbition?.kind === 'large_family';
+      advancePersonalAmbition(agent, match ? 10 : 4, ctx.dayCount ?? 1, 'Cultivated clan farmland');
+    }
     markLastDecisionOutcome(agent, planted ? 'success' : 'failed');
   }
   agent.plan.shift();
@@ -3358,6 +3434,8 @@ function executeCraftStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx: A
     agent.equippedToolId = crafted.id;
     crafted.ownerAgentId = agent.id;
     agent.skills.building = Number(Math.min(5, agent.skills.building + 0.05).toFixed(3));
+    const match = agent.personalAmbition?.kind === 'master_builder' || agent.personalAmbition?.kind === 'merchant_founder';
+    advancePersonalAmbition(agent, match ? 12 : 5, ctx.dayCount ?? 1, `Crafted ${crafted.name}`);
     markLastDecisionOutcome(agent, 'success');
   } else {
     markLastDecisionOutcome(agent, 'failed');
@@ -3425,6 +3503,10 @@ function executeExperimentStep(agent: Inhabitant, step: Inhabitant['plan'][0], c
       history: ctx.history,
     });
     if (res) {
+      if (res.record.outcome !== 'failed') {
+        const match = agent.personalAmbition?.kind === 'famous_inventor' || agent.personalAmbition?.kind === 'material_discoverer';
+        advancePersonalAmbition(agent, res.record.outcome === 'discovered' ? (match ? 28 : 14) : (match ? 10 : 5), ctx.dayCount ?? 1, `Experimented on ${bp.name}`);
+      }
       markLastDecisionOutcome(agent, res.record.outcome === 'failed' ? 'failed' : 'success');
       agent.plan.shift();
       return;
@@ -3441,6 +3523,10 @@ function executeExperimentStep(agent: Inhabitant, step: Inhabitant['plan'][0], c
       tick: ctx.tick,
       history: ctx.history,
     });
+    if (res.outcome !== 'failed') {
+      const match = agent.personalAmbition?.kind === 'famous_inventor' || agent.personalAmbition?.kind === 'material_discoverer' || agent.personalAmbition?.kind === 'great_teacher';
+      advancePersonalAmbition(agent, res.outcome === 'discovered' ? (match ? 24 : 12) : (match ? 9 : 4), ctx.dayCount ?? 1, `Studied ${topic.name}`);
+    }
     markLastDecisionOutcome(agent, res.outcome === 'failed' ? 'failed' : 'success');
   }
   agent.plan.shift();
@@ -3472,6 +3558,10 @@ function executeTeachStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx: A
       day: ctx.dayCount ?? 1,
       tick: ctx.tick,
     });
+    if (res.taught) {
+      const match = agent.personalAmbition?.kind === 'great_teacher' || agent.personalAmbition?.kind === 'respected_leader';
+      advancePersonalAmbition(agent, match ? 16 : 7, ctx.dayCount ?? 1, `Taught ${peer.name}`);
+    }
     markLastDecisionOutcome(agent, res.taught ? 'success' : 'failed');
   }
   agent.plan.shift();

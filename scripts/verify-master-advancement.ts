@@ -744,7 +744,7 @@ async function runSuite(): Promise<void> {
 
   const roundTripOk =
     saveV11.schemaVersion === SAVE_SCHEMA_VERSION &&
-    SAVE_SCHEMA_VERSION === 11 &&
+    SAVE_SCHEMA_VERSION === 12 &&
     restored.storageLogistics.containers.length === engine.storageLogistics.containers.length &&
     restored.capabilities.emergentCapabilities.length === engine.capabilities.emergentCapabilities.length &&
     restored.capabilities.medicalFacilities.length === engine.capabilities.medicalFacilities.length &&
@@ -760,7 +760,7 @@ async function runSuite(): Promise<void> {
   const migratedV10 = migrateSaveData(fakeLegacyV10);
   const migOk =
     Boolean(migratedV10) &&
-    migratedV10!.schemaVersion === 11 &&
+    migratedV10!.schemaVersion === 12 &&
     migratedV10!.inhabitants.length === saveV11.inhabitants.length &&
     migratedV10!.settings.reduceFlashing === true &&
     migratedV10!.settings.lightingMode === 'gentle_cycle';

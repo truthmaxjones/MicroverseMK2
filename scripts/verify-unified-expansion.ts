@@ -158,7 +158,7 @@ function runVerificationSuite(): void {
     eV9.importSaveData(v9Save);
     const v9RoundtripOk =
       v9Save.schemaVersion === SAVE_SCHEMA_VERSION &&
-      SAVE_SCHEMA_VERSION === 11 &&
+      SAVE_SCHEMA_VERSION === 12 &&
       eV9.inhabitants.length === 24 &&
       eV9.modularConstruction.components.length === base.modularConstruction.components.length;
 
@@ -691,7 +691,7 @@ function runVerificationSuite(): void {
       week1Wishes[week1Wishes.length - 1].extraordinary = true;
     }
     const metadataEnriched =
-      week1Wishes.length === 18 &&
+      week1Wishes.length === 6 &&
       week1Wishes.every(
         (w) =>
           Boolean(w.clanContribution) &&
@@ -725,9 +725,9 @@ function runVerificationSuite(): void {
     // Execute snapshot-safe Accept All on ONLY the Week 1 snapshot
     const bulkRes = engine.respondToAllPendingWishes('accepted', false, 'all', snapshotIds);
 
-    // Verify ALL 18 Week 2 wishes remained strictly 'pending'
+    // Verify ALL 6 Cycle 2 wishes remained strictly 'pending'
     const week2AllUntouched =
-      week2Wishes.length === 18 && week2Wishes.every((w) => w.status === 'pending');
+      week2Wishes.length === 6 && week2Wishes.every((w) => w.status === 'pending');
 
     // Verify Week 1 standard wishes were accepted and extraordinary wishes were skipped (not forced)
     const week1Standard = week1Wishes.filter((w) => !w.extraordinary);

@@ -140,9 +140,9 @@ async function run(): Promise<void> {
     'Every actionable wish carries individual originator attribution'
   );
   assert(
-    councilPrayers.length > 0,
-    'Reflective prayers are generated separately from actionable wishes',
-    `prayers=${councilPrayers.length}`
+    councilBatch.length === 6 && councilBatch.every((w) => Boolean(w.leaderId) && Boolean(w.leaderName)),
+    'Phase 2 Six-Clan Leader model issues 6 recognized leader wishes (replacing individual prayers)',
+    `leaderWishes=${councilBatch.length}, legacyPrayers=${councilPrayers.length}`
   );
 
   const pendingSnapshot = councilBatch.filter((w) => w.status === 'pending').map((w) => w.id);
@@ -758,7 +758,7 @@ async function run(): Promise<void> {
 
   // 12. Save Schema v10 Round-Trip & Lossless Legacy v2/v3 Migration
   section('12. Save Schema v11 Round-Trip & Legacy Migration');
-  assert(SAVE_SCHEMA_VERSION === 11, 'SAVE_SCHEMA_VERSION === 11');
+  assert(SAVE_SCHEMA_VERSION === 12, 'SAVE_SCHEMA_VERSION === 12');
   const exported = engine.exportSaveData('test_v10', 'V10 Roundtrip');
   const rehydrated = new SimulationEngine('TEMP-LOAD', undefined, { skipInitialWorld: true });
   rehydrated.importSaveData(exported);
@@ -793,7 +793,7 @@ async function run(): Promise<void> {
   const migratedV2 = migrateSaveData(legacyV2);
   assert(
     migratedV2 !== null &&
-      migratedV2.schemaVersion === 11 &&
+      migratedV2.schemaVersion === 12 &&
       migratedV2.worldFormat === 'legacy_single_valley' &&
       migratedV2.inhabitants.length === 6 &&
       typeof migratedV2.canonicalSimMinutes === 'number',
@@ -816,7 +816,7 @@ async function run(): Promise<void> {
   const migratedV3 = migrateSaveData(legacyV3);
   assert(
     migratedV3 !== null &&
-      migratedV3.schemaVersion === 11 &&
+      migratedV3.schemaVersion === 12 &&
       migratedV3.worldFormat === 'six_clans_12' &&
       migratedV3.inhabitants.length === 12,
     'Legacy v3 12-founder save migrates losslessly to v11 preserving exact founder count'

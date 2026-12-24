@@ -160,11 +160,11 @@ console.log('=== MICROVERSE MK2 MASTER CIVILIZATION VERIFICATION SUITE ===\n');
   e.stepTicks(6000);
 
   const w1Council = e.wishes.councils[0];
-  const w1CountOk = e.wishes.councils.length === 1 && w1Council?.wishes.length === 18;
+  const w1CountOk = e.wishes.councils.length === 1 && w1Council?.wishes.length === 6;
   const uniqueIds = new Set(w1Council?.wishes.map((w) => w.id) ?? []);
-  const idsUnique = uniqueIds.size === 18;
+  const idsUnique = uniqueIds.size === 6;
 
-  // Verify every one of the 6 clans has exactly 3 wishes with full grounded metadata
+  // Verify every one of the 6 clans has exactly 1 leader wish with full grounded metadata
   const countByClan = new Map<string, number>();
   let metadataComplete = true;
   for (const w of w1Council?.wishes ?? []) {
@@ -182,14 +182,13 @@ console.log('=== MICROVERSE MK2 MASTER CIVILIZATION VERIFICATION SUITE ===\n');
       metadataComplete = false;
     }
   }
-  const sixByThree =
-    countByClan.size === 6 && Array.from(countByClan.values()).every((n) => n === 3);
+  const sixByOne =
+    countByClan.size === 6 && Array.from(countByClan.values()).every((n) => n === 1);
 
-  // Test distinct Accept, Decline, and Ignore responses on 3 wishes from Clan 1
-  const c1Wishes = w1Council.wishes.filter((w) => w.clanId === e.society.clans[0].id);
-  const wAccept = c1Wishes[0];
-  const wDecline = c1Wishes[1];
-  const wIgnore = c1Wishes[2];
+  // Test distinct Accept, Decline, and Ignore responses on 3 clan leader wishes
+  const wAccept = w1Council.wishes[0];
+  const wDecline = w1Council.wishes[1];
+  const wIgnore = w1Council.wishes[2];
 
   const rAcc = e.respondToWish(wAccept.id, 'accepted');
   const rDec = e.respondToWish(wDecline.id, 'declined');
@@ -198,20 +197,20 @@ console.log('=== MICROVERSE MK2 MASTER CIVILIZATION VERIFICATION SUITE ===\n');
     rAcc.ok &&
     rDec.ok &&
     rIgn.ok &&
-    ['accepted', 'executing', 'completed', 'partially_completed'].includes(wAccept.status) &&
+    ['accepted', 'executing', 'completed', 'fulfilled', 'partially_fulfilled', 'partially_completed'].includes(wAccept.status) &&
     wDecline.status === 'declined' &&
     wIgnore.status === 'ignored' &&
-    e.wishes.getPendingCount() === 15;
+    e.wishes.getPendingCount() === 3;
 
-  // Save & Load after Week 1, advance partial Week 2 -> ZERO duplicate councils
+  // Save & Load after Cycle 1, advance partial Cycle 2 -> ZERO duplicate councils
   const snapW1 = e.exportSaveData('wish_w1', 'After Week 1');
   const eLoaded = new SimulationEngine('TEMP');
   eLoaded.importSaveData(snapW1);
-  eLoaded.stepTicks(1000); // partial Week 2
+  eLoaded.stepTicks(1000); // partial Cycle 2
   const noDupAfterReload =
-    eLoaded.wishes.councils.length === 1 && eLoaded.wishes.getPendingCount() === 15;
+    eLoaded.wishes.councils.length === 1 && eLoaded.wishes.getPendingCount() === 3;
 
-  // Finish Cycle 2 -> appends Cycle 2 council (18 new clan wishes + individual prayers), preserves Cycle 1 archive (never auto-decides!)
+  // Finish Cycle 2 -> appends Cycle 2 council (6 new clan leader wishes), preserves Cycle 1 archive (never auto-decides!)
   eLoaded.stepTicks(5000);
   const w1UnresolvedOrCancelled = eLoaded.wishes.councils[0].wishes.filter(
     (w) => w.status === 'pending' || w.status === 'cancelled'
@@ -221,15 +220,15 @@ console.log('=== MICROVERSE MK2 MASTER CIVILIZATION VERIFICATION SUITE ===\n');
     eLoaded.wishes.councils.length === 2 &&
     eLoaded.wishes.councils[0].week === 1 &&
     eLoaded.wishes.councils[1].week === 2 &&
-    eLoaded.wishes.councils[1].wishes.length === 18 &&
-    w1UnresolvedOrCancelled === 15 &&
-    w2Pending === 18;
+    eLoaded.wishes.councils[1].wishes.length === 6 &&
+    w1UnresolvedOrCancelled === 3 &&
+    w2Pending === 6;
 
   record(
     2,
-    'Six-Clan Weekly Wish Council (18/wk, Responses, Archive, Reload Safety)',
-    w1CountOk && idsUnique && sixByThree && metadataComplete && distinctResponsesOk && noDupAfterReload && week2ArchiveOk,
-    `W1=${w1Council?.wishes.length ?? 0} wishes (6x3=${sixByThree}), responses=${distinctResponsesOk}, reloadNoDup=${noDupAfterReload}, W2Archive=${week2ArchiveOk} (pending=${eLoaded.wishes.getPendingCount()})`
+    'Six-Clan Wish Council (6 Leader Wishes/cycle, Responses, Archive, Reload Safety)',
+    w1CountOk && idsUnique && sixByOne && metadataComplete && distinctResponsesOk && noDupAfterReload && week2ArchiveOk,
+    `W1=${w1Council?.wishes.length ?? 0} wishes (6x1=${sixByOne}), responses=${distinctResponsesOk}, reloadNoDup=${noDupAfterReload}, W2Archive=${week2ArchiveOk} (pending=${eLoaded.wishes.getPendingCount()})`
   );
 }
 
@@ -832,9 +831,9 @@ console.log('=== MICROVERSE MK2 MASTER CIVILIZATION VERIFICATION SUITE ===\n');
         ? loader.wishes.councils.length === (legacy.wishes?.councils?.length ?? 0)
         : loader.wishes.councils.length === 0 && loader.wishes.lastGeneratedWeek === loader.completedWeeks;
     const popPreserved = loader.inhabitants.length === legacy.inhabitants.length;
-    const upgradedToV11 = reExport.schemaVersion === SAVE_SCHEMA_VERSION && SAVE_SCHEMA_VERSION === 11;
+    const upgradedToV12 = reExport.schemaVersion === SAVE_SCHEMA_VERSION && SAVE_SCHEMA_VERSION === 12;
     const goalsHydrated = loader.inhabitants.every((a) => Boolean(a.longTermGoal) && Boolean(a.activePlan));
-    const ok = speedClamped && noDuplicateSpam && popPreserved && upgradedToV11 && goalsHydrated;
+    const ok = speedClamped && noDuplicateSpam && popPreserved && upgradedToV12 && goalsHydrated;
     if (!ok) allMigratedCleanly = false;
     details.push(`v${v}->v${reExport.schemaVersion}(spd=${loader.simSpeed},pop=${loader.inhabitants.length})`);
   }

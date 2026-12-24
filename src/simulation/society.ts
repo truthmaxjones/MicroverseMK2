@@ -153,6 +153,49 @@ export interface ClanLineageResilienceReport {
   riskReasons: string[];
 }
 
+export type ClanPersonalityTendency =
+  | 'exploration'
+  | 'construction'
+  | 'science'
+  | 'agriculture'
+  | 'trade'
+  | 'defense'
+  | 'culture'
+  | 'diplomacy';
+
+export interface ClanPersonalityProfile {
+  exploration: number;  // 0..1
+  construction: number; // 0..1
+  science: number;      // 0..1
+  agriculture: number;  // 0..1
+  trade: number;        // 0..1
+  defense: number;      // 0..1
+  culture: number;      // 0..1
+  diplomacy: number;    // 0..1
+  dominantTendency: ClanPersonalityTendency;
+  lastUpdatedDay: number;
+}
+
+export type LeadershipTransitionReason =
+  | 'founding'
+  | 'death'
+  | 'retirement'
+  | 'succession'
+  | 'emergence'
+  | 'social_recognition'
+  | 'disagreement'
+  | 'auto_repair';
+
+export interface LeadershipTransitionRecord {
+  day: number;
+  previousLeaderId: string | null;
+  previousLeaderName: string | null;
+  newLeaderId: string;
+  newLeaderName: string;
+  reason: LeadershipTransitionReason;
+  standingScore: number;
+}
+
 export interface Clan {
   id: string;
   name: string;
@@ -171,6 +214,11 @@ export interface Clan {
   earthSuitabilityScore?: number;
   foundingLineageIds: string[];
   leaderId: string | null;
+  leaderName?: string | null;
+  leadershipScore?: number;
+  leadershipSinceDay?: number;
+  leadershipHistory?: LeadershipTransitionRecord[];
+  personality?: ClanPersonalityProfile;
   householdIds: string[];
   memberIds: string[];
   ambition: ClanAmbition;
@@ -181,6 +229,106 @@ export interface Clan {
   discoveredClanIds: string[];
   relations: Record<string, ClanRelation>;
   carePackagesReceived: number;
+}
+
+export function computeLeadershipStanding(
+  agent: Inhabitant,
+  clanMembers: Inhabitant[],
+  isIncumbent = false
+): number {
+  if (!agent.alive) return 0;
+  const ageFactor =
+    agent.ageYears < 14
+      ? 0.1
+      : agent.ageYears < 18
+      ? 0.55
+      : agent.ageYears <= 65
+      ? 1.0 + Math.min(0.28, (agent.ageYears - 18) * 0.008)
+      : Math.max(0.55, 1.25 - (agent.ageYears - 65) * 0.03);
+  const reputation = Math.min(100, (agent.reputation ?? 18) * 0.35);
+  const intelligence =
+    ((agent.mentalDevelopment?.reasoning ?? 0.9) +
+      (agent.mentalDevelopment?.learningRate ?? 0.9) +
+      (agent.mentalDevelopment?.concentration ?? 0.9)) *
+    14;
+  const leadershipAbility =
+    (agent.personality.sociability * 18 +
+      (agent.personality.ambition ?? 0.55) * 16 +
+      (agent.personality.generosity ?? 0.55) * 10 +
+      agent.personality.diligence * 12);
+  const skillsAvg =
+    (agent.skills.building +
+      agent.skills.foraging +
+      agent.skills.woodcutting +
+      agent.skills.mining +
+      agent.skills.navigation +
+      agent.skills.trading) /
+    6;
+  const experience = skillsAvg * 9 + Math.min(20, (agent.memory?.discoveriesCount ?? 0) * 1.8);
+  // O(1) trust & relationship score: average affinity across up to 32 sampled/known peers (prevents O(N^2) at 25k-100k pop)
+  let relSum = 0;
+  let relCount = 0;
+  if (clanMembers.length <= 32) {
+    for (let i = 0; i < clanMembers.length; i++) {
+      const peer = clanMembers[i];
+      if (peer.id === agent.id || !peer.alive) continue;
+      relSum += peer.relationships?.[agent.id]?.affinity ?? 0.5;
+      relCount++;
+    }
+  } else {
+    const relValues = Object.values(agent.relationships ?? {});
+    const lim = Math.min(24, relValues.length);
+    for (let i = 0; i < lim; i++) {
+      relSum += relValues[i]?.affinity ?? 0.5;
+      relCount++;
+    }
+    if (relCount === 0) {
+      relSum = 0.5;
+      relCount = 1;
+    }
+  }
+  const trustAndRelationships = relCount > 0 ? relSum / relCount : 0.5;
+  const socialStanding = trustAndRelationships * 24 + Math.min(16, agent.childrenIds.length * 3.5);
+  const healthFactor = agent.health < 35 ? 0.65 : 1.0;
+  const ambitionBonus = agent.personalAmbition?.kind === 'respected_leader' ? 10 : 0;
+  const incumbentStability = isIncumbent ? 6 : 0;
+  const raw = (reputation + intelligence + leadershipAbility + experience + socialStanding + ambitionBonus + incumbentStability) * ageFactor * healthFactor;
+  return Number(Math.max(1, raw).toFixed(1));
+}
+
+export function deriveInitialClanPersonality(members: Inhabitant[], biome?: string, day = 1): ClanPersonalityProfile {
+  const n = Math.max(1, members.length);
+  const avg = (fn: (m: Inhabitant) => number) => members.reduce((s, m) => s + fn(m), 0) / n;
+  const b = (biome ?? '').toLowerCase();
+  const profile: ClanPersonalityProfile = {
+    exploration: Number(Math.min(1, Math.max(0.15, avg((m) => m.personality.boldness * 0.6 + m.personality.curiosity * 0.4) + (b.includes('coast') || b.includes('plain') ? 0.08 : 0))).toFixed(2)),
+    construction: Number(Math.min(1, Math.max(0.15, avg((m) => m.personality.diligence * 0.7 + m.personality.caution * 0.3) + (b.includes('highland') || b.includes('mountain') ? 0.1 : 0))).toFixed(2)),
+    science: Number(Math.min(1, Math.max(0.15, avg((m) => m.personality.curiosity * 0.7 + (m.personality.inventiveness ?? 0.55) * 0.3))).toFixed(2)),
+    agriculture: Number(Math.min(1, Math.max(0.15, avg((m) => (m.personality.patience ?? 0.55) * 0.6 + m.personality.diligence * 0.4) + (b.includes('valley') || b.includes('meadow') || b.includes('river') ? 0.1 : 0))).toFixed(2)),
+    trade: Number(Math.min(1, Math.max(0.15, avg((m) => m.personality.sociability * 0.55 + (m.personality.ambition ?? 0.5) * 0.45))).toFixed(2)),
+    defense: Number(Math.min(1, Math.max(0.15, avg((m) => m.personality.caution * 0.65 + m.personality.boldness * 0.35))).toFixed(2)),
+    culture: Number(Math.min(1, Math.max(0.15, avg((m) => (m.personality.artisticInterest ?? 0.5) * 0.6 + m.personality.sociability * 0.4))).toFixed(2)),
+    diplomacy: Number(Math.min(1, Math.max(0.15, avg((m) => m.personality.sociability * 0.6 + (m.personality.generosity ?? 0.55) * 0.4))).toFixed(2)),
+    dominantTendency: 'construction',
+    lastUpdatedDay: day,
+  };
+  profile.dominantTendency = getDominantTendency(profile);
+  return profile;
+}
+
+function getDominantTendency(p: Omit<ClanPersonalityProfile, 'dominantTendency' | 'lastUpdatedDay'>): ClanPersonalityTendency {
+  const keys: ClanPersonalityTendency[] = [
+    'exploration', 'construction', 'science', 'agriculture', 'trade', 'defense', 'culture', 'diplomacy',
+  ];
+  let best: ClanPersonalityTendency = 'construction';
+  let bestVal = -1;
+  for (const k of keys) {
+    if (p[k] > bestVal) {
+      bestVal = p[k];
+      best = k;
+    }
+  }
+  return best;
 }
 
 export interface SurvivalPriorityWeights {
@@ -519,6 +667,14 @@ export class SocietySystem {
 
       const founderNames = members.map((m) => m.name).join(', ');
       const clanId = `clan_${this.nextClanSeq++}`;
+      // Natural founding leadership selection based on standing rather than arbitrary index
+      const rankedFounders = [...members]
+        .map((m) => ({ m, score: computeLeadershipStanding(m, members, false) }))
+        .sort((a, b) => b.score - a.score);
+      const naturalLeader = rankedFounders[0]?.m ?? leader;
+      const leaderStanding = rankedFounders[0]?.score ?? 50;
+      const personality = deriveInitialClanPersonality(members, region.biome, day);
+
       const clan: Clan = {
         id: clanId,
         name: group.clanName,
@@ -530,7 +686,22 @@ export class SocietySystem {
         regionName: region.name,
         biome: region.biome,
         foundingLineageIds: members.map((m) => m.id),
-        leaderId: leader.id,
+        leaderId: naturalLeader.id,
+        leaderName: naturalLeader.name,
+        leadershipScore: leaderStanding,
+        leadershipSinceDay: day,
+        leadershipHistory: [
+          {
+            day,
+            previousLeaderId: null,
+            previousLeaderName: null,
+            newLeaderId: naturalLeader.id,
+            newLeaderName: naturalLeader.name,
+            reason: 'founding',
+            standingScore: leaderStanding,
+          },
+        ],
+        personality,
         householdIds: [],
         memberIds: members.map((m) => m.id),
         ambition,
@@ -2014,31 +2185,169 @@ export class SocietySystem {
       clan.territoryCenter = { x: Number(avgX.toFixed(1)), z: Number(avgZ.toFixed(1)) };
       clan.territoryRadius = Number(maxDist.toFixed(1));
 
-      // Leadership succession if leader died
-      const curLeader = clan.leaderId ? agentById.get(clan.leaderId) : undefined;
-      if (!curLeader || !curLeader.alive) {
-        let successor: Inhabitant | null = null;
-        for (let i = 0; i < livingMembers.length; i++) {
-          const m = livingMembers[i];
-          if (m.ageYears >= 16 && (!successor || m.ageYears > successor.ageYears)) {
-            successor = m;
-          }
-        }
-        if (!successor) successor = livingMembers[0];
-        if (successor) {
-          clan.leaderId = successor.id;
-          history.record({
-            tick,
-            day,
-            category: 'clan',
-            title: `${successor.name} Leads ${clan.name}`,
-            description: `${successor.name} assumed leadership of ${clan.name}.`,
-            involvedAgentIds: [successor.id],
-            clanId: clan.id,
-          });
-        }
+      // Natural clan leadership evaluation & transitions (death, retirement, emergence, repair)
+      this.evaluateClanLeadership(clan, livingMembers, agentById, day, tick, history);
+
+      // Evolve clan personality causally from living members, discoveries, diplomacy & leader
+      this.evolveClanPersonality(clan, livingMembers, day);
+    }
+  }
+
+  /**
+   * Ensures a clan has a valid living recognized leader, repairing stale/dead references immediately
+   * and handling natural transitions (death, retirement, emergence of a clearly stronger leader).
+   */
+  public ensureClanLeader(
+    clanId: string,
+    inhabitants: Inhabitant[],
+    day: number,
+    tick: number,
+    history?: HistoryLog
+  ): Inhabitant | null {
+    const clan = this.getClan(clanId);
+    if (!clan) return null;
+    const livingMembers = inhabitants.filter((a) => a.alive && a.clanId === clan.id);
+    if (livingMembers.length === 0) {
+      clan.leaderId = null;
+      clan.leaderName = null;
+      return null;
+    }
+    const agentById = new Map(inhabitants.map((a) => [a.id, a]));
+    return this.evaluateClanLeadership(clan, livingMembers, agentById, day, tick, history);
+  }
+
+  private evaluateClanLeadership(
+    clan: Clan,
+    livingMembers: Inhabitant[],
+    agentById: Map<string, Inhabitant>,
+    day: number,
+    tick: number,
+    history?: HistoryLog
+  ): Inhabitant | null {
+    if (livingMembers.length === 0) {
+      clan.leaderId = null;
+      clan.leaderName = null;
+      return null;
+    }
+    if (!Array.isArray(clan.leadershipHistory)) clan.leadershipHistory = [];
+
+    const curLeader = clan.leaderId ? agentById.get(clan.leaderId) : undefined;
+    const curValid = Boolean(curLeader && curLeader.alive && curLeader.clanId === clan.id);
+    const eligible = livingMembers.filter((m) => m.ageYears >= 16);
+    const pool = eligible.length > 0 ? eligible : livingMembers;
+
+    let best: { agent: Inhabitant; score: number } | null = null;
+    const step = pool.length > 512 ? Math.max(1, Math.floor(pool.length / 256)) : 1;
+    for (let i = 0; i < pool.length; i += step) {
+      const m = pool[i];
+      const score = computeLeadershipStanding(m, livingMembers, curValid && m.id === curLeader?.id);
+      if (!best || score > best.score) {
+        best = { agent: m, score };
       }
     }
+    if (curValid && curLeader) {
+      const curScore = computeLeadershipStanding(curLeader, livingMembers, true);
+      if (!best || curScore > best.score) {
+        best = { agent: curLeader, score: curScore };
+      }
+    }
+    if (!best) return null;
+
+    let transitionReason: LeadershipTransitionReason | null = null;
+    if (!curValid) {
+      transitionReason = curLeader && !curLeader.alive ? 'death' : clan.leaderId ? 'auto_repair' : 'succession';
+    } else if (curLeader) {
+      const incumbentScore = computeLeadershipStanding(curLeader, livingMembers, true);
+      clan.leadershipScore = incumbentScore;
+      clan.leaderName = curLeader.name;
+      const tenureDays = day - (clan.leadershipSinceDay ?? clan.foundedDay);
+
+      // Aging / voluntary retirement
+      if (curLeader.ageYears >= 68 && curLeader.health < 55 && best.agent.id !== curLeader.id) {
+        transitionReason = 'retirement';
+      } else if (
+        // Natural emergence of a clearly more capable leader after stable tenure (never random rotation!)
+        tenureDays >= 30 &&
+        best.agent.id !== curLeader.id &&
+        best.score >= incumbentScore * 1.25
+      ) {
+        transitionReason = 'emergence';
+      } else if (tenureDays >= 20 && curLeader.health < 25 && best.agent.id !== curLeader.id && best.score > incumbentScore * 1.1) {
+        transitionReason = 'social_recognition';
+      }
+    }
+
+    if (transitionReason) {
+      const prevId = curLeader?.id ?? clan.leaderId ?? null;
+      const prevName = curLeader?.name ?? clan.leaderName ?? null;
+      clan.leaderId = best.agent.id;
+      clan.leaderName = best.agent.name;
+      clan.leadershipScore = best.score;
+      clan.leadershipSinceDay = day;
+      clan.leadershipHistory.push({
+        day,
+        previousLeaderId: prevId,
+        previousLeaderName: prevName,
+        newLeaderId: best.agent.id,
+        newLeaderName: best.agent.name,
+        reason: transitionReason,
+        standingScore: best.score,
+      });
+      if (clan.leadershipHistory.length > 32) {
+        clan.leadershipHistory.splice(0, clan.leadershipHistory.length - 32);
+      }
+
+      const reasonLabels: Record<LeadershipTransitionReason, string> = {
+        founding: 'founding recognition',
+        death: `passing of ${prevName ?? 'the former leader'}`,
+        retirement: `honorable retirement of ${prevName ?? 'the elder leader'}`,
+        succession: 'clan succession',
+        emergence: `rising standing and capability (score ${best.score.toFixed(0)})`,
+        social_recognition: 'community consensus during hardship',
+        disagreement: 'clan council realignment',
+        auto_repair: 'restored recognized leadership',
+      };
+      history?.record({
+        tick,
+        day,
+        category: 'clan',
+        title: `${best.agent.name} Named Leader of ${clan.name}`,
+        description: `${best.agent.name} became the recognized leader of ${clan.name} following ${reasonLabels[transitionReason]}.`,
+        involvedAgentIds: prevId ? [prevId, best.agent.id] : [best.agent.id],
+        clanId: clan.id,
+        location: { x: Math.round(best.agent.x), y: Math.round(best.agent.y), z: Math.round(best.agent.z) },
+        landmark: transitionReason !== 'auto_repair',
+      });
+      return best.agent;
+    }
+
+    return curLeader ?? best.agent;
+  }
+
+  public evolveClanPersonality(clan: Clan, livingMembers: Inhabitant[], day: number): void {
+    if (!clan.personality) {
+      clan.personality = deriveInitialClanPersonality(livingMembers, clan.biome, day);
+      return;
+    }
+    if (day - clan.personality.lastUpdatedDay < 5) return;
+    const base = deriveInitialClanPersonality(livingMembers, clan.biome, day);
+    const totalDiscoveries = livingMembers.reduce((s, m) => s + (m.memory?.discoveriesCount ?? 0), 0);
+    const tradeCount = Object.values(clan.relations ?? {}).reduce((s, r) => s + (r.tradeCount ?? 0), 0);
+    const contacts = clan.discoveredClanIds?.length ?? 0;
+
+    const blend = (cur: number, target: number) =>
+      Number(Math.min(1, Math.max(0.1, cur * 0.84 + target * 0.16)).toFixed(2));
+
+    clan.personality.exploration = blend(clan.personality.exploration, Math.min(1, base.exploration + contacts * 0.04));
+    clan.personality.construction = blend(clan.personality.construction, Math.min(1, base.construction + clan.householdIds.length * 0.03));
+    clan.personality.science = blend(clan.personality.science, Math.min(1, base.science + Math.min(0.25, totalDiscoveries * 0.015)));
+    clan.personality.agriculture = blend(clan.personality.agriculture, base.agriculture);
+    clan.personality.trade = blend(clan.personality.trade, Math.min(1, base.trade + Math.min(0.25, tradeCount * 0.02)));
+    clan.personality.defense = blend(clan.personality.defense, base.defense);
+    clan.personality.culture = blend(clan.personality.culture, base.culture);
+    clan.personality.diplomacy = blend(clan.personality.diplomacy, Math.min(1, base.diplomacy + contacts * 0.05));
+    clan.personality.dominantTendency = getDominantTendency(clan.personality);
+    clan.personality.lastUpdatedDay = day;
   }
 
   /**

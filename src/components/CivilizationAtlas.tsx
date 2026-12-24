@@ -1665,6 +1665,56 @@ export const CivilizationAtlas: React.FC<Props> = ({
                 })}
               </div>
 
+              {/* Civilization Construction Projects & Functional Building Effects (Phase 4) */}
+              {data.projects && (
+                <div className="p-3.5 rounded bg-white/[0.025] border border-white/8 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="font-semibold text-white">Civilization Construction Projects &amp; Functional Buildings</h3>
+                    <span className="text-[11px] font-mono-num text-slate-400">
+                      {data.projects.activeCount} active · {data.projects.operationalCount} operational · {data.projects.totalCompleted} completed · {data.projects.totalAbandoned} abandoned
+                    </span>
+                  </div>
+                  {data.clanBuildingEffects && data.clanBuildingEffects.length > 0 && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                      {data.clanBuildingEffects.map((ef: any) => (
+                        <div key={ef.clanId} className="p-2 rounded bg-white/[0.02] border border-white/8 text-[11px] space-y-0.5">
+                          <div className="flex items-center justify-between">
+                            <span className="font-medium text-white">{ef.clanName}</span>
+                            <span className="text-[10px] uppercase font-mono-num text-sky-300">{String(ef.era).replace(/_/g, ' ')}</span>
+                          </div>
+                          <div className="text-slate-400 font-mono-num">
+                            Ops {ef.operationalCount} · Beds +{ef.housingBeds} · Storage +{ef.storageCapacityKg}kg · Craft +{ef.craftingSpeedBonusPct}% · Res +{ef.researchSpeedBonusPct}%
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {data.projects.projects.length > 0 ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                      {data.projects.projects.slice(-9).reverse().map((pr: any) => {
+                        const pct = Math.min(100, Math.round((pr.laborHoursCompleted / Math.max(1, pr.laborHoursRequired)) * 100));
+                        return (
+                          <div key={pr.id} className="p-2.5 rounded bg-white/[0.03] border border-white/8 text-[11px] space-y-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-medium text-white truncate">{pr.name}</span>
+                              <span className="text-[10px] uppercase font-mono-num text-emerald-300 shrink-0">{String(pr.status).replace(/_/g, ' ')}</span>
+                            </div>
+                            <div className="text-slate-400">
+                              Style: {String(pr.architectureStyle).replace(/_/g, ' ')} · Solves: {String(pr.problemSolved).replace(/_/g, ' ')}
+                            </div>
+                            <div className="h-1 w-full bg-white/10 rounded-sm overflow-hidden">
+                              <div className="h-full bg-emerald-400" style={{ width: `${pct}%` }} />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-slate-400">Clans will propose shared functional buildings as resources, ambitions, and local needs emerge.</p>
+                  )}
+                </div>
+              )}
+
               {/* Dynamic Expandable Storage & Wish Reward Escrow */}
               {data.storageSummary && (
                 <div className="p-3.5 rounded bg-white/[0.025] border border-white/8 space-y-2.5">
@@ -2044,8 +2094,18 @@ export const CivilizationAtlas: React.FC<Props> = ({
                         </div>
                         <p className="text-slate-300">{c.originStory}</p>
                         <div className="grid grid-cols-2 gap-2 text-[11px]">
-                          <div>Leader: <span className="text-white">{leader?.name ?? '—'}</span></div>
-                          <div>Ambition: <span className="text-emerald-300 capitalize">{c.ambition}</span></div>
+                          <div>
+                            Leader: <span className="text-white">{leader?.name ?? c.leaderName ?? '—'}</span>
+                            {c.leadershipScore ? (
+                              <span className="text-amber-300 font-mono-num ml-1">({Math.round(c.leadershipScore)})</span>
+                            ) : null}
+                          </div>
+                          <div>
+                            Tendency:{' '}
+                            <span className="text-emerald-300 capitalize">
+                              {c.personality?.dominantTendency ?? c.ambition}
+                            </span>
+                          </div>
                           <div className="font-mono-num">
                             Territory: ({c.territoryCenter.x}, {c.territoryCenter.z}) r={c.territoryRadius}m
                           </div>
@@ -2053,6 +2113,35 @@ export const CivilizationAtlas: React.FC<Props> = ({
                             Discovered: {discoveredCount}/{otherClansCount} · Aid: {c.carePackagesReceived}
                           </div>
                         </div>
+
+                        {/* Evolving 8-Tendency Clan Personality & Leadership Transitions (Phase 2) */}
+                        {c.personality && (
+                          <div className="pt-2 border-t border-white/8 space-y-1 text-[11px]">
+                            <div className="flex items-center justify-between text-slate-400">
+                              <span>Clan Personality Profile</span>
+                              <span className="text-sky-300 capitalize">Dominant: {c.personality.dominantTendency}</span>
+                            </div>
+                            <div className="grid grid-cols-4 gap-1 font-mono-num text-[10px]">
+                              {(['exploration', 'construction', 'science', 'agriculture', 'trade', 'defense', 'culture', 'diplomacy'] as const).map((k) => (
+                                <div key={k} className="px-1.5 py-0.5 rounded bg-white/[0.025] border border-white/6 flex justify-between">
+                                  <span className="text-slate-400 capitalize truncate">{k.slice(0, 4)}</span>
+                                  <span className="text-slate-200">{Math.round((c.personality?.[k] ?? 0.35) * 100)}</span>
+                                </div>
+                              ))}
+                            </div>
+                            {c.leadershipHistory && c.leadershipHistory.length > 0 && (() => {
+                              const latest = c.leadershipHistory[c.leadershipHistory.length - 1];
+                              return (
+                                <div className="text-[10px] text-slate-400 truncate">
+                                  Latest Leadership Event (Day {latest.day}):{' '}
+                                  <span className="text-slate-300">
+                                    {latest.newLeaderName} via {latest.reason.replace(/_/g, ' ')} (standing {Math.round(latest.standingScore)})
+                                  </span>
+                                </div>
+                              );
+                            })()}
+                          </div>
+                        )}
 
                         {/* Clan Intelligence: Current Priorities & Why */}
                         {intel && intel.priorityExplanations.length > 0 && (
@@ -2185,6 +2274,34 @@ export const CivilizationAtlas: React.FC<Props> = ({
           {/* 9. PERSISTENT WORLD HISTORY */}
           {tab === 'history' && (
             <div className="space-y-3">
+              {/* Notable Citizens & Hall of Achievements (Phase 6) */}
+              {data.notableCitizens && data.notableCitizens.length > 0 && (
+                <div className="p-3.5 rounded bg-white/[0.025] border border-white/8 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <h3 className="font-semibold text-white">Notable Citizens &amp; Hall of Achievements</h3>
+                    <span className="text-[11px] text-slate-400">Earned strictly from simulation accomplishments</span>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    {data.notableCitizens.map((nc: any) => (
+                      <button
+                        key={`${nc.category}_${nc.agentId}`}
+                        onClick={() => {
+                          onFocusInhabitant(nc.agentId);
+                          onClose();
+                        }}
+                        className="text-left p-2 rounded bg-white/[0.03] hover:bg-white/[0.08] border border-white/8 transition-colors cursor-pointer"
+                      >
+                        <div className="text-[10px] uppercase tracking-wide text-amber-300">{nc.title}</div>
+                        <div className="text-xs font-semibold text-white truncate">{nc.name}</div>
+                        <div className="text-[10px] font-mono-num text-slate-400">
+                          Score {nc.score} · {nc.alive ? 'Living' : 'Historic'}
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               <div className="flex flex-wrap items-center gap-2">
                 <input
                   value={histQuery}

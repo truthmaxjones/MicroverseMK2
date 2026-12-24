@@ -15,7 +15,7 @@
  *   stable ID, source ledger, real physical effects, conservation, and idempotent execution.
  */
 
-import { MaterialId, getMaterial } from './materials';
+import { MaterialId, MATERIALS, getMaterial } from './materials';
 import type { Clan, Household, SocietySystem } from './society';
 import type { Inhabitant, AgentGoalType } from './inhabitants';
 import type { Stockpile } from './inventory';
@@ -171,6 +171,36 @@ export interface ClanWish {
   confidenceLevel?: WishConfidenceLevel;
   ambitionKind?: WishAmbitionKind;
   templateKey?: string;
+  /** Recognized clan leader representing the clan for this wish */
+  leaderId?: string | null;
+  leaderName?: string | null;
+  leadershipStanding?: number;
+  /** Resulting project ID queued in ProjectSystem when accepted */
+  resultingProjectId?: string | null;
+  /** Transaction ID generated when resolved */
+  transactionId?: string | null;
+  /** Diagnostic note if validation or execution failed */
+  failureDiagnostics?: string | null;
+}
+
+export type WishHistoryStatus = 'pending' | 'accepted' | 'declined' | 'fulfilled' | 'failed';
+
+export interface WishHistoryEntry {
+  transactionId: string;
+  wishId: string;
+  cycle: number;
+  clanId: string;
+  clanName: string;
+  leaderId: string | null;
+  leaderName: string;
+  title: string;
+  description: string;
+  timestampDay: number;
+  timestampTick: number;
+  rewardSummary: string;
+  status: WishHistoryStatus;
+  resultingProjectId: string | null;
+  diagnostics: string | null;
 }
 
 export interface BulkWishResponseResult {
@@ -216,6 +246,8 @@ export interface SerializedWishCouncilState {
   councils: WeeklyWishCouncil[];
   activeFocusModifiers: ClanFocusModifier[];
   interventions?: WishIntervention[];
+  wishHistory?: WishHistoryEntry[];
+  processedTransactionIds?: string[];
   clanTrustScores: Record<string, number>;
   totalAccepted: number;
   totalDeclined: number;
@@ -243,8 +275,9 @@ export interface WishGenerationContext {
 export interface InterventionExecutionHandlers {
   deliverCarePackage: (
     clanId: string | null,
-    items: Array<{ materialId: MaterialId; quantity: number }>
-  ) => { delivered: boolean; totalItemsAdded: number; reason?: string };
+    items: Array<{ materialId: MaterialId; quantity: number }>,
+    options?: { skipEconomyStep?: boolean }
+  ) => { delivered: boolean; totalItemsAdded: number; escrowedCount?: number; reason?: string };
   grantPhysicalTool?: (clanId: string, toolType: ToolTypeId, wishId: string) => { ok: boolean; summary: string };
   triggerRainWeather?: (clanId: string, moistureBoost: number, durationDays: number) => { ok: boolean; summary: string };
   enrichClanSoil?: (clanId: string, fertilityBoost: number) => { ok: boolean; summary: string };
@@ -252,6 +285,19 @@ export interface InterventionExecutionHandlers {
   stockFishNearClan?: (clanId: string, count: number) => { ok: boolean; summary: string };
   grantTreasuryFunds?: (clanId: string, amount: number, reason: string) => { ok: boolean; summary: string };
   grantKnowledgeInsight?: (clanId: string, knowledgeId: KnowledgeId) => { ok: boolean; summary: string };
+  /** Validates target clan & auto-repairs/resolves recognized clan leader before committing wish */
+  validateClanAndLeader?: (clanId: string) => {
+    ok: boolean;
+    clanExists: boolean;
+    hasStorage: boolean;
+    leaderId: string | null;
+    leaderName: string | null;
+    reason?: string;
+  };
+  /** Safely queues a resulting construction/research/infrastructure project for an accepted wish */
+  queueWishProject?: (wish: ClanWish) => { ok: boolean; projectId: string | null; summary?: string };
+  /** Runs one batched economy step after Accept All instead of repeating per wish */
+  flushEconomyAfterBatch?: () => void;
 }
 
 interface WishCandidate {
@@ -282,6 +328,14 @@ export class WishCouncilSystem {
   public councils: WeeklyWishCouncil[] = [];
   public activeFocusModifiers: ClanFocusModifier[] = [];
   public interventions: WishIntervention[] = [];
+  /** Persistent transaction history across all wish periods (pending/accepted/declined/fulfilled/failed) */
+  public wishHistory: WishHistoryEntry[] = [];
+  /** Idempotency registry ensuring each wish transaction is applied at most once */
+  public processedTransactionIds: string[] = [];
+  /** Non-serialized re-entrancy lock preventing concurrent/duplicate mutation of the same wish */
+  private inFlightWishIds: Set<string> = new Set();
+  /** Monotonic UI revision counter incremented on every confirmed state change */
+  public revision = 0;
   /** Per-clan trust score (-100..+100) shaped by benefactor decisions */
   public clanTrustScores: Record<string, number> = {};
   public totalAccepted = 0;
@@ -290,7 +344,7 @@ export class WishCouncilSystem {
   private nextInterventionSeq = 1;
 
   public getAllEntriesForCouncil(council: WeeklyWishCouncil): ClanWish[] {
-    return [...council.wishes, ...(council.prayers ?? [])];
+    return [...(council.wishes ?? []), ...(council.prayers ?? [])];
   }
 
   public getPendingWishes(includePrayers = false): ClanWish[] {
@@ -392,10 +446,10 @@ export class WishCouncilSystem {
   }
 
   /**
-   * Generates a 10-Simulated-Month Individual Wish & Prayer Council for `ctx.week` (cycle index)
+   * Generates a 10-Simulated-Month Six-Clan Leader Wish Council for `ctx.week` (cycle index)
    * if and only if it has not yet been generated.
-   * Produces 3 individual-originated clan wishes per clan + grounded personal wishes & reflective/actionable
-   * prayers from eligible living individuals across all ages (including children >= 5).
+   * Each active clan has one recognized clan leader who submits the clan's single representative
+   * wish for the period (Six clans = six wishes per wish period).
    */
   public generateWeeklyCouncil(ctx: WishGenerationContext): WeeklyWishCouncil | null {
     if (ctx.week <= 0 || ctx.week <= this.lastGeneratedWeek) return null;
@@ -415,10 +469,29 @@ export class WishCouncilSystem {
 
     for (let cIdx = 0; cIdx < clans.length; cIdx++) {
       const clan = clans[cIdx];
-      const clanWishes = this.buildThreeWishesForClan(clan, cIdx, ctx);
-      wishes.push(...clanWishes);
-      const clanPrayers = this.buildIndividualPrayersForClan(clan, cIdx, ctx);
-      prayers.push(...clanPrayers);
+      // Ensure each clan has an authoritative living recognized leader before submitting its wish
+      ctx.society.ensureClanLeader(clan.id, ctx.inhabitants, ctx.dayCount, ctx.tick, ctx.history);
+      const leaderWish = this.buildLeaderWishForClan(clan, cIdx, ctx);
+      if (leaderWish) {
+        wishes.push(leaderWish);
+        this.upsertWishHistory({
+          transactionId: `tx_${leaderWish.id}`,
+          wishId: leaderWish.id,
+          cycle: ctx.week,
+          clanId: clan.id,
+          clanName: clan.name,
+          leaderId: leaderWish.leaderId ?? clan.leaderId ?? null,
+          leaderName: leaderWish.leaderName ?? leaderWish.originatorName ?? `${clan.name} Leader`,
+          title: leaderWish.title,
+          description: leaderWish.requestText,
+          timestampDay: ctx.dayCount,
+          timestampTick: ctx.tick,
+          rewardSummary: leaderWish.resourceRequirements,
+          status: 'pending',
+          resultingProjectId: null,
+          diagnostics: null,
+        });
+      }
     }
 
     const cycleId = `cycle_${ctx.week}`;
@@ -434,6 +507,7 @@ export class WishCouncilSystem {
 
     this.councils.push(council);
     this.lastGeneratedWeek = ctx.week;
+    this.revision++;
 
     // Prune expired focus modifiers
     this.activeFocusModifiers = this.activeFocusModifiers.filter((m) => m.expiresDay >= ctx.dayCount);
@@ -442,16 +516,28 @@ export class WishCouncilSystem {
       tick: ctx.tick,
       day: ctx.dayCount,
       category: 'wish',
-      title: `Cycle ${ctx.week} Wishes & Prayers Gathered (${ctx.season})`,
-      description: `${eligibleLiving.length} eligible residents across ${clans.length} clans originated ${wishes.length} actionable wishes and ${prayers.length} personal wishes & prayers.`,
+      title: `Cycle ${ctx.week} Six-Clan Leader Wish Council (${ctx.season})`,
+      description: `The recognized leaders of ${wishes.length} active clan(s) each presented their clan's priority wish for Cycle ${ctx.week}.`,
       involvedAgentIds: wishes
-        .map((w) => w.originatorAgentId)
+        .map((w) => w.leaderId ?? w.originatorAgentId)
         .filter((id): id is string => Boolean(id))
         .slice(0, 12),
       landmark: ctx.week === 1,
     });
 
     return council;
+  }
+
+  private upsertWishHistory(entry: WishHistoryEntry): void {
+    const idx = this.wishHistory.findIndex((h) => h.wishId === entry.wishId);
+    if (idx >= 0) {
+      this.wishHistory[idx] = { ...this.wishHistory[idx], ...entry };
+    } else {
+      this.wishHistory.push(entry);
+      if (this.wishHistory.length > 320) {
+        this.wishHistory.splice(0, this.wishHistory.length - 320);
+      }
+    }
   }
 
   /**
@@ -637,14 +723,18 @@ export class WishCouncilSystem {
     return out;
   }
 
-  private buildThreeWishesForClan(
+  private buildLeaderWishForClan(
     clan: Clan,
     clanIndex: number,
     ctx: WishGenerationContext
-  ): ClanWish[] {
+  ): ClanWish | null {
     const members = ctx.inhabitants.filter((a) => a.alive && a.clanId === clan.id);
     const households: Household[] = ctx.society.households.filter((h) => h.clanId === clan.id);
     const stockpile = ctx.stockpiles.find((s) => s.clanId === clan.id) ?? ctx.stockpiles[0] ?? null;
+    const leader =
+      (clan.leaderId ? members.find((m) => m.id === clan.leaderId) : undefined) ??
+      members[0] ??
+      null;
 
     const totalFood =
       (stockpile ? getTotalEdibleCount(stockpile.inventory) : 0) +
@@ -1280,86 +1370,182 @@ export class WishCouncilSystem {
         .map((w) => w.templateKey as string)
     );
 
-    // Deterministic variety shift per week & clan so the 3 slots evolve naturally
+    // Weight candidates by evolving clan personality so different clans naturally prioritize different paths
+    const pers = clan.personality;
     for (let i = 0; i < candidates.length; i++) {
-      const jitter = ((ctx.week * 13 + clanIndex * 7 + i * 5) % 11) - 5;
-      candidates[i].priority += jitter;
-      if (prevKeysForClan.has(candidates[i].key) && candidates[i].urgency !== 'urgent') {
-        candidates[i].priority -= 22;
+      const cand = candidates[i];
+      if (pers) {
+        if (cand.category === 'shelter') cand.priority += Math.round(pers.construction * 14);
+        else if (cand.category === 'knowledge') cand.priority += Math.round(pers.science * 16);
+        else if (cand.category === 'agriculture' || cand.category === 'livestock') cand.priority += Math.round(pers.agriculture * 14);
+        else if (cand.category === 'exploration') cand.priority += Math.round(pers.exploration * 16);
+        else if (cand.category === 'economy') cand.priority += Math.round(pers.trade * 16);
+        else if (cand.category === 'culture' || cand.category === 'community') cand.priority += Math.round(pers.culture * 12);
+      }
+      const jitter = ((ctx.week * 13 + clanIndex * 7 + i * 5) % 9) - 4;
+      cand.priority += jitter;
+      if (prevKeysForClan.has(cand.key) && cand.urgency !== 'urgent') {
+        cand.priority -= 24;
       }
     }
 
     candidates.sort((a, b) => b.priority - a.priority);
-    const chosen = candidates.slice(0, 3);
+    const c = candidates[0];
+    if (!c) return null;
 
-    return chosen.map((c, idx) => {
-      const originator = members.length > 0 ? members[(ctx.week + clanIndex + idx) % members.length] : null;
-      const requestType: WishRequestType =
-        c.category === 'knowledge'
-          ? 'research_proposal'
-          : c.category === 'community' || c.category === 'culture'
-          ? 'community_request'
-          : c.category === 'shelter'
-          ? 'household_request'
-          : 'clan_ambition';
-      return {
-        id: `wish_w${ctx.week}_c${clanIndex + 1}_s${idx + 1}`,
-        week: ctx.week,
-        cycleId: `cycle_${ctx.week}`,
-        dayIssued: ctx.dayCount,
-        clanId: clan.id,
-        clanName: clan.name,
-        clanColorHex: clan.primaryHex,
-        slotIndex: (idx + 1) as 1 | 2 | 3,
-        category: c.category,
-        urgency: c.urgency,
-        extraordinary: Boolean(c.extraordinary),
-        requestType,
-        actionable: true,
-        originatorAgentId: originator?.id ?? null,
-        originatorName: originator?.name ?? `${clan.name} Elder`,
-        originatorAge: originator ? Math.floor(originator.ageYears) : undefined,
-        originatorLifeStage: originator?.lifeStage,
-        originatorHouseholdId: originator?.householdId ?? involvedHouseholdIds[0] ?? null,
-        title: c.title,
-        requestText: c.requestText,
-        rationale: c.rationale,
-        involvedPeople: originator ? [originator.name, ...involvedPeople.filter((n) => n !== originator.name).slice(0, 3)] : involvedPeople,
-        involvedHouseholdIds,
-        location: loc,
-        resourceRequirements: c.resourceRequirements,
-        grantedItems: c.grantedItems,
-        interventionKind: c.interventionKind,
-        interventionPayload: c.interventionPayload,
-        goalFocusBias: c.goalFocusBias,
-        acceptEffectText: c.acceptEffectText,
-        declineEffectText: c.declineEffectText,
-        ignoreEffectText: c.ignoreEffectText,
-        estimatedCostOrTime: c.extraordinary ? 'Extraordinary intervention · multi-day effect' : 'Conserved material delivery + clan labor',
-        risks: c.extraordinary ? 'Shifts local environmental or economic balance.' : 'Requires storage space and local follow-through.',
-        benefits: c.acceptEffectText,
-        status: 'pending',
-        respondedDay: null,
-        respondedTick: null,
-        interventionId: null,
-        outcomeEvaluated: false,
-        outcomeSummary: null,
-        decisionHistory: [{ day: ctx.dayCount, status: 'pending', note: `Originated by ${originator?.name ?? clan.name}` }],
-        clanContribution:
-          c.clanContribution ?? `${clan.name} members provide local labor, storage, and follow-through.`,
-        dependencies: c.dependencies ?? ['Available clan stockpile capacity', 'Local worker time'],
-        confidenceLevel: c.confidenceLevel ?? (c.category === 'knowledge' ? 'exploratory' : 'established'),
-        ambitionKind:
-          c.ambitionKind ??
-          (c.urgency === 'urgent' ? 'urgent' : c.category === 'exploration' ? 'exploratory' : 'routine'),
-        templateKey: c.key,
-      };
-    });
+    const leaderName = leader?.name ?? clan.leaderName ?? `${clan.name} Elder`;
+    const requestType: WishRequestType =
+      c.category === 'knowledge'
+        ? 'research_proposal'
+        : c.category === 'community' || c.category === 'culture'
+        ? 'community_request'
+        : c.category === 'shelter'
+        ? 'household_request'
+        : 'clan_ambition';
+
+    return {
+      id: `wish_w${ctx.week}_c${clanIndex + 1}_s1`,
+      week: ctx.week,
+      cycleId: `cycle_${ctx.week}`,
+      dayIssued: ctx.dayCount,
+      clanId: clan.id,
+      clanName: clan.name,
+      clanColorHex: clan.primaryHex,
+      slotIndex: 1,
+      category: c.category,
+      urgency: c.urgency,
+      extraordinary: Boolean(c.extraordinary),
+      requestType,
+      actionable: true,
+      leaderId: leader?.id ?? clan.leaderId ?? null,
+      leaderName,
+      leadershipStanding: clan.leadershipScore ?? 50,
+      originatorAgentId: leader?.id ?? null,
+      originatorName: leaderName,
+      originatorAge: leader ? Math.floor(leader.ageYears) : undefined,
+      originatorLifeStage: leader?.lifeStage,
+      originatorHouseholdId: leader?.householdId ?? involvedHouseholdIds[0] ?? null,
+      title: c.title,
+      requestText: c.requestText,
+      rationale: c.rationale,
+      involvedPeople: leader ? [leader.name, ...involvedPeople.filter((n) => n !== leader.name).slice(0, 3)] : involvedPeople,
+      involvedHouseholdIds,
+      location: {
+        x: Number.isFinite(loc.x) ? Math.round(loc.x) : 0,
+        y: Number.isFinite(loc.y) ? Math.round(loc.y) : 17,
+        z: Number.isFinite(loc.z) ? Math.round(loc.z) : 0,
+      },
+      resourceRequirements: c.resourceRequirements,
+      grantedItems: c.grantedItems,
+      interventionKind: c.interventionKind,
+      interventionPayload: c.interventionPayload,
+      goalFocusBias: c.goalFocusBias,
+      acceptEffectText: c.acceptEffectText,
+      declineEffectText: c.declineEffectText,
+      ignoreEffectText: c.ignoreEffectText,
+      estimatedCostOrTime: c.extraordinary ? 'Extraordinary intervention · multi-day effect' : 'Conserved material delivery + clan labor',
+      risks: c.extraordinary ? 'Shifts local environmental or economic balance.' : 'Requires storage space and local follow-through.',
+      benefits: c.acceptEffectText,
+      status: 'pending',
+      respondedDay: null,
+      respondedTick: null,
+      interventionId: null,
+      outcomeEvaluated: false,
+      outcomeSummary: null,
+      decisionHistory: [{ day: ctx.dayCount, status: 'pending', note: `Presented by Clan Leader ${leaderName}` }],
+      clanContribution:
+        c.clanContribution ?? `${clan.name} members provide local labor, storage, and follow-through.`,
+      dependencies: c.dependencies ?? ['Available clan stockpile capacity', 'Local worker time'],
+      confidenceLevel: c.confidenceLevel ?? (c.category === 'knowledge' ? 'exploratory' : 'established'),
+      ambitionKind:
+        c.ambitionKind ??
+        (c.urgency === 'urgent' ? 'urgent' : c.category === 'exploration' ? 'exploratory' : 'routine'),
+      templateKey: c.key,
+      resultingProjectId: null,
+      transactionId: null,
+      failureDiagnostics: null,
+    };
   }
 
   /**
-   * Player responds explicitly to a wish: ACCEPT, DECLINE, or IGNORE.
-   * Accepting enqueues a tracked causal intervention and executes it idempotently via handlers.
+   * Validates a wish before committing any state mutation.
+   * Checks existence, pending status, duplicate/in-flight lock, target clan, leader integrity,
+   * finite coordinates, and valid material/reward grants.
+   */
+  public validateWishBeforeAccept(
+    wish: ClanWish | undefined,
+    handlers?: Partial<InterventionExecutionHandlers>,
+    skipInFlightLockCheck = false
+  ): {
+    ok: boolean;
+    reason?: string;
+    repairedLeaderId?: string | null;
+    repairedLeaderName?: string | null;
+  } {
+    if (!wish) return { ok: false, reason: 'Wish not found.' };
+    if (wish.status !== 'pending') {
+      return { ok: false, reason: `Wish already resolved (${wish.status}).` };
+    }
+    const txId = `tx_${wish.id}`;
+    if (!skipInFlightLockCheck && this.inFlightWishIds.has(wish.id)) {
+      return { ok: false, reason: 'Wish transaction is already in progress.' };
+    }
+    if (this.processedTransactionIds.includes(txId)) {
+      return { ok: false, reason: 'Duplicate transaction blocked (wish already processed).' };
+    }
+    if (!wish.clanId || typeof wish.clanId !== 'string') {
+      return { ok: false, reason: 'Wish has missing or invalid target clanId.' };
+    }
+
+    // Validate granted resource items across BOTH payload and grantedItems (never allow NaN, negative, or unknown MaterialId)
+    if (wish.interventionPayload?.items !== undefined && !Array.isArray(wish.interventionPayload.items)) {
+      return { ok: false, reason: 'Wish intervention payload items array is malformed.' };
+    }
+    if (wish.grantedItems !== undefined && !Array.isArray(wish.grantedItems)) {
+      return { ok: false, reason: 'Wish grantedItems array is malformed.' };
+    }
+    const allItems = [
+      ...(wish.interventionPayload?.items ?? []),
+      ...(wish.grantedItems ?? []),
+    ];
+    for (const item of allItems) {
+      if (!item || typeof item.materialId !== 'number' || !Number.isFinite(item.quantity) || item.quantity <= 0 || item.quantity > 10000) {
+        return { ok: false, reason: `Invalid reward item quantity or material (${String(item?.materialId)}).` };
+      }
+      if (item.materialId === MaterialId.AIR || !MATERIALS[item.materialId]) {
+        return { ok: false, reason: `Unknown material ID ${item.materialId} in wish reward.` };
+      }
+    }
+
+    // Validate finite location coordinates
+    if (!wish.location || !Number.isFinite(wish.location.x) || !Number.isFinite(wish.location.y) || !Number.isFinite(wish.location.z)) {
+      return { ok: false, reason: 'Wish contains invalid or non-finite world coordinates.' };
+    }
+
+    // Validate target clan, storage availability, and active recognized leader via engine hook
+    if (handlers?.validateClanAndLeader) {
+      const check = handlers.validateClanAndLeader(wish.clanId);
+      if (!check.ok || !check.clanExists) {
+        return { ok: false, reason: check.reason ?? `Target clan ${wish.clanId} is unavailable.` };
+      }
+      if (!check.hasStorage && allItems.length > 0) {
+        return { ok: false, reason: check.reason ?? `No receiving storage exists for clan ${wish.clanName}.` };
+      }
+      return {
+        ok: true,
+        repairedLeaderId: check.leaderId,
+        repairedLeaderName: check.leaderName,
+      };
+    }
+
+    return { ok: true };
+  }
+
+  /**
+   * Transaction-based Wish Response: ACCEPT, DECLINE, or IGNORE.
+   * - Pre-validates wish, target clan, leader, rewards, and duplicate/re-entrancy locks.
+   * - Applies reward at most once inside an atomic try/catch with full counter/modifier rollback on error.
+   * - Never crashes the simulation on a failed wish; logs full diagnostics into `wishHistory`.
    */
   public respondToWish(params: {
     wishId: string;
@@ -1369,157 +1555,428 @@ export class WishCouncilSystem {
     deliverCarePackage: InterventionExecutionHandlers['deliverCarePackage'];
     handlers?: Partial<InterventionExecutionHandlers>;
     history: HistoryLog;
-  }): { ok: boolean; wish?: ClanWish; intervention?: WishIntervention; message: string } {
-    const { wishId, decision, dayCount, tick, deliverCarePackage, handlers, history } = params;
+    skipEconomyStep?: boolean;
+  }): {
+    ok: boolean;
+    wish?: ClanWish;
+    intervention?: WishIntervention;
+    transactionId?: string;
+    diagnostics?: string;
+    message: string;
+  } {
+    const { wishId, decision, dayCount, tick, deliverCarePackage, handlers, history, skipEconomyStep = false } = params;
     const wish = this.getWishById(wishId);
-    if (!wish) return { ok: false, message: 'Wish not found.' };
+    if (!wish) return { ok: false, message: 'Wish not found.', diagnostics: `Missing wishId=${wishId}` };
     if (wish.status !== 'pending') {
-      return { ok: false, message: `Wish already marked as ${wish.status}.`, wish };
+      return {
+        ok: false,
+        message: `Wish already marked as ${wish.status}.`,
+        wish,
+        diagnostics: `Non-pending status=${wish.status}`,
+      };
     }
 
-    wish.respondedDay = dayCount;
-    wish.respondedTick = tick;
+    const txId = `tx_${wish.id}`;
+    if (this.inFlightWishIds.has(wish.id) || this.processedTransactionIds.includes(txId)) {
+      return {
+        ok: false,
+        message: 'Duplicate wish transaction prevented.',
+        wish,
+        transactionId: txId,
+        diagnostics: 'Idempotency guard blocked duplicate execution',
+      };
+    }
 
-    const currentTrust = this.clanTrustScores[wish.clanId] ?? 0;
+    // Lock transaction against concurrent re-entry
+    this.inFlightWishIds.add(wish.id);
 
-    if (decision === 'accepted') {
-      this.totalAccepted++;
-      this.clanTrustScores[wish.clanId] = Math.min(100, currentTrust + (wish.actionable === false ? 3 : 6));
-      wish.decisionHistory = [...(wish.decisionHistory ?? []), { day: dayCount, status: 'accepted', note: 'Accepted by observer' }];
+    const prevTrust = this.clanTrustScores[wish.clanId] ?? 0;
+    const prevAccepted = this.totalAccepted;
+    const prevFocusLen = this.activeFocusModifiers.length;
+    const prevInterventionsLen = this.interventions.length;
 
-      // Non-actionable reflective prayers are acknowledged cleanly without queueing a fake material delivery
-      if (wish.actionable === false) {
-        wish.status = 'fulfilled';
-        wish.outcomeSummary = `Day ${dayCount}: Reflective prayer from ${wish.originatorName ?? wish.clanName} acknowledged and recorded.`;
-        wish.decisionHistory.push({ day: dayCount, status: 'fulfilled', note: 'Reflective prayer acknowledged' });
+    try {
+      if (decision === 'accepted') {
+        const validation = this.validateWishBeforeAccept(wish, handlers, true);
+        if (!validation.ok) {
+          wish.status = 'failed';
+          wish.respondedDay = dayCount;
+          wish.respondedTick = tick;
+          wish.transactionId = txId;
+          wish.failureDiagnostics = validation.reason ?? 'Validation failed';
+          wish.outcomeSummary = `Failed validation on Day ${dayCount}: ${wish.failureDiagnostics}`;
+          wish.decisionHistory = [
+            ...(wish.decisionHistory ?? []),
+            { day: dayCount, status: 'failed', note: wish.failureDiagnostics },
+          ];
+          this.upsertWishHistory({
+            transactionId: txId,
+            wishId: wish.id,
+            cycle: wish.week,
+            clanId: wish.clanId,
+            clanName: wish.clanName,
+            leaderId: wish.leaderId ?? wish.originatorAgentId ?? null,
+            leaderName: wish.leaderName ?? wish.originatorName ?? `${wish.clanName} Leader`,
+            title: wish.title,
+            description: wish.requestText,
+            timestampDay: dayCount,
+            timestampTick: tick,
+            rewardSummary: wish.resourceRequirements,
+            status: 'failed',
+            resultingProjectId: null,
+            diagnostics: wish.failureDiagnostics,
+          });
+          this.revision++;
+          return {
+            ok: false,
+            wish,
+            transactionId: txId,
+            diagnostics: wish.failureDiagnostics,
+            message: `Wish validation failed: ${wish.failureDiagnostics}`,
+          };
+        }
+
+        // Refresh leader attribution if auto-repaired after succession
+        if (validation.repairedLeaderId) {
+          wish.leaderId = validation.repairedLeaderId;
+          wish.leaderName = validation.repairedLeaderName ?? wish.leaderName;
+        }
+
+        wish.respondedDay = dayCount;
+        wish.respondedTick = tick;
+        wish.transactionId = txId;
+        this.totalAccepted++;
+        this.clanTrustScores[wish.clanId] = Math.min(100, prevTrust + (wish.actionable === false ? 3 : 6));
+        wish.decisionHistory = [
+          ...(wish.decisionHistory ?? []),
+          { day: dayCount, status: 'accepted', note: 'Validated and accepted by observer' },
+        ];
+
+        // Non-actionable reflective prayers (legacy saves) acknowledged cleanly
+        if (wish.actionable === false) {
+          wish.status = 'fulfilled';
+          wish.outcomeSummary = `Day ${dayCount}: Reflective prayer from ${wish.originatorName ?? wish.clanName} acknowledged and recorded.`;
+          wish.decisionHistory.push({ day: dayCount, status: 'fulfilled', note: 'Reflective prayer acknowledged' });
+          this.processedTransactionIds.push(txId);
+          this.upsertWishHistory({
+            transactionId: txId,
+            wishId: wish.id,
+            cycle: wish.week,
+            clanId: wish.clanId,
+            clanName: wish.clanName,
+            leaderId: wish.leaderId ?? wish.originatorAgentId ?? null,
+            leaderName: wish.leaderName ?? wish.originatorName ?? wish.clanName,
+            title: wish.title,
+            description: wish.requestText,
+            timestampDay: dayCount,
+            timestampTick: tick,
+            rewardSummary: 'Reflective acknowledgement',
+            status: 'fulfilled',
+            resultingProjectId: null,
+            diagnostics: null,
+          });
+          history.record({
+            tick,
+            day: dayCount,
+            category: 'wish',
+            title: `Prayer Acknowledged (${wish.originatorName ?? wish.clanName})`,
+            description: `${wish.title} — ${wish.requestText}`,
+            involvedAgentIds: wish.originatorAgentId ? [wish.originatorAgentId] : [],
+            clanId: wish.clanId,
+            location: { ...wish.location },
+          });
+          this.revision++;
+          return {
+            ok: true,
+            wish,
+            transactionId: txId,
+            message: `Acknowledged prayer from ${wish.originatorName ?? wish.clanName}.`,
+          };
+        }
+
+        // Enqueue tracked causal intervention (guaranteed unique per wishId)
+        const existing = this.interventions.find((iv) => iv.wishId === wish.id);
+        const intervention: WishIntervention =
+          existing ??
+          {
+            id: `intv_${this.nextInterventionSeq++}`,
+            wishId: wish.id,
+            clanId: wish.clanId,
+            clanName: wish.clanName,
+            kind: wish.interventionKind ?? 'resource_delivery',
+            label: wish.title,
+            payload: {
+              ...(wish.interventionPayload ?? {}),
+              items: wish.interventionPayload?.items ?? wish.grantedItems,
+            },
+            queuedDay: dayCount,
+            queuedTick: tick,
+            status: 'queued',
+            executedDay: null,
+            executedTick: null,
+            expiresDay:
+              wish.interventionKind === 'rain_weather'
+                ? dayCount + (wish.interventionPayload?.rainDurationDays ?? 3)
+                : null,
+            resultSummary: null,
+            failureReason: null,
+          };
+        if (!existing) {
+          this.interventions.push(intervention);
+        }
+        wish.interventionId = intervention.id;
+        wish.status = 'executing';
+
+        if (wish.goalFocusBias) {
+          this.activeFocusModifiers.push({
+            clanId: wish.clanId,
+            expiresDay: dayCount + 30,
+            biases: { ...wish.goalFocusBias },
+            sourceWishId: wish.id,
+            reason: wish.title,
+          });
+        }
+
+        // Execute intervention inside transaction guard
+        const allHandlers: InterventionExecutionHandlers = {
+          deliverCarePackage: (cid, items) => deliverCarePackage(cid, items, { skipEconomyStep }),
+          ...handlers,
+        };
+        this.executeSingleIntervention(intervention, wish, dayCount, tick, allHandlers, history, skipEconomyStep);
+
+        // If execution failed completely, roll back counters & focus modifier cleanly
+        const postExecStatus = wish.status as WishStatus;
+        if (postExecStatus === 'failed') {
+          this.totalAccepted = prevAccepted;
+          this.clanTrustScores[wish.clanId] = prevTrust;
+          this.activeFocusModifiers.length = prevFocusLen;
+          wish.failureDiagnostics = intervention.failureReason ?? 'Intervention execution failed';
+          this.upsertWishHistory({
+            transactionId: txId,
+            wishId: wish.id,
+            cycle: wish.week,
+            clanId: wish.clanId,
+            clanName: wish.clanName,
+            leaderId: wish.leaderId ?? wish.originatorAgentId ?? null,
+            leaderName: wish.leaderName ?? wish.originatorName ?? `${wish.clanName} Leader`,
+            title: wish.title,
+            description: wish.requestText,
+            timestampDay: dayCount,
+            timestampTick: tick,
+            rewardSummary: wish.resourceRequirements,
+            status: 'failed',
+            resultingProjectId: null,
+            diagnostics: wish.failureDiagnostics,
+          });
+          this.revision++;
+          return {
+            ok: false,
+            wish,
+            intervention,
+            transactionId: txId,
+            diagnostics: wish.failureDiagnostics,
+            message: intervention.resultSummary ?? `Failed to fulfill ${wish.title}.`,
+          };
+        }
+
+        // Safely queue resulting construction/research/infrastructure project if handler provided
+        let resultingProjectId: string | null = null;
+        if (handlers?.queueWishProject) {
+          try {
+            const projRes = handlers.queueWishProject(wish);
+            if (projRes?.ok && projRes.projectId) {
+              resultingProjectId = projRes.projectId;
+              wish.resultingProjectId = projRes.projectId;
+            }
+          } catch (projErr: any) {
+            // Non-fatal: reward succeeded; log diagnostic without breaking wish
+            wish.failureDiagnostics = `Project queue warning: ${projErr?.message ?? 'unknown'}`;
+          }
+        }
+
+        // Commit transaction ID so reward can never be applied twice
+        this.processedTransactionIds.push(txId);
+        if (this.processedTransactionIds.length > 1000) {
+          this.processedTransactionIds.splice(0, this.processedTransactionIds.length - 1000);
+        }
+
+        const histStatus: WishHistoryStatus =
+          postExecStatus === 'completed' || postExecStatus === 'fulfilled'
+            ? 'fulfilled'
+            : postExecStatus === 'executing' || postExecStatus === 'partially_completed' || postExecStatus === 'accepted'
+            ? 'accepted'
+            : 'failed';
+        this.upsertWishHistory({
+          transactionId: txId,
+          wishId: wish.id,
+          cycle: wish.week,
+          clanId: wish.clanId,
+          clanName: wish.clanName,
+          leaderId: wish.leaderId ?? wish.originatorAgentId ?? null,
+          leaderName: wish.leaderName ?? wish.originatorName ?? `${wish.clanName} Leader`,
+          title: wish.title,
+          description: wish.requestText,
+          timestampDay: dayCount,
+          timestampTick: tick,
+          rewardSummary: intervention.resultSummary ?? wish.resourceRequirements,
+          status: histStatus,
+          resultingProjectId,
+          diagnostics: wish.failureDiagnostics ?? null,
+        });
+        this.revision++;
+
+        return {
+          ok: true,
+          wish,
+          intervention,
+          transactionId: txId,
+          message: intervention.resultSummary ?? `Accepted ${wish.title}.`,
+        };
+      }
+
+      if (decision === 'declined') {
+        wish.respondedDay = dayCount;
+        wish.respondedTick = tick;
+        wish.transactionId = txId;
+        wish.status = 'declined';
+        this.totalDeclined++;
+        this.processedTransactionIds.push(txId);
+        this.clanTrustScores[wish.clanId] = Math.max(-100, prevTrust - 4);
+        wish.decisionHistory = [...(wish.decisionHistory ?? []), { day: dayCount, status: 'declined', note: 'Declined by observer' }];
+
+        if (wish.goalFocusBias) {
+          const selfRelianceBias: Partial<Record<AgentGoalType, number>> = {};
+          for (const [k, v] of Object.entries(wish.goalFocusBias)) {
+            selfRelianceBias[k as AgentGoalType] = Math.round((v ?? 8) * 0.55);
+          }
+          this.activeFocusModifiers.push({
+            clanId: wish.clanId,
+            expiresDay: dayCount + 20,
+            biases: selfRelianceBias,
+            sourceWishId: wish.id,
+            reason: `Self-reliant response after "${wish.title}" was declined`,
+          });
+        }
+
+        wish.outcomeSummary = `Declined on Day ${dayCount}: ${wish.declineEffectText}`;
+        this.upsertWishHistory({
+          transactionId: txId,
+          wishId: wish.id,
+          cycle: wish.week,
+          clanId: wish.clanId,
+          clanName: wish.clanName,
+          leaderId: wish.leaderId ?? wish.originatorAgentId ?? null,
+          leaderName: wish.leaderName ?? wish.originatorName ?? `${wish.clanName} Leader`,
+          title: wish.title,
+          description: wish.requestText,
+          timestampDay: dayCount,
+          timestampTick: tick,
+          rewardSummary: wish.resourceRequirements,
+          status: 'declined',
+          resultingProjectId: null,
+          diagnostics: null,
+        });
         history.record({
           tick,
           day: dayCount,
           category: 'wish',
-          title: `Prayer Acknowledged (${wish.originatorName ?? wish.clanName})`,
-          description: `${wish.title} — ${wish.requestText}`,
-          involvedAgentIds: wish.originatorAgentId ? [wish.originatorAgentId] : [],
+          title: `Wish Declined (${wish.leaderName ?? wish.clanName}): ${wish.title}`,
+          description: `${wish.declineEffectText}`,
+          involvedAgentIds: wish.leaderId ? [wish.leaderId] : wish.originatorAgentId ? [wish.originatorAgentId] : [],
           clanId: wish.clanId,
           location: { ...wish.location },
         });
-        return {
-          ok: true,
-          wish,
-          message: `Acknowledged prayer from ${wish.originatorName ?? wish.clanName}.`,
-        };
+        this.revision++;
+
+        return { ok: true, wish, transactionId: txId, message: `${wish.clanName} will adapt independently.` };
       }
 
-      // Enqueue tracked causal intervention (guaranteed unique per wishId)
-      const existing = this.interventions.find((iv) => iv.wishId === wish.id);
-      const intervention: WishIntervention =
-        existing ??
-        {
-          id: `intv_${this.nextInterventionSeq++}`,
-          wishId: wish.id,
-          clanId: wish.clanId,
-          clanName: wish.clanName,
-          kind: wish.interventionKind ?? 'resource_delivery',
-          label: wish.title,
-          payload: {
-            ...(wish.interventionPayload ?? {}),
-            items: wish.interventionPayload?.items ?? wish.grantedItems,
-          },
-          queuedDay: dayCount,
-          queuedTick: tick,
-          status: 'queued',
-          executedDay: null,
-          executedTick: null,
-          expiresDay:
-            wish.interventionKind === 'rain_weather'
-              ? dayCount + (wish.interventionPayload?.rainDurationDays ?? 3)
-              : null,
-          resultSummary: null,
-          failureReason: null,
-        };
-      if (!existing) {
-        this.interventions.push(intervention);
-      }
-      wish.interventionId = intervention.id;
-      wish.status = 'executing';
-
-      if (wish.goalFocusBias) {
-        this.activeFocusModifiers.push({
-          clanId: wish.clanId,
-          expiresDay: dayCount + 30,
-          biases: { ...wish.goalFocusBias },
-          sourceWishId: wish.id,
-          reason: wish.title,
-        });
-      }
-
-      // Execute the intervention cleanly through the causal execution pipeline
-      const allHandlers: InterventionExecutionHandlers = {
-        deliverCarePackage,
-        ...handlers,
-      };
-      this.executeSingleIntervention(intervention, wish, dayCount, tick, allHandlers, history);
-
-      return {
-        ok: true,
-        wish,
-        intervention,
-        message: intervention.resultSummary ?? `Accepted ${wish.title}.`,
-      };
-    }
-
-    if (decision === 'declined') {
-      wish.status = 'declined';
-      this.totalDeclined++;
-      this.clanTrustScores[wish.clanId] = Math.max(-100, currentTrust - 4);
-      wish.decisionHistory = [...(wish.decisionHistory ?? []), { day: dayCount, status: 'declined', note: 'Declined by observer' }];
-
-      if (wish.goalFocusBias) {
-        const selfRelianceBias: Partial<Record<AgentGoalType, number>> = {};
-        for (const [k, v] of Object.entries(wish.goalFocusBias)) {
-          selfRelianceBias[k as AgentGoalType] = Math.round((v ?? 8) * 0.55);
-        }
-        this.activeFocusModifiers.push({
-          clanId: wish.clanId,
-          expiresDay: dayCount + 20,
-          biases: selfRelianceBias,
-          sourceWishId: wish.id,
-          reason: `Self-reliant response after "${wish.title}" was declined`,
-        });
-      }
-
-      wish.outcomeSummary = `Declined on Day ${dayCount}: ${wish.declineEffectText}`;
+      // decision === 'ignored'
+      wish.respondedDay = dayCount;
+      wish.respondedTick = tick;
+      wish.transactionId = txId;
+      wish.status = 'ignored';
+      this.totalIgnored++;
+      this.processedTransactionIds.push(txId);
+      this.clanTrustScores[wish.clanId] = Math.max(-100, prevTrust - 2);
+      wish.decisionHistory = [...(wish.decisionHistory ?? []), { day: dayCount, status: 'ignored', note: 'Ignored by observer' }];
+      wish.outcomeSummary = `Ignored on Day ${dayCount}: ${wish.ignoreEffectText}`;
+      this.upsertWishHistory({
+        transactionId: txId,
+        wishId: wish.id,
+        cycle: wish.week,
+        clanId: wish.clanId,
+        clanName: wish.clanName,
+        leaderId: wish.leaderId ?? wish.originatorAgentId ?? null,
+        leaderName: wish.leaderName ?? wish.originatorName ?? `${wish.clanName} Leader`,
+        title: wish.title,
+        description: wish.requestText,
+        timestampDay: dayCount,
+        timestampTick: tick,
+        rewardSummary: wish.resourceRequirements,
+        status: 'declined',
+        resultingProjectId: null,
+        diagnostics: 'Ignored by observer',
+      });
       history.record({
         tick,
         day: dayCount,
         category: 'wish',
-        title: `Wish Declined (${wish.originatorName ?? wish.clanName}): ${wish.title}`,
-        description: `${wish.declineEffectText}`,
-        involvedAgentIds: wish.originatorAgentId ? [wish.originatorAgentId] : [],
+        title: `Wish Ignored (${wish.leaderName ?? wish.clanName}): ${wish.title}`,
+        description: `${wish.ignoreEffectText}`,
+        involvedAgentIds: wish.leaderId ? [wish.leaderId] : wish.originatorAgentId ? [wish.originatorAgentId] : [],
         clanId: wish.clanId,
         location: { ...wish.location },
       });
+      this.revision++;
 
-      return { ok: true, wish, message: `${wish.clanName} will adapt independently.` };
+      return { ok: true, wish, transactionId: txId, message: 'Marked as ignored; clan continues organically.' };
+    } catch (err: any) {
+      // Atomic rollback: restore counters, trust, focus modifiers, and unexecuted interventions
+      this.totalAccepted = prevAccepted;
+      this.clanTrustScores[wish.clanId] = prevTrust;
+      this.activeFocusModifiers.length = prevFocusLen;
+      this.interventions.length = prevInterventionsLen;
+
+      const errMsg = err instanceof Error ? err.message : String(err ?? 'Unknown wish execution error');
+      wish.status = 'failed';
+      wish.respondedDay = dayCount;
+      wish.respondedTick = tick;
+      wish.transactionId = txId;
+      wish.failureDiagnostics = errMsg;
+      wish.outcomeSummary = `Transaction rolled back on Day ${dayCount}: ${errMsg}`;
+      wish.decisionHistory = [
+        ...(wish.decisionHistory ?? []),
+        { day: dayCount, status: 'failed', note: `Rolled back: ${errMsg}` },
+      ];
+      this.upsertWishHistory({
+        transactionId: txId,
+        wishId: wish.id,
+        cycle: wish.week,
+        clanId: wish.clanId,
+        clanName: wish.clanName,
+        leaderId: wish.leaderId ?? wish.originatorAgentId ?? null,
+        leaderName: wish.leaderName ?? wish.originatorName ?? `${wish.clanName} Leader`,
+        title: wish.title,
+        description: wish.requestText,
+        timestampDay: dayCount,
+        timestampTick: tick,
+        rewardSummary: wish.resourceRequirements,
+        status: 'failed',
+        resultingProjectId: null,
+        diagnostics: errMsg,
+      });
+      this.revision++;
+      return {
+        ok: false,
+        wish,
+        transactionId: txId,
+        diagnostics: errMsg,
+        message: `Wish transaction safely aborted: ${errMsg}`,
+      };
+    } finally {
+      this.inFlightWishIds.delete(wish.id);
     }
-
-    // decision === 'ignored'
-    wish.status = 'ignored';
-    this.totalIgnored++;
-    this.clanTrustScores[wish.clanId] = Math.max(-100, currentTrust - 2);
-    wish.decisionHistory = [...(wish.decisionHistory ?? []), { day: dayCount, status: 'ignored', note: 'Ignored by observer' }];
-    wish.outcomeSummary = `Ignored on Day ${dayCount}: ${wish.ignoreEffectText}`;
-    history.record({
-      tick,
-      day: dayCount,
-      category: 'wish',
-      title: `Wish Ignored (${wish.originatorName ?? wish.clanName}): ${wish.title}`,
-      description: `${wish.ignoreEffectText}`,
-      involvedAgentIds: wish.originatorAgentId ? [wish.originatorAgentId] : [],
-      clanId: wish.clanId,
-      location: { ...wish.location },
-    });
-
-    return { ok: true, wish, message: 'Marked as ignored; clan continues organically.' };
   }
 
   /**
@@ -1616,6 +2073,7 @@ export class WishCouncilSystem {
           deliverCarePackage,
           handlers,
           history,
+          skipEconomyStep: true,
         });
         if (res.ok && res.wish) {
           processedCount++;
@@ -1656,6 +2114,15 @@ export class WishCouncilSystem {
           title: wish.title,
           reason: err?.message ?? 'Isolated execution error',
         });
+      }
+    }
+
+    // Run a single batched economy recalculation instead of repeating per wish
+    if (acceptedCount > 0 && handlers?.flushEconomyAfterBatch) {
+      try {
+        handlers.flushEconomyAfterBatch();
+      } catch {
+        // Non-fatal post-batch economy refresh guard
       }
     }
 
@@ -1726,7 +2193,8 @@ export class WishCouncilSystem {
     dayCount: number,
     tick: number,
     handlers: InterventionExecutionHandlers,
-    history: HistoryLog
+    history: HistoryLog,
+    skipEconomyStep = false
   ): void {
     if (iv.status !== 'queued') return;
     iv.executedDay = dayCount;
@@ -1736,14 +2204,20 @@ export class WishCouncilSystem {
     let anySuccess = false;
     let anyFailure = false;
 
-    // 1. Real resource delivery if payload specifies items
+    // 1. Real resource delivery if payload specifies items (with safe MaterialId lookup)
     const items = iv.payload.items ?? [];
     if (items.length > 0) {
-      const res = handlers.deliverCarePackage(iv.clanId, items);
-      const itemSummary = items.map((it) => `${it.quantity} ${getMaterial(it.materialId).name}`).join(', ');
+      const res = handlers.deliverCarePackage(iv.clanId, items, { skipEconomyStep });
+      const itemSummary = items
+        .map((it) => `${it.quantity} ${getMaterial(it.materialId)?.name ?? `Item#${it.materialId}`}`)
+        .join(', ');
       if (res.delivered) {
         anySuccess = true;
-        notes.push(`Delivered ${res.totalItemsAdded} units (${itemSummary}) to ${iv.clanName}`);
+        notes.push(
+          res.escrowedCount && res.escrowedCount > 0
+            ? `Delivered ${res.totalItemsAdded} units + ${res.escrowedCount} escrowed (${itemSummary}) for ${iv.clanName}`
+            : `Delivered ${res.totalItemsAdded} units (${itemSummary}) to ${iv.clanName}`
+        );
       } else {
         anyFailure = true;
         notes.push(`Storage blocked (${res.reason ?? 'full'})`);
@@ -1921,6 +2395,8 @@ export class WishCouncilSystem {
       councils: JSON.parse(JSON.stringify(this.councils)),
       activeFocusModifiers: JSON.parse(JSON.stringify(this.activeFocusModifiers)),
       interventions: JSON.parse(JSON.stringify(this.interventions)),
+      wishHistory: JSON.parse(JSON.stringify(this.wishHistory)),
+      processedTransactionIds: [...this.processedTransactionIds],
       clanTrustScores: { ...this.clanTrustScores },
       totalAccepted: this.totalAccepted,
       totalDeclined: this.totalDeclined,
@@ -1930,37 +2406,50 @@ export class WishCouncilSystem {
   }
 
   public importState(data: SerializedWishCouncilState | null | undefined): void {
+    this.inFlightWishIds.clear();
     if (!data) {
       this.lastGeneratedWeek = 0;
       this.councils = [];
       this.activeFocusModifiers = [];
       this.interventions = [];
+      this.wishHistory = [];
+      this.processedTransactionIds = [];
       this.clanTrustScores = {};
       this.totalAccepted = 0;
       this.totalDeclined = 0;
       this.totalIgnored = 0;
       this.nextInterventionSeq = 1;
+      this.revision++;
       return;
     }
     this.lastGeneratedWeek = Number(data.lastGeneratedWeek ?? 0);
     this.councils = JSON.parse(JSON.stringify(data.councils ?? []));
-    // Hydrate newly added fields on pre-v7 saved wishes safely
+    // Hydrate newly added fields on pre-v12 saved wishes safely
     for (const c of this.councils) {
+      if (!Array.isArray(c.wishes)) c.wishes = [];
       for (const w of c.wishes) {
         if (!w.urgency) w.urgency = 'normal';
         if (w.extraordinary === undefined) w.extraordinary = false;
         if (!w.interventionKind) w.interventionKind = 'resource_delivery';
         if (w.interventionId === undefined) w.interventionId = null;
+        if (!w.location || !Number.isFinite(w.location.x)) w.location = { x: 0, y: 17, z: 0 };
       }
     }
     this.activeFocusModifiers = JSON.parse(JSON.stringify(data.activeFocusModifiers ?? []));
     this.interventions = Array.isArray(data.interventions)
       ? JSON.parse(JSON.stringify(data.interventions))
       : [];
+    this.wishHistory = Array.isArray(data.wishHistory)
+      ? JSON.parse(JSON.stringify(data.wishHistory))
+      : [];
+    this.processedTransactionIds = Array.isArray(data.processedTransactionIds)
+      ? [...data.processedTransactionIds]
+      : [];
     this.clanTrustScores = { ...(data.clanTrustScores ?? {}) };
     this.totalAccepted = Number(data.totalAccepted ?? 0);
     this.totalDeclined = Number(data.totalDeclined ?? 0);
     this.totalIgnored = Number(data.totalIgnored ?? 0);
     this.nextInterventionSeq = Number(data.nextInterventionSeq ?? this.interventions.length + 1);
+    this.revision++;
   }
 }

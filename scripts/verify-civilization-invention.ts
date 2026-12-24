@@ -49,7 +49,7 @@ function runSuite(): void {
     initialAtlas.clanIntelligence.every((ci) => Boolean(ci.culture) && ci.priorityExplanations.length > 0);
   record(
     '1. Aquatic Fish Ecosystem, Emergent Culture & Clan Intelligence Init',
-    initialFishShoals >= 6 && initialTotalFish >= 60 && allClansHaveCulture && SAVE_SCHEMA_VERSION === 11,
+    initialFishShoals >= 6 && initialTotalFish >= 60 && allClansHaveCulture && SAVE_SCHEMA_VERSION === 12,
     `shoals=${initialFishShoals}, fish=${initialTotalFish}, clanIntel=${initialAtlas.clanIntelligence.length}/6, schema=v${SAVE_SCHEMA_VERSION}`
   );
 
@@ -93,9 +93,9 @@ function runSuite(): void {
   const pendingAfterAll = engine.wishes.getPendingCount();
 
   record(
-    '2. Weekly Wish Council (18 Wishes) & Safe Bulk Accept Protection',
-    council1.wishes.length === 18 &&
-      pendingBeforeBulk === 18 &&
+    '2. Weekly Wish Council (6 Clan Leader Wishes) & Safe Bulk Accept Protection',
+    council1.wishes.length === 6 &&
+      pendingBeforeBulk === 6 &&
       bulkStd.processedCount >= 1 &&
       bulkStd.skippedExtraordinaryCount >= 1 &&
       extraStillPending &&
