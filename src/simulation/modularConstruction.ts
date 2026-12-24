@@ -146,6 +146,8 @@ export interface DismantleResult {
 
 export interface SerializedModularConstructionState {
   components: ModularComponent[];
+  /** Optional for backward compatibility with saves created before explicit joints. */
+  connections?: ModularConnection[];
   blueprints: LearnedBlueprint[];
   nextComponentSeq: number;
   nextBlueprintSeq: number;
@@ -194,8 +196,10 @@ const COMPONENT_ACCESS_SPECS: Partial<
 
 export class ModularConstructionSystem {
   public components: ModularComponent[] = [];
+  public connections: ModularConnection[] = [];
   public blueprints: LearnedBlueprint[] = [];
   private nextComponentSeq = 1;
+  private nextConnectionSeq = 1;
   private nextBlueprintSeq = 1;
   public totalRepairs = 0;
   public totalDismantles = 0;
@@ -1055,8 +1059,10 @@ export class ModularConstructionSystem {
   public importState(data: SerializedModularConstructionState | null | undefined): void {
     if (!data) {
       this.components = [];
+      this.connections = [];
       this.blueprints = [];
       this.nextComponentSeq = 1;
+      this.nextConnectionSeq = 1;
       this.nextBlueprintSeq = 1;
       this.totalRepairs = 0;
       this.totalDismantles = 0;
