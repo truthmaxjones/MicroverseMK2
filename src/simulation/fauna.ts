@@ -18,6 +18,7 @@ import type { HistoryLog } from './history';
 import type { KnowledgeSystem } from './knowledge';
 import type { VoxelWorld } from './world';
 import { createPRNG, hashSeedString } from './noise';
+import { scoreLivestockCare } from './civilizationCoordination';
 
 export type FishSpeciesId = 'river_trout' | 'coastal_perch' | 'valley_carp';
 
@@ -727,7 +728,18 @@ export class FaunaSystem {
       if (a.domesticated && a.clanId) {
         const sp = stockpiles.find((s) => s.clanId === a.clanId);
         const hh = a.householdId ? households.find((h) => h.id === a.householdId) : null;
-        if (a.hunger > 45) {
+        const feedAvailable = def.feedMaterials.reduce((sum, mat) =>
+          sum + getItemCount(hh?.inventory ?? sp?.inventory ?? { items: [] } as any, mat)
+          + (hh && sp ? getItemCount(sp.inventory, mat) : 0), 0);
+        const care = scoreLivestockCare({
+          hunger: a.hunger,
+          thirst: a.thirst,
+          health: a.health,
+          feedAvailable,
+          waterAvailable: 1,
+          herdCapacityRatio: a.clanId ? (livestockByClan.get(a.clanId) ?? 0) / MAX_LIVESTOCK_PER_CLAN : 0,
+        });
+        if (a.hunger > 45 || care.needsFeed) {
           let fed = false;
           for (const feedMat of def.feedMaterials) {
             if (hh && getItemCount(hh.inventory, feedMat) >= 1) {
@@ -876,6 +888,18 @@ export class FaunaSystem {
         a.ageDays >= def.maturityDays &&
         a.health >= 65 &&
         a.hunger < 60 &&
+        (!a.domesticated || scoreLivestockCare({
+          hunger: a.hunger,
+          thirst: a.thirst,
+          health: a.health,
+          feedAvailable: def.feedMaterials.reduce((sum, mat) => {
+            const household = a.householdId ? households.find((h) => h.id === a.householdId) : null;
+            const stock = a.clanId ? stockpiles.find((p) => p.clanId === a.clanId) : null;
+            return sum + (household ? getItemCount(household.inventory, mat) : 0) + (stock ? getItemCount(stock.inventory, mat) : 0);
+          }, 0),
+          waterAvailable: 1,
+          herdCapacityRatio: a.clanId ? (livestockByClan.get(a.clanId) ?? 0) / MAX_LIVESTOCK_PER_CLAN : 0,
+        }).breedingAllowed) &&
         dayFloat - a.lastReproDay >= def.reproCooldownDays
       ) {
         const capReached = a.domesticated && a.clanId
