@@ -277,7 +277,7 @@ export class ModularConstructionSystem {
     const pos = component.positionM;
     if (!pos) return;
     const isTimber = (id: MaterialId) => [MaterialId.WOOD, MaterialId.TIMBER_PLANK, MaterialId.TIMBER_STAIR, MaterialId.TIMBER_BRIDGE].includes(id);
-    const isMetal = (id: MaterialId) => [MaterialId.IRON_INGOT, MaterialId.STEEL_INGOT, MaterialId.BRONZE_INGOT, MaterialId.ALLOY_PLACEHOLDER].includes(id as any);
+    const isMetal = (id: MaterialId) => [MaterialId.IRON_INGOT, MaterialId.STEEL_INGOT, MaterialId.BRONZE_INGOT, MaterialId.COPPER_WIRE, MaterialId.ALIEN_ALLOY].includes(id as any);
     for (const other of this.components) {
       if (other.id === component.id || other.propertyId !== component.propertyId || !other.positionM) continue;
       if (!(component.loadBearing || other.loadBearing)) continue;
