@@ -335,14 +335,14 @@ export class AdaptivePerformanceManager {
           this.adaptationsCount++;
           this.lastAdaptationReason = `p95=${frameTimeP95Ms.toFixed(1)}ms -> visual ${prev}→${this.activeTier}`;
           return true;
-        } else if (this.simulationQuality !== 'eco') {
-          const prevSim = this.simulationQuality;
-          this.simulationQuality = this.simulationQuality === 'high' ? 'balanced' : 'eco';
+        } else {
+          // Auto is a VISUAL policy only. Never silently downgrade the player's
+          // explicitly selected simulation detail (e.g. Balanced -> Eco).
           this.highFrameTimeStreak = 0;
           this.lastAdaptMs = nowMs;
-          this.adaptationsCount++;
-          this.lastAdaptationReason = `p95=${frameTimeP95Ms.toFixed(1)}ms at low visual -> sim tier ${prevSim}→${this.simulationQuality}`;
-          return true;
+          this.lastAdaptationReason =
+            `p95=${frameTimeP95Ms.toFixed(1)}ms at minimum visual tier; simulation remains ${this.simulationQuality}`;
+          return false;
         }
       }
     } else if (frameTimeP95Ms < 14.5 && this.pendingTimeDebtSec < 0.25) {

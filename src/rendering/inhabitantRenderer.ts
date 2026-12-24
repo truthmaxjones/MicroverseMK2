@@ -457,7 +457,7 @@ export function updateInhabitantRig(
   // Procedural posture & limb animation
   const p = agent.animPhase;
   rig.bodyGroup.position.y = 0;
-  rig.bodyGroup.rotation.x = 0;
+  rig.bodyGroup.rotation.set(0, 0, 0);
 
   switch (agent.currentAction) {
     case 'MOVE': {
@@ -470,22 +470,45 @@ export function updateInhabitantRig(
       rig.headGroup.rotation.y = Math.sin(p * 0.5) * 0.08;
       break;
     }
-    case 'HARVEST':
     case 'FELL_TREE':
-    case 'SPLIT_FIREWOOD':
+    case 'SPLIT_FIREWOOD': {
+      // Distinct, readable overhead chopping cycle rather than the generic work pose.
+      const strike = Math.max(0, Math.sin(p * 2.1));
+      rig.rightArmPivot.rotation.x = -1.65 + strike * 1.25;
+      rig.leftArmPivot.rotation.x = -1.25 + strike * 0.55;
+      rig.leftLegPivot.rotation.x = -0.12;
+      rig.rightLegPivot.rotation.x = 0.12;
+      rig.bodyGroup.rotation.x = 0.12 + strike * 0.08;
+      rig.bodyGroup.rotation.z = Math.sin(p * 1.05) * 0.07;
+      rig.headGroup.rotation.y = 0;
+      break;
+    }
+    case 'HARVEST':
+    case 'PLANT':
+    case 'FARM_WORK': {
+      // Low working posture makes crop tending and planting legible at a glance.
+      const reach = Math.sin(p * 1.8);
+      rig.rightArmPivot.rotation.x = -0.75 + reach * 0.3;
+      rig.leftArmPivot.rotation.x = -0.62 - reach * 0.22;
+      rig.leftLegPivot.rotation.x = -0.32;
+      rig.rightLegPivot.rotation.x = 0.32;
+      rig.bodyGroup.rotation.x = 0.32;
+      rig.headGroup.rotation.x = 0.16;
+      rig.headGroup.rotation.y = Math.sin(p * 0.7) * 0.08;
+      break;
+    }
     case 'BUILD':
     case 'BUILD_PROPERTY':
-    case 'PLANT':
-    case 'FARM_WORK':
+    case 'BUILD_ROAD':
     case 'TEND_HEARTH_ACTION':
     case 'CRAFT':
     case 'COOK': {
-      const chop = Math.sin(p * 2.4) * 0.85 - 0.55;
-      rig.rightArmPivot.rotation.x = chop;
-      rig.leftArmPivot.rotation.x = -0.35 + Math.cos(p * 2.4) * 0.25;
+      const work = Math.sin(p * 2.4);
+      rig.rightArmPivot.rotation.x = -0.95 + work * 0.48;
+      rig.leftArmPivot.rotation.x = -0.5 + Math.cos(p * 2.4) * 0.22;
       rig.leftLegPivot.rotation.x = -0.15;
       rig.rightLegPivot.rotation.x = 0.15;
-      rig.bodyGroup.rotation.x = 0.14;
+      rig.bodyGroup.rotation.x = 0.18;
       rig.headGroup.rotation.y = 0;
       break;
     }
@@ -500,6 +523,7 @@ export function updateInhabitantRig(
       break;
     }
     case 'COLLECT_BUNDLE':
+    case 'PICKUP':
     case 'DEPOSIT':
     case 'WITHDRAW': {
       const reach = -0.85 + Math.sin(p * 2.2) * 0.25;

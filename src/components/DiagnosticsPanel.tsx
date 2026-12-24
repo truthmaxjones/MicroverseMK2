@@ -228,6 +228,14 @@ export const DiagnosticsPanel: React.FC<Props> = ({
             </span>
           </div>
           <div className="flex justify-between col-span-2">
+            <span className="text-slate-400 font-sans">GPU Draw Calls / Triangles</span>
+            <span className="text-slate-200">{telemetry.drawCalls.toLocaleString()} / {telemetry.renderedTriangles.toLocaleString()}</span>
+          </div>
+          <div className="flex justify-between col-span-2">
+            <span className="text-slate-400 font-sans">GPU Geometries / Textures</span>
+            <span className="text-slate-200">{telemetry.geometryCount} / {telemetry.textureCount}</span>
+          </div>
+          <div className="flex justify-between col-span-2">
             <span className="text-slate-400 font-sans">AI Decisions (total / 1m)</span>
             <span>
               {diagnostics.aiDecisionsTotal} / {diagnostics.aiDecisionsPerMin}

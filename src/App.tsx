@@ -104,6 +104,10 @@ const DEFAULT_TELEMETRY: RenderTelemetrySnapshot = {
   cameraGeoLabel: '',
   earthTiles: null,
   moonTiles: null,
+  drawCalls: 0,
+  renderedTriangles: 0,
+  geometryCount: 0,
+  textureCount: 0,
 };
 
 interface EventNotice {
