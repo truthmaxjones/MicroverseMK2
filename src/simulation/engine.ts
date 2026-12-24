@@ -647,6 +647,7 @@ export class SimulationEngine {
     this.spatialIndex = new HierarchicalSpatialIndex();
     this.cache = new SharedSimulationCache();
     this.simTierCounts = { nearby: 0, regional: 0, distant: 0, transitionsTotal: 0 };
+    this.canonicalSimMillis = 0;
     this.canonicalSimSeconds = 0;
     this.canonicalSimMinutes = 0;
     this.elapsedSimHours = 0;
@@ -1020,6 +1021,7 @@ export class SimulationEngine {
     this.tick = 0;
     this.dayCount = 1;
     this.timeOfDay = 8.5;
+    this.canonicalSimMillis = 0;
     this.canonicalSimSeconds = 0;
     this.canonicalSimMinutes = 0;
     this.elapsedSimHours = 0;
