@@ -55,6 +55,8 @@ import type { HierarchicalSpatialIndex } from './spatialIndex';
 import type { SharedSimulationCache } from './simulationCache';
 import type { WaterEngineeringSystem } from './waterEngineering';
 import type { ModularConstructionSystem } from './modularConstruction';
+import type { TransportationSystem } from './transportation';
+import { assessFoodReserve, scoreRoadUseUtility } from './civilizationCoordination';
 import { getPhysicalDimensionsForSize } from './biologicalDevelopment';
 import { deriveActivityStatus } from './inhabitants';
 import { blendRecoveryScore, computeSleepQualityScore, scoreExplorationUtility, scoreRoadProjectUtility } from './civilizationIncentives';
@@ -89,6 +91,7 @@ export interface AIContext {
   crafting?: CraftingAndToolsSystem;
   waterEngineering?: WaterEngineeringSystem;
   modularConstruction?: ModularConstructionSystem;
+  transportation?: TransportationSystem;
   scheduler?: EventDrivenScheduler;
   spatialIndex?: HierarchicalSpatialIndex;
   cache?: SharedSimulationCache;
@@ -563,7 +566,21 @@ function findRoadProject(
     const distance = Math.hypot(to.x - from.x, to.z - from.z);
     const woodNeeded = estimateRoadWoodCost(ctx.world, from, to) ?? Number.POSITIVE_INFINITY;
     const availableWood = getItemCount(agent.inventory, MaterialId.WOOD) + getItemCount(stockpile.inventory, MaterialId.WOOD);
-    const utilityScore = scoreRoadProjectUtility({ priority: candidate.priority, distance, woodNeeded, availableWood });
+    const routeTraffic = (ctx.transportation?.infrastructure ?? []).filter((node) => {
+      if (node.clanId !== (agent.clanId ?? 'clan_1')) return false;
+      const dx = to.x - from.x;
+      const dz = to.z - from.z;
+      const lenSq = dx * dx + dz * dz || 1;
+      const routeDistance = (x: number, z: number) => {
+        const t = Math.max(0, Math.min(1, ((x - from.x) * dx + (z - from.z) * dz) / lenSq));
+        return Math.hypot(x - (from.x + t * dx), z - (from.z + t * dz));
+      };
+      return routeDistance(node.from.x, node.from.z) <= 6 && routeDistance(node.to.x, node.to.z) <= 6;
+    }).reduce((sum, node) => sum + node.trafficCount, 0);
+    const utilityScore = scoreRoadUseUtility({
+      priority: candidate.priority, distance, woodNeeded, availableWood,
+      observedTrips: routeTraffic, tradeTrips: 0, blockedTrips: 0,
+    });
     return { from, to, distance, woodNeeded, description: candidate.description, priority: candidate.priority, utilityScore };
   }).filter((project) =>
     project.utilityScore > 0 &&
@@ -934,11 +951,21 @@ export function selectGoalAndPlan(agent: Inhabitant, ctx: AIContext): void {
       !isChild && (canBuyListing || surplusToSell)
         ? (canBuyListing ? 44 : 30) + agent.personality.sociability * 14 + agent.skills.trading * 4
         : 0,
-    GATHER_FOOD:
-      (stockFood + hhFood < 12 ? 32 : 14) +
-      (carriedFood === 0 ? 12 : 0) +
-      agent.personality.curiosity * 10 +
-      getLearnedBias(agent, 'GATHER_FOOD'),
+    GATHER_FOOD: (() => {
+      const clanPopulation = ctx.inhabitants.filter((a) => a.alive && a.clanId === agent.clanId).length || 1;
+      const reserve = assessFoodReserve({
+        population: clanPopulation,
+        edibleStock: stockFood + hhFood,
+        dailyConsumptionPerPerson: 0.5,
+        targetDays: 14,
+        spoilageRate: 0.08,
+      });
+      const reserveUrgency = reserve.security === 'critical' ? 48
+        : reserve.security === 'low' ? 38
+        : reserve.security === 'secure' ? 23 : 12;
+      return reserveUrgency + (carriedFood === 0 ? 12 : 0)
+        + agent.personality.curiosity * 10 + getLearnedBias(agent, 'GATHER_FOOD');
+    })(),
     GATHER_WOOD: isChild
       ? 0
       : (nearbyWoodBundle ? 10 : stockWood < 14 || myActiveHomeBuild ? 36 + (needsFoundingHome && stockWood < 10 ? 10 : 0) : 12) +
