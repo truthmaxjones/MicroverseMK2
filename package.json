@@ -25,7 +25,8 @@
     "test:open-ended": "tsx scripts/verify-open-ended-milestone.ts",
     "test:incentives": "tsx scripts/verify-civilization-incentives.ts",
     "test:sleep-recovery": "tsx scripts/verify-sleep-recovery.ts",
-    "test:coordination": "tsx scripts/verify-civilization-coordination.ts"
+    "test:coordination": "tsx scripts/verify-civilization-coordination.ts",
+    "test:architecture": "tsx scripts/verify-architecture-invariants.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
