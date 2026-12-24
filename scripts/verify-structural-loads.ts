@@ -51,4 +51,28 @@ construction.components.find((component) => component.kind === 'foundation')!.co
 const failedFoundation = construction.evaluatePropertyStructuralIntegrity('test-house', 0);
 assert(!failedFoundation.valid, 'A failed foundation must invalidate the structural load path.');
 
-console.log('PASS: structural load paths reject missing foundations and overloads, and account for component damage.');
+// Explicit joints have finite strength; nearby components are not implicitly bonded.
+const wall = construction.components.find((component) => component.kind === 'wall_section')!;
+const joint = construction.connectComponents({
+  componentAId: column.id,
+  componentBId: wall.id,
+  jointKind: 'wooden_peg',
+  connectionMaterialId: MaterialId.TIMBER_PLANK,
+  quantity: 12,
+  day: 2,
+});
+assert(joint !== null, 'A valid same-property joint should be created.');
+const jointSafe = construction.evaluateConnectionIntegrity(joint.id, 1);
+assert(jointSafe.valid, `A small load should pass through a new joint: ${jointSafe.reason}`);
+assert(jointSafe.capacityKg > 0, 'A new joint must expose a finite positive capacity.');
+joint.condition = 0;
+assert(!construction.evaluateConnectionIntegrity(joint.id, 1).valid, 'A failed joint must no longer carry load.');
+joint.condition = 100;
+const roundTrip = new ModularConstructionSystem();
+roundTrip.importState(construction.exportState());
+assert(roundTrip.connections.length === 1, 'Structural joints must survive save/load round trips.');
+assert(roundTrip.evaluateConnectionIntegrity(joint.id, 1).valid, 'Restored joint should retain its rated condition.');
+roundTrip.dismantleComponent(column.id);
+assert(roundTrip.connections.length === 0, 'Dismantling an endpoint must remove dependent joints.');
+
+console.log('PASS: structural load paths and explicit mechanical joints enforce finite capacities, damage, and persistence.');
