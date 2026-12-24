@@ -31,5 +31,8 @@ jobs:
       - name: Auto visual quality regression
         run: npm run test:auto-quality
 
+      - name: Structural load regression
+        run: npm run test:structural-loads
+
       - name: Production build
         run: npm run build
