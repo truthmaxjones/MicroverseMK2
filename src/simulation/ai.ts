@@ -59,7 +59,7 @@ import type { TransportationSystem } from './transportation';
 import { assessFoodReserve, scoreRoadUseUtility } from './civilizationCoordination';
 import { getPhysicalDimensionsForSize } from './biologicalDevelopment';
 import { deriveActivityStatus } from './inhabitants';
-import { blendRecoveryScore, computeSleepQualityScore, scoreExplorationUtility, scoreRoadProjectUtility } from './civilizationIncentives';
+import { blendRecoveryScore, computeSleepQualityScore, scoreExplorationUtility } from './civilizationIncentives';
 
 /**
  * Clean extension point for future advanced reasoning systems (e.g. strategic/cultural planning)
