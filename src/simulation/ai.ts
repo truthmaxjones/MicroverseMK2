@@ -57,6 +57,7 @@ import type { WaterEngineeringSystem } from './waterEngineering';
 import type { ModularConstructionSystem } from './modularConstruction';
 import { getPhysicalDimensionsForSize } from './biologicalDevelopment';
 import { deriveActivityStatus } from './inhabitants';
+import { scoreExplorationUtility, scoreRoadProjectUtility } from './civilizationIncentives';
 
 /**
  * Clean extension point for future advanced reasoning systems (e.g. strategic/cultural planning)
@@ -527,7 +528,7 @@ function findRoadProject(
   agent: Inhabitant,
   ctx: AIContext,
   stockpile: Stockpile
-): { from: Vec3i; to: Vec3i; distance: number; woodNeeded: number; description: string; priority: number } | null {
+): { from: Vec3i; to: Vec3i; distance: number; woodNeeded: number; description: string; priority: number; utilityScore: number } | null {
   if (!agent.householdId || !ctx.housing) return null;
   const home = ctx.housing.getHouseholdHousingStatus(agent.householdId, ctx.inhabitants).homeProperty;
   if (!home || !home.completed) return null;
@@ -560,13 +561,14 @@ function findRoadProject(
   const projects = candidates.map((candidate) => {
     const to: Vec3i = { x: Math.floor(candidate.x), y: 0, z: Math.floor(candidate.z) };
     const distance = Math.hypot(to.x - from.x, to.z - from.z);
-    const woodNeeded = estimateRoadWoodCost(ctx.world, from, to);
-    return { from, to, distance, woodNeeded: woodNeeded ?? Number.POSITIVE_INFINITY, description: candidate.description, priority: candidate.priority };
+    const woodNeeded = estimateRoadWoodCost(ctx.world, from, to) ?? Number.POSITIVE_INFINITY;
+    const availableWood = getItemCount(agent.inventory, MaterialId.WOOD) + getItemCount(stockpile.inventory, MaterialId.WOOD);
+    const utilityScore = scoreRoadProjectUtility({ priority: candidate.priority, distance, woodNeeded, availableWood });
+    return { from, to, distance, woodNeeded, description: candidate.description, priority: candidate.priority, utilityScore };
   }).filter((project) =>
-    project.distance >= 8 &&
-    project.distance <= 24 &&
+    project.utilityScore > 0 &&
     !(ctx.shouldBuildRoad && !ctx.shouldBuildRoad(project.from, project.to, agent.clanId))
-  ).sort((left, right) => (right.priority - left.priority) || (left.distance - right.distance));
+  ).sort((left, right) => right.utilityScore - left.utilityScore);
 
   return projects[0] ?? null;
 }
@@ -899,7 +901,7 @@ export function selectGoalAndPlan(agent: Inhabitant, ctx: AIContext): void {
       if (availableWood < project.woodNeeded) return 0;
       if (ctx.shouldBuildRoad && !ctx.shouldBuildRoad(project.from, project.to, agent.clanId)) return 0;
       return 24 + agent.personality.diligence * 15 + agent.skills.building * 5 +
-        (agent.personality.ambition ?? 0.4) * 8 + project.priority;
+        (agent.personality.ambition ?? 0.4) * 8 + project.priority + project.utilityScore * 0.35;
     })(),
     BUILD_MARKET: (() => {
       if (!activeMarketBuild) return 0;
@@ -1069,7 +1071,15 @@ export function selectGoalAndPlan(agent: Inhabitant, ctx: AIContext): void {
       if (!teachable) return 0;
       return 28 + agent.personality.sociability * 18;
     })(),
-    EXPLORE_TERRAIN: (isChild ? 10 : 16) + agent.personality.curiosity * 18 + agent.personality.boldness * 10,
+    EXPLORE_TERRAIN: scoreExplorationUtility({
+      isChild,
+      curiosity: agent.personality.curiosity,
+      boldness: agent.personality.boldness,
+      hunger: agent.hunger,
+      hydration: agent.hydration,
+      energy: agent.energy,
+      hasProvisions: stockFood + hhFood >= 6 && agent.hydration >= 50,
+    }),
   };
 
   // Apply Weekly Wish Council clan focus biases (grounded gentle prioritization)
