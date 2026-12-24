@@ -437,14 +437,35 @@ export function createVoxelMaterials(maxAnisotropy: number, isSoftwareGl: boolea
 
   waterMaterial.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = waterUniforms.uTime;
-    shader.vertexShader = `uniform float uTime;\n` + shader.vertexShader;
+    shader.vertexShader = `uniform float uTime;\nvarying vec3 vWaterWorldPosition;\n` + shader.vertexShader;
+    shader.fragmentShader = `uniform float uTime;\nvarying vec3 vWaterWorldPosition;\n` + shader.fragmentShader;
     shader.vertexShader = shader.vertexShader.replace(
       '#include <begin_vertex>',
       `
       #include <begin_vertex>
-      float wave = sin(transformed.x * 1.4 + uTime * 1.8) * 0.032
-                 + cos(transformed.z * 1.25 - uTime * 1.45) * 0.026;
-      transformed.y += wave;
+      // Low-amplitude, long-period motion avoids harsh flicker while retaining
+      // a readable water surface on both desktop and mobile GPUs.
+      float waveA = sin(transformed.x * 0.72 + transformed.z * 0.38 + uTime * 0.42) * 0.018;
+      float waveB = cos(transformed.z * 0.61 - transformed.x * 0.27 - uTime * 0.31) * 0.014;
+      transformed.y += waveA + waveB;
+      vWaterWorldPosition = (modelMatrix * vec4(transformed, 1.0)).xyz;
+      `
+    );
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <normal_fragment_maps>',
+      `
+      #include <normal_fragment_maps>
+      // Soft Fresnel edge light and broad, slow-moving highlights add depth
+      // without screen-space noise or high-frequency flashing.
+      float waterViewDot = clamp(abs(dot(normalize(normal), normalize(vViewPosition))), 0.0, 1.0);
+      float waterFresnel = pow(1.0 - waterViewDot, 2.4);
+      float waterGlint = 0.5 + 0.5 * sin(
+        vWaterWorldPosition.x * 0.34 +
+        vWaterWorldPosition.z * 0.29 +
+        uTime * 0.22
+      );
+      float waterHighlight = waterFresnel * 0.10 + waterGlint * 0.025;
+      diffuseColor.rgb += vec3(0.10, 0.22, 0.27) * waterHighlight;
       `
     );
   };

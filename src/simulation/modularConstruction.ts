@@ -75,6 +75,22 @@ export interface ModularComponent {
   surfaceFinish?: string;
 }
 
+export type StructuralJointKind = 'friction_fit' | 'rope_lashing' | 'wooden_peg' | 'nail' | 'metal_bracket' | 'bolt' | 'mortar' | 'weld';
+
+export interface ModularConnection {
+  id: string;
+  propertyId: string;
+  componentAId: string;
+  componentBId: string;
+  jointKind: StructuralJointKind;
+  connectionMaterialId: MaterialId;
+  quality: MaterialQualityTier;
+  quantity: number;
+  condition: number;
+  ratedCapacityKg: number;
+  builtDay: number;
+}
+
 export interface StructuralValidationResult {
   valid: boolean;
   reason: string;
@@ -130,6 +146,8 @@ export interface DismantleResult {
 
 export interface SerializedModularConstructionState {
   components: ModularComponent[];
+  /** Optional for backward compatibility with saves created before explicit joints. */
+  connections?: ModularConnection[];
   blueprints: LearnedBlueprint[];
   nextComponentSeq: number;
   nextBlueprintSeq: number;
@@ -178,8 +196,10 @@ const COMPONENT_ACCESS_SPECS: Partial<
 
 export class ModularConstructionSystem {
   public components: ModularComponent[] = [];
+  public connections: ModularConnection[] = [];
   public blueprints: LearnedBlueprint[] = [];
   private nextComponentSeq = 1;
+  private nextConnectionSeq = 1;
   private nextBlueprintSeq = 1;
   public totalRepairs = 0;
   public totalDismantles = 0;
@@ -248,6 +268,61 @@ export class ModularConstructionSystem {
    * Validates physical structural support & attachment before placing a modular component.
    * Rejects floating roofs, upper-story walls without lower load-bearing support, or doors/windows without walls.
    */
+  /**
+   * A joint is explicit: proximity alone never makes two components load-bearing.
+   * Capacity is derived from fastening material strength, joint method and quantity.
+   */
+  public connectComponents(params: {
+    componentAId: string; componentBId: string; jointKind: StructuralJointKind;
+    connectionMaterialId: MaterialId; quantity: number; day: number;
+    quality?: MaterialQualityTier;
+  }): ModularConnection | null {
+    const a = this.components.find((c) => c.id === params.componentAId);
+    const b = this.components.find((c) => c.id === params.componentBId);
+    if (!a || !b || a.id === b.id || a.propertyId !== b.propertyId) return null;
+    const existing = this.connections.find((c) =>
+      (c.componentAId === a.id && c.componentBId === b.id) ||
+      (c.componentAId === b.id && c.componentBId === a.id)
+    );
+    if (existing) return existing;
+    const quantity = Math.max(1, Math.round(params.quantity));
+    const quality = params.quality ?? 'ordinary';
+    const material = getMaterialEngineeringProperties(params.connectionMaterialId, quality);
+    const factors: Record<StructuralJointKind, number> = {
+      friction_fit: 0.15, rope_lashing: 0.35, wooden_peg: 0.55, nail: 0.7,
+      metal_bracket: 0.95, bolt: 1.2, mortar: 0.65, weld: 1.5,
+    };
+    const ratedCapacityKg = Math.max(1, Math.round(
+      material.strength * 1000 * quantity * 0.0002 * factors[params.jointKind] * material.qualityMultiplier
+    ));
+    const connection: ModularConnection = {
+      id: `mjoint_${this.nextConnectionSeq++}`, propertyId: a.propertyId,
+      componentAId: a.id, componentBId: b.id, jointKind: params.jointKind,
+      connectionMaterialId: params.connectionMaterialId, quality, quantity,
+      condition: 100, ratedCapacityKg, builtDay: params.day,
+    };
+    this.connections.push(connection);
+    return connection;
+  }
+
+  public evaluateConnectionIntegrity(connectionId: string, appliedLoadKg: number): {
+    valid: boolean; capacityKg: number; appliedLoadKg: number; reason: string;
+  } {
+    const joint = this.connections.find((c) => c.id === connectionId);
+    if (!joint) return { valid: false, capacityKg: 0, appliedLoadKg, reason: 'Structural joint not found.' };
+    const endpointsExist = this.components.some((c) => c.id === joint.componentAId) &&
+      this.components.some((c) => c.id === joint.componentBId);
+    const capacityKg = Math.max(0, Math.round(joint.ratedCapacityKg * joint.condition / 100));
+    const valid = endpointsExist && joint.condition > 0 && appliedLoadKg >= 0 && appliedLoadKg <= capacityKg;
+    return {
+      valid, capacityKg, appliedLoadKg,
+      reason: !endpointsExist ? 'Joint endpoint is missing; the connection is no longer load-bearing.'
+        : joint.condition <= 0 ? 'Joint has failed completely.'
+        : appliedLoadKg > capacityKg ? `Applied load exceeds joint capacity (${Math.round(appliedLoadKg)}kg > ${capacityKg}kg).`
+        : 'Joint load is within its current rated capacity.',
+    };
+  }
+
   public validateComponentPlacement(
     propertyId: string,
     kind: ModularComponentKind,
@@ -315,6 +390,10 @@ export class ModularConstructionSystem {
     valid: boolean;
     foundationPresent: boolean;
     supportCapacityKg: number;
+    jointCapacityKg: number;
+    structuralJointCount: number;
+    weakestJointId: string | null;
+    weakestJointCapacityKg: number | null;
     deadLoadKg: number;
     remainingLoadKg: number;
     safetyFactor: number;
@@ -343,7 +422,29 @@ export class ModularConstructionSystem {
         weakestComponentId = component.id;
       }
     }
-    const remainingLoadKg = Math.max(0, supportCapacityKg - deadLoadKg);
+    // Explicit joints between load-bearing members form an additional series limit
+    // on the material support estimate. Unconnected legacy structures retain their
+    // prior behavior until builders create actual fasteners/bonds.
+    const supportIds = new Set(supports.map((component) => component.id));
+    const structuralJoints = this.connections.filter((joint) =>
+      joint.propertyId === propertyId &&
+      joint.condition > 0 &&
+      supportIds.has(joint.componentAId) &&
+      supportIds.has(joint.componentBId)
+    );
+    const jointCapacityKg = structuralJoints.reduce(
+      (sum, joint) => sum + joint.ratedCapacityKg * (joint.condition / 100), 0
+    );
+    const weakestJoint = structuralJoints.reduce<ModularConnection | null>(
+      (weakest, joint) => !weakest ||
+        joint.ratedCapacityKg * joint.condition < weakest.ratedCapacityKg * weakest.condition
+        ? joint : weakest,
+      null
+    );
+    const effectiveSupportCapacityKg = structuralJoints.length > 0
+      ? Math.min(supportCapacityKg, jointCapacityKg)
+      : supportCapacityKg;
+    const remainingLoadKg = Math.max(0, effectiveSupportCapacityKg - deadLoadKg);
     const valid = foundationPresent && supports.length > 0 && imposedLoadKg <= remainingLoadKg;
     const reason = !foundationPresent
       ? 'No intact foundation: the structure has no verified ground load path.'
@@ -351,11 +452,17 @@ export class ModularConstructionSystem {
       ? 'No intact load-bearing components are available.'
       : imposedLoadKg > remainingLoadKg
       ? `Imposed load ${Math.round(imposedLoadKg)}kg exceeds conservative remaining capacity ${Math.round(remainingLoadKg)}kg.`
-      : `Load path verified with a 1:${safetyFactor} material-strength safety factor.`;
+      : structuralJoints.length > 0
+      ? `Material and joint load paths verified with a 1:${safetyFactor} material-strength safety factor.`
+      : `Material load path verified with a 1:${safetyFactor} material-strength safety factor; no explicit joints recorded.`;
     return {
       valid,
       foundationPresent,
-      supportCapacityKg: Math.round(supportCapacityKg),
+      supportCapacityKg: Math.round(effectiveSupportCapacityKg),
+      jointCapacityKg: Math.round(jointCapacityKg),
+      structuralJointCount: structuralJoints.length,
+      weakestJointId: weakestJoint?.id ?? null,
+      weakestJointCapacityKg: weakestJoint ? Math.round(weakestJoint.ratedCapacityKg * weakestJoint.condition / 100) : null,
       deadLoadKg: Math.round(deadLoadKg),
       remainingLoadKg: Math.round(remainingLoadKg),
       safetyFactor,
@@ -787,6 +894,7 @@ export class ModularConstructionSystem {
       return { success: false, componentId, recoveredMaterials: [], reason: 'Component not found.' };
     }
     const [comp] = this.components.splice(idx, 1);
+    this.connections = this.connections.filter((joint) => joint.componentAId !== componentId && joint.componentBId !== componentId);
     const eng = getMaterialEngineeringProperties(comp.materialId, comp.quality);
     const condRatio = Math.max(0.2, comp.condition / 100);
     const recoveryFraction = Math.min(0.85, Math.max(0.35, 0.42 + condRatio * 0.32 + eng.workability * 0.14));
@@ -939,6 +1047,7 @@ export class ModularConstructionSystem {
   public exportState(): SerializedModularConstructionState {
     return {
       components: JSON.parse(JSON.stringify(this.components)),
+      connections: JSON.parse(JSON.stringify(this.connections)),
       blueprints: JSON.parse(JSON.stringify(this.blueprints)),
       nextComponentSeq: this.nextComponentSeq,
       nextBlueprintSeq: this.nextBlueprintSeq,
@@ -950,14 +1059,18 @@ export class ModularConstructionSystem {
   public importState(data: SerializedModularConstructionState | null | undefined): void {
     if (!data) {
       this.components = [];
+      this.connections = [];
       this.blueprints = [];
       this.nextComponentSeq = 1;
+      this.nextConnectionSeq = 1;
       this.nextBlueprintSeq = 1;
       this.totalRepairs = 0;
       this.totalDismantles = 0;
       return;
     }
     this.components = JSON.parse(JSON.stringify(data.components ?? []));
+    this.connections = JSON.parse(JSON.stringify(data.connections ?? []));
+    this.nextConnectionSeq = this.connections.reduce((max, joint) => Math.max(max, Number(joint.id.split('_').pop()) || 0), 0) + 1;
     this.blueprints = JSON.parse(JSON.stringify(data.blueprints ?? []));
     this.nextComponentSeq = Number(data.nextComponentSeq ?? this.components.length + 1);
     this.nextBlueprintSeq = Number(data.nextBlueprintSeq ?? this.blueprints.length + 1);
