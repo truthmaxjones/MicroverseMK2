@@ -38,6 +38,14 @@ export const CHUNK_HEIGHT = 48;
 export const WATER_LEVEL = 14;
 export const MAX_WATER_VOLUME = 8;
 
+/** Smooth deterministic resource gradient: richest near the central valley, fading before the six-clan founding ring. */
+export function getCentralBasinResourceFactor(wx: number, wz: number): number {
+  const distance = Math.hypot(wx, wz);
+  const t = Math.max(0, Math.min(1, (distance - 58) / (105 - 58)));
+  const smooth = t * t * (3 - 2 * t);
+  return Number((1 - smooth).toFixed(4));
+}
+
 export interface Vec3i {
   x: number;
   y: number;
@@ -603,6 +611,7 @@ export class VoxelWorld {
 
         // Distance from world origin (0,0)
         const distFromOrigin = Math.hypot(wx, wz);
+        const centralBasinFactor = this.legacySingleValley ? 0 : getCentralBasinResourceFactor(wx, wz);
 
         // Gently meandering river running through the central valley
         const riverCurve =
@@ -643,6 +652,10 @@ export class VoxelWorld {
           // Six-clan world: sweeping wilderness with natural rivers, valleys, hills, and 6 distinct viable biomes
           const mountainBoost = Math.pow(Math.max(0, ridge - 0.46), 1.7) * 22;
           hFloat = 17.4 + rolling * 6.2 + mountainBoost + detail * 1.15;
+
+          // The broad central basin is lower, wetter, and more productive than the outer wilderness.
+          // Founding camps sit beyond its fade-out, so starter-region viability remains independent.
+          hFloat -= centralBasinFactor * 1.1;
 
           // Secondary winding stream across the outer ring
           const outerRiverCurve =
@@ -696,6 +709,7 @@ export class VoxelWorld {
         moistureMap[colIdx] =
           (this.noise.fbm2D(wx * 0.03, wz * 0.03, 3, 2.0, 0.5, 77) + 1) * 0.5 +
           riverChannel * 0.45 +
+          centralBasinFactor * 0.18 +
           regionMoistureBoost +
           (localBiome === 'claybank_fen' || localBiome === 'verdant_riverlands' ? 0.16 : 0);
 
@@ -707,7 +721,7 @@ export class VoxelWorld {
             mat = MaterialId.STONE;
           } else if (y < surfaceY - 3) {
             // Deep stone strata + mineral veins
-            mat = this.pickUndergroundMaterial(wx, y, wz);
+            mat = this.pickUndergroundMaterial(wx, y, wz, centralBasinFactor);
           } else if (y < surfaceY) {
             // Subsurface layer
             if (surfaceY <= WATER_LEVEL + 1) {
@@ -745,7 +759,7 @@ export class VoxelWorld {
             ) {
               mat = MaterialId.RAW_STONE;
             } else if (
-              (moistureMap[colIdx] > 0.78 && surfaceY <= WATER_LEVEL + 3) ||
+              (moistureMap[colIdx] > (0.78 - centralBasinFactor * 0.12) && surfaceY <= WATER_LEVEL + 3) ||
               (localBiome === 'claybank_fen' &&
                 moistureMap[colIdx] > 0.68 &&
                 surfaceY <= WATER_LEVEL + 3)
@@ -775,6 +789,7 @@ export class VoxelWorld {
       for (let lx = 2; lx < CHUNK_SIZE - 2; lx++) {
         const wx = worldX0 + lx;
         const wz = worldZ0 + lz;
+        const centralBasinFactor = this.legacySingleValley ? 0 : getCentralBasinResourceFactor(wx, wz);
         const colIdx = lz * CHUNK_SIZE + lx;
         const sy = heights[colIdx];
         const surfaceMat = voxels[voxelIndex(lx, sy, lz)] as MaterialId;
@@ -803,7 +818,8 @@ export class VoxelWorld {
 
         // Exposed stone boulder outcrops (higher density in Highland Ridge & Stonebrook Basin)
         const rockThreshold =
-          localBiome === 'highland_ridge' || localBiome === 'stonebrook_basin' ? 0.968 : 0.982;
+          (localBiome === 'highland_ridge' || localBiome === 'stonebrook_basin' ? 0.968 : 0.982) -
+          centralBasinFactor * 0.014;
         if (
           (surfaceMat === MaterialId.GRASS ||
             surfaceMat === MaterialId.SOIL ||
@@ -831,7 +847,7 @@ export class VoxelWorld {
             : localBiome === 'sunmeadow_plains'
             ? -0.006
             : 0;
-        const treeThreshold = 0.972 - forestDensity * 0.022 - biomeTreeBonus;
+        const treeThreshold = 0.972 - forestDensity * 0.022 - biomeTreeBonus - centralBasinFactor * 0.012;
         if (rTree > treeThreshold && (wx & 1) === 0 && (wz & 1) === 0) {
           const trunkHeight = 4 + Math.floor(hashCoords2D(wx, wz, this.noise.seedInt + 211) * 3);
           for (let ty = 1; ty <= trunkHeight; ty++) {
@@ -866,8 +882,8 @@ export class VoxelWorld {
         // Berry bushes & edible wild plants (richer in Sunmeadow Plains & Verdant Riverlands)
         const aboveIdx = voxelIndex(lx, sy + 1, lz);
         if (voxels[aboveIdx] === MaterialId.AIR) {
-          const berryCut = localBiome === 'verdant_riverlands' || localBiome === 'claybank_fen' ? 0.96 : 0.968;
-          const plantCut = localBiome === 'sunmeadow_plains' ? 0.915 : 0.935;
+          const berryCut = (localBiome === 'verdant_riverlands' || localBiome === 'claybank_fen' ? 0.96 : 0.968) - centralBasinFactor * 0.014;
+          const plantCut = (localBiome === 'sunmeadow_plains' ? 0.915 : 0.935) - centralBasinFactor * 0.018;
           if (rFlora > berryCut) {
             voxels[aboveIdx] = MaterialId.BERRY_BUSH;
           } else if (rFlora > plantCut) {
@@ -984,20 +1000,20 @@ export class VoxelWorld {
     };
   }
 
-  private pickUndergroundMaterial(wx: number, wy: number, wz: number): MaterialId {
+  private pickUndergroundMaterial(wx: number, wy: number, wz: number, basinFactor = 0): MaterialId {
     const nCoal = this.noise.value3D(wx * 0.14, wy * 0.16, wz * 0.14, 601);
-    if (nCoal > 0.62 && wy >= 3 && wy <= 16) return MaterialId.COAL;
+    if (nCoal > 0.62 - basinFactor * 0.05 && wy >= 3 && wy <= 16) return MaterialId.COAL;
 
     const nIron = this.noise.value3D(wx * 0.16, wy * 0.18, wz * 0.16, 709);
-    if (nIron > 0.66 && wy >= 2 && wy <= 14) return MaterialId.IRON_ORE;
+    if (nIron > 0.66 - basinFactor * 0.06 && wy >= 2 && wy <= 14) return MaterialId.IRON_ORE;
 
     const nCopper = this.noise.value3D(wx * 0.15, wy * 0.17, wz * 0.15, 811);
-    if (nCopper > 0.68 && wy >= 4 && wy <= 15) return MaterialId.COPPER_ORE;
+    if (nCopper > 0.68 - basinFactor * 0.05 && wy >= 4 && wy <= 15) return MaterialId.COPPER_ORE;
 
     const nQuartz = this.noise.value3D(wx * 0.18, wy * 0.2, wz * 0.18, 919);
-    if (nQuartz > 0.72 && wy >= 1 && wy <= 11) return MaterialId.QUARTZ;
+    if (nQuartz > 0.72 - basinFactor * 0.04 && wy >= 1 && wy <= 11) return MaterialId.QUARTZ;
 
-    if (hashCoords3D(wx, wy, wz, this.noise.seedInt + 997) > 0.88) {
+    if (hashCoords3D(wx, wy, wz, this.noise.seedInt + 997) > 0.88 - basinFactor * 0.04) {
       return MaterialId.RAW_STONE;
     }
     return MaterialId.STONE;
