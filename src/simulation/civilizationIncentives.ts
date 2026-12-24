@@ -46,3 +46,35 @@ export function scoreExplorationUtility(input: ExplorationUtilityInput): number 
   if (!hasProvisions) score -= 8;
   return Number(Math.max(0, Math.min(60, score)).toFixed(2));
 }
+
+export interface SleepQualityInput {
+  bedRecoveryBonus: number;
+  roomEnclosed: boolean;
+  doorClosed: boolean;
+  hunger: number;
+  hydration: number;
+  health: number;
+}
+
+/** Sleep quality is distinct from duration: bedding and shelter set quality; needs and health reduce it. */
+export function computeSleepQualityScore(input: SleepQualityInput): number {
+  let quality = input.bedRecoveryBonus > 1
+    ? 0.62 + Math.min(0.22, (input.bedRecoveryBonus - 1) * 0.55)
+    : 0.4;
+  if (input.roomEnclosed) quality += 0.08;
+  if (input.doorClosed) quality += 0.04;
+  if (input.hunger > 65) quality -= 0.15;
+  else if (input.hunger > 50) quality -= 0.07;
+  if (input.hydration < 35) quality -= 0.15;
+  else if (input.hydration < 55) quality -= 0.07;
+  if (input.health < 45) quality -= 0.1;
+  return Number(Math.max(0.15, Math.min(0.98, quality)).toFixed(3));
+}
+
+/** Exponential smoothing makes longer uninterrupted rest approach sleep quality gradually. */
+export function blendRecoveryScore(current: number, target: number, dtSeconds: number): number {
+  if (dtSeconds <= 0) return Number(Math.max(0, Math.min(1, current)).toFixed(3));
+  const alpha = 1 - Math.exp(-dtSeconds / 180);
+  const next = current + (Math.max(0, Math.min(1, target)) - current) * alpha;
+  return Number(Math.max(0, Math.min(1, next)).toFixed(3));
+}
