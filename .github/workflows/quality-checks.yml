@@ -28,6 +28,9 @@ jobs:
       - name: TypeScript check
         run: npm run lint
 
+      - name: Architecture invariant regression
+        run: npm run test:architecture
+
       - name: Auto visual quality regression
         run: npm run test:auto-quality
 
