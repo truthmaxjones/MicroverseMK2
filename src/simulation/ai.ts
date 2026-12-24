@@ -1738,7 +1738,7 @@ function buildPlanForGoal(
       (hh ? getItemCount(hh.inventory, neededMat) > 0 : false);
     const standPos = { x: nextBlock.x, y: Math.max(prop.origin.y, nextBlock.y - 1), z: nextBlock.z };
     const siteMaterial = world.getVoxel(nextBlock.x, nextBlock.y, nextBlock.z);
-    if (siteMaterial === MaterialId.WILD_PLANT || siteMaterial === MaterialId.BERRY_BUSH) {
+    if (siteMaterial === MaterialId.GRASS || siteMaterial === MaterialId.WILD_PLANT || siteMaterial === MaterialId.BERRY_BUSH) {
       return {
         reason: `Clearing ${getMaterial(siteMaterial).name} from the construction footprint of ${prop.name}`,
         steps: [
@@ -2763,7 +2763,7 @@ function executeClearSiteStep(agent: Inhabitant, step: Inhabitant['plan'][0], ct
   const target = step.targetPos;
   if (!target) { agent.plan.shift(); return; }
   const material = ctx.world.getVoxel(target.x, target.y, target.z);
-  if (material !== MaterialId.WILD_PLANT && material !== MaterialId.BERRY_BUSH) {
+  if (material !== MaterialId.GRASS && material !== MaterialId.WILD_PLANT && material !== MaterialId.BERRY_BUSH) {
     markLastDecisionOutcome(agent, 'failed');
     agent.plan.shift();
     return;
