@@ -2503,18 +2503,41 @@ function executeMoveStep(agent: Inhabitant, step: Inhabitant['plan'][0], ctx: AI
           ctx.onNavRecoveryEvent?.('safe_local_recovery');
         }
       } else {
-        const neighbors: Array<[number, number]> = [[1, 0], [-1, 0], [0, 1], [0, -1]];
-        for (const [ox, oz] of neighbors) {
-          const sy = world.getSafeGroundY(ix + ox, iz + oz);
-          if (Math.abs(sy - iy) <= 2 && world.isSafeGroundStandable(ix + ox, sy, iz + oz)) {
-            agent.x = ix + ox + 0.5;
-            agent.y = sy;
-            agent.z = iz + oz + 0.5;
-            agent.vx = 0;
-            agent.vz = 0;
-            ctx.onNavRecoveryEvent?.('safe_local_recovery');
-            break;
-          }
+        // Search the immediate 8-cell ring. Diagonal recovery is allowed only when
+        // both orthogonal corner cells are also standable, preventing wall clipping.
+        const neighbors: Array<[number, number]> = [
+          [1, 0], [-1, 0], [0, 1], [0, -1],
+          [1, 1], [1, -1], [-1, 1], [-1, -1],
+        ];
+        const candidates = neighbors
+          .map(([ox, oz]) => {
+            const x = ix + ox;
+            const z = iz + oz;
+            const y = world.getSafeGroundY(x, z);
+            const diagonal = ox !== 0 && oz !== 0;
+            const cornerClear =
+              !diagonal ||
+              (world.isSafeGroundStandable(ix + ox, y, iz) &&
+                world.isSafeGroundStandable(ix, y, iz + oz));
+            return {
+              x, y, z,
+              score: Math.abs(y - iy) * 2 + (diagonal ? Math.SQRT2 : 1),
+              safe:
+                Math.abs(y - iy) <= 2 &&
+                world.isSafeGroundStandable(x, y, z) &&
+                cornerClear,
+            };
+          })
+          .filter((candidate) => candidate.safe)
+          .sort((a, b) => a.score - b.score);
+        const recovery = candidates[0];
+        if (recovery) {
+          agent.x = recovery.x + 0.5;
+          agent.y = recovery.y;
+          agent.z = recovery.z + 0.5;
+          agent.vx = 0;
+          agent.vz = 0;
+          ctx.onNavRecoveryEvent?.('safe_local_recovery');
         }
       }
     }
