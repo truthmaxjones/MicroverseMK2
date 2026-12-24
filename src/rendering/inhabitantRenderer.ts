@@ -457,7 +457,7 @@ export function updateInhabitantRig(
   // Procedural posture & limb animation
   const p = agent.animPhase;
   rig.bodyGroup.position.y = 0;
-  rig.bodyGroup.rotation.x = 0;
+  rig.bodyGroup.rotation.set(0, 0, 0);
 
   switch (agent.currentAction) {
     case 'MOVE': {
