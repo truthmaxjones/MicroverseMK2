@@ -1952,6 +1952,16 @@ function buildPlanForGoal(
           { type: 'WITHDRAW', targetPos: stockpile.position, targetMaterialId: stockFeed }
         );
       }
+    } else {
+      const fodderOptions = [MaterialId.GRAIN, MaterialId.HARVESTED_CROP, MaterialId.BERRIES];
+      const carriedFodder = fodderOptions.find((materialId) => getItemCount(agent.inventory, materialId) > 0);
+      const stockFodder = fodderOptions.find((materialId) => getItemCount(stockpile.inventory, materialId) > 0);
+      if (!carriedFodder && stockFodder !== undefined) {
+        steps.push(
+          { type: 'MOVE', targetPos: stockpile.position },
+          { type: 'WITHDRAW', targetPos: stockpile.position, targetMaterialId: stockFodder }
+        );
+      }
     }
     steps.push(
       { type: 'MOVE', targetPos: pos },
@@ -3585,7 +3595,7 @@ function executeAnimalCareStep(agent: Inhabitant, step: Inhabitant['plan'][0], c
     } else if (agent.clanId && ctx.society && ctx.knowledge) {
       const clan = ctx.society.getClan(agent.clanId);
       const hh = ctx.society.getHousehold(agent.householdId);
-      const fodderInv = stockpile ? stockpile.inventory : agent.inventory;
+      const fodderInv = agent.inventory;
       const hasFodder =
         removeItemFromInventory(fodderInv, MaterialId.GRAIN, 1) === 1 ||
         removeItemFromInventory(fodderInv, MaterialId.HARVESTED_CROP, 1) === 1 ||
